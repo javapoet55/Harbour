@@ -3,7 +3,7 @@ import { log } from '@/lib/logger';
 import { AI_FEATURE_LABELS, aiQuotaBody } from '@/lib/ai-quota-message';
 
 /**
- * Daily quota for each signed-in AI feature: every account gets AI_DAILY_LIMIT uses (default 10) of each
+ * Daily quota for each signed-in AI feature: Ask NexDo allows 25 questions, and AI_DAILY_LIMIT (default 10) applies to each other
  * feature per day, counted in the account's own time zone and reset at its local midnight. Counts live in
  * the database, so every server instance shares them and a restart does not reset them.
  */
@@ -14,7 +14,8 @@ export const AI_FEATURES = {
 } as const;
 export type AiFeature = keyof typeof AI_FEATURES;
 
-export function aiDailyLimit() {
+export function aiDailyLimit(feature?: AiFeature) {
+  if (feature === 'assistant') return 25;
   const value = Number(process.env.AI_DAILY_LIMIT ?? '10');
   return Number.isInteger(value) && value > 0 ? value : 10;
 }
@@ -41,7 +42,7 @@ export class AiQuotaError extends Error {
  * If the quota store cannot be reached the request is refused rather than allowed (fail closed).
  */
 export async function takeAiQuota(user: { id: string; timeZone?: string | null }, feature: AiFeature, now = new Date()) {
-  const limit = aiDailyLimit();
+  const limit = aiDailyLimit(feature);
   const { day, resetsAt } = quotaDay(user.timeZone || 'UTC', now);
   const where = { userId_feature_day: { userId: user.id, feature, day } };
   let taken: number;
@@ -75,7 +76,11 @@ export async function aiQuotaStatus(user: { id: string; timeZone?: string | null
   const used = new Map(rows.map((r) => [r.feature, r.count]));
   return {
     day, limit, resetsAt: resetsAt.toISOString(),
-    features: (Object.keys(AI_FEATURES) as AiFeature[]).map((feature) => ({ feature, label: AI_FEATURE_LABELS[feature], used: used.get(feature) ?? 0, remaining: Math.max(0, limit - (used.get(feature) ?? 0)) })),
+    features: (Object.keys(AI_FEATURES) as AiFeature[]).map((feature) => {
+      const featureLimit = aiDailyLimit(feature);
+      const count = used.get(feature) ?? 0;
+      return { feature, label: AI_FEATURE_LABELS[feature], limit: featureLimit, used: count, remaining: Math.max(0, featureLimit - count) };
+    }),
   };
 }
 

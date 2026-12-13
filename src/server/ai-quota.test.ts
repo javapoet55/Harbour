@@ -29,22 +29,29 @@ const NOON = new Date('2026-11-21T20:00:00Z'); // 12:00 PM in Los Angeles
 beforeEach(() => { store.rows.clear(); store.down = false; delete process.env.AI_DAILY_LIMIT; });
 
 describe('daily AI quota', () => {
-  it('allows 10 uses of a feature per local day, then refuses with the reset time', async () => {
-    for (let i = 0; i < 10; i++) await takeAiQuota(user, 'assistant', NOON);
+  it('allows 25 Ask NexDo questions per local day, then refuses with the reset time', async () => {
+    for (let i = 0; i < 25; i++) await takeAiQuota(user, 'assistant', NOON);
     const refused = await takeAiQuota(user, 'assistant', NOON).catch((e) => e);
     expect(refused).toBeInstanceOf(AiQuotaError);
     expect(refused.resetsAt.toISOString()).toBe('2026-11-22T08:00:00.000Z'); // midnight in Los Angeles
     const response = jsonError(refused);
     expect(response.status).toBe(429);
-    expect(await response.json()).toMatchObject({ code: 'AI_DAILY_LIMIT_REACHED', feature: 'assistant', limit: 10 });
+    expect(await response.json()).toMatchObject({ code: 'AI_DAILY_LIMIT_REACHED', feature: 'assistant', limit: 25 });
+  });
+  it('gives an account at the old limit 15 more questions today', async () => {
+    store.rows.set('u1|assistant|2026-11-21', 10);
+    const status = await aiQuotaStatus(user, NOON);
+    expect(status.features.find(f => f.feature === 'assistant')).toMatchObject({ limit: 25, used: 10, remaining: 15 });
+    for (let i = 0; i < 15; i++) await takeAiQuota(user, 'assistant', NOON);
+    await expect(takeAiQuota(user, 'assistant', NOON)).rejects.toBeInstanceOf(AiQuotaError);
   });
   it('counts each feature and each person separately', async () => {
-    for (let i = 0; i < 10; i++) await takeAiQuota(user, 'assistant', NOON);
+    for (let i = 0; i < 25; i++) await takeAiQuota(user, 'assistant', NOON);
     await expect(takeAiQuota(user, 'spoken_replies', NOON)).resolves.toBeTruthy();
     await expect(takeAiQuota({ id: 'u2', timeZone: 'UTC' }, 'assistant', NOON)).resolves.toBeTruthy();
   });
   it('starts again after local midnight', async () => {
-    for (let i = 0; i < 10; i++) await takeAiQuota(user, 'assistant', NOON);
+    for (let i = 0; i < 25; i++) await takeAiQuota(user, 'assistant', NOON);
     await expect(takeAiQuota(user, 'assistant', new Date('2026-11-22T08:00:01Z'))).resolves.toMatchObject({ day: '2026-11-22' });
   });
   it('gives a use back when the provider failed', async () => {
@@ -64,7 +71,7 @@ describe('daily AI quota', () => {
     await expect(takeAiQuota(user, 'greeting_art', NOON)).rejects.toBeInstanceOf(AiQuotaError);
     const status = await aiQuotaStatus(user, NOON);
     expect(status.features.find((f) => f.feature === 'greeting_art')).toMatchObject({ used: 3, remaining: 0 });
-    expect(status.features.find((f) => f.feature === 'assistant')).toMatchObject({ used: 0, remaining: 3 });
+    expect(status.features.find((f) => f.feature === 'assistant')).toMatchObject({ used: 0, remaining: 25 });
   });
   it('works out the local day and midnight, including bad time zones', () => {
     expect(quotaDay('Asia/Kolkata', NOON)).toEqual({ day: '2026-11-22', resetsAt: new Date('2026-11-22T18:30:00Z') });
