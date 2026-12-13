@@ -77,6 +77,7 @@ export function useMoments() {
 
   const save = useCallback((input: unknown, id?: string) => run<{ moment: ImportantMoment }>('save', input, id), [run]);
   const generate = useCallback((input: unknown) => run<{ draft: WishDraft; usedAI: boolean }>('generate', input), [run]);
+  const approveManual = useCallback((momentID: string, body: string, tone: string, personalContext: string) => run<{ draft: WishDraft }>('approve', { momentID, body, tone, personalContext, approved: true }), [run]);
   const approve = useCallback((draftID: string, body: string) => run<{ draft: WishDraft }>('approve', { id: draftID, body, approved: true }), [run]);
   const schedule = useCallback((input: unknown) => run<{ plan: WishDeliveryPlan }>('schedule', input), [run]);
   const changePlan = useCallback((planID: string, action: 'cancel' | 'reschedule' | 'retry' | 'sendNow' | 'sent' | 'failed', extra?: { scheduledAtUTC: string; timeZoneID: string }) =>
@@ -84,5 +85,5 @@ export function useMoments() {
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { ...snapshot, loaded, loadError, busy, error, clearError, refresh, save, generate, approve, schedule, changePlan };
+  return { ...snapshot, loaded, loadError, busy, error, clearError, refresh, save, generate, approve, approveManual, schedule, changePlan };
 }

@@ -42,3 +42,13 @@ it('does not merge birthday recipients into a festival group', async () => {
  await expect(saveFestival(userId, { ids: [festival.id, birthday.id], title: 'Happy Diwali', date: '2030-10-20', timeZoneID: 'America/Los_Angeles', yearly: false, active: true, recipients: [], settings: festivalSettings.parse({ groupID: randomUUID() }) })).rejects.toThrow('one occasion category');
  expect((await prisma.importantMoment.findUniqueOrThrow({ where: { id: birthday.id } })).title).toBe('Birthday');
 });
+
+it('approves a handwritten birthday wish without generating a draft first', async () => {
+ const m = await moment('birthday');
+ const input = { momentID: m.id, tone: 'Warm', body: 'Happy birthday, Mom!', approved: true };
+ await expect(approveDraft(userId, { ...input, body: ' ' })).rejects.toThrow();
+ await expect(approveDraft('different-account', input)).rejects.toThrow();
+ const draft = await approveDraft(userId, input);
+ expect(draft).toMatchObject({ body: input.body, status: 'READY', momentID: m.id });
+ expect((await approveDraft(userId, input)).id).toBe(draft.id);
+});
