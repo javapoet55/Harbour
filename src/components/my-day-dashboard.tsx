@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlarmClock, ArrowRight, Bell, CalendarDays, CalendarPlus, CheckCircle2, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, CircleCheck,
-  Cloud, CloudRain, CloudSnow, CloudSun, PlayCircle, Search, Send, Sparkles, Sun, Target,
+  Cloud, CloudRain, CloudSnow, CloudSun, PlayCircle, Search, Sparkles, Sun, Target,
 } from 'lucide-react';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 import type { AgendaEvent, AgendaPayload, AgendaTask } from '@/lib/types';
@@ -44,7 +44,6 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
   const [allTasks, setAllTasks] = useState<AgendaTask[] | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [creating, setCreating] = useState(false);
-  const [ask, setAsk] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [fullDay, setFullDay] = useState(false);
   const [notice, setNotice] = useState('');
@@ -154,11 +153,6 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
     </header>
 
     <div className="md-actions">
-      <form className="md-ask" onSubmit={(event) => { event.preventDefault(); const prompt = ask.trim(); if (!prompt) return; askNexdo(prompt); setAsk(''); }}>
-        <Sparkles size={22} aria-hidden="true" />
-        <input value={ask} onChange={(event) => setAsk(event.target.value)} placeholder="Ask Nexdo to add a task, plan your day, or set a reminder…" aria-label="Ask Nexdo" autoComplete="off" />
-        <button type="submit" aria-label="Send to Nexdo" disabled={!ask.trim()}><Send size={20} aria-hidden="true" /></button>
-      </form>
       <button type="button" className="md-quick" onClick={() => router.push('/calendar?add=1')}><CalendarPlus size={24} aria-hidden="true" /><strong>Schedule</strong><span>an event</span></button>
       <button type="button" className="md-quick" onClick={() => setCreating(true)}><CheckCircle2 size={24} aria-hidden="true" /><strong>Add</strong><span>a task</span></button>
       <button type="button" className="md-quick" onClick={() => askNexdo('Plan my day')}><Sparkles size={24} aria-hidden="true" /><strong>Plan</strong><span>my day</span></button>
