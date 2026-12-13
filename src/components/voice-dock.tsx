@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, X, CalendarDays, ChevronRight, Play, Pause, Sparkles, Target, AlarmClock, CalendarSearch, Sunrise } from 'lucide-react';
+import { Mic, X, CalendarDays, ChevronRight, Sparkles, Target, AlarmClock, CalendarSearch, Sunrise } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -9,7 +9,7 @@ import type { ExecutiveRecommendation } from '@/lib/executive-contract';
 import { normalizeSectionTitle, splitSectionItem } from '@/lib/assistant-sections';
 import { useFocusSession, formatFocus } from './focus-session';
 
-type VoiceState = 'idle' | 'listening' | 'processing' | 'speaking' | 'confirm' | 'error';
+type VoiceState = 'idle' | 'listening' | 'processing' | 'confirm' | 'error';
 
 /** The microphone and its "Voice is …" status line are hidden on the web app for now; typing still works. Set to true to bring them back. */
 const SHOW_MIC: boolean = false;
@@ -19,7 +19,6 @@ type Turn = {
   visual: { summary: string; appointments: string[]; tasks: string[]; overdue: string[]; next: string; rangeLabel: string; sections?: Array<{ title: string; items: string[] }> };
   confirmation?: { prompt: string; actionId: string } | null;
   executive?: ExecutiveRecommendation;
-  voiceEnabled?: boolean;
   contextActionId?: string;
 };
 
@@ -85,16 +84,9 @@ export function VoiceDock() {
   const [turn, setTurn] = useState<Turn | null>(null);
   const [error, setError] = useState('');
   const recRef = useRef<SpeechRecognition | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
-  const speechRequestRef = useRef<AbortController | null>(null);
   const turnRequestRef = useRef(0);
   const contextActionRef = useRef<string | undefined>(undefined);
   const submitRef = useRef<((prompt: string) => Promise<void>) | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [voiceLoading, setVoiceLoading] = useState(false);
-  const [voiceError, setVoiceError] = useState('');
-  const [audioPlaying, setAudioPlaying] = useState(false);
   const dockRef = useRef<HTMLElement | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [summoned, setSummoned] = useState(false);
@@ -118,11 +110,7 @@ export function VoiceDock() {
     setSheetOpen(false);
     setSummoned(false);
     turnRequestRef.current++;
-    speechRequestRef.current?.abort();
     recRef.current?.abort();
-    audioRef.current?.pause();
-    setVoiceLoading(false);
-    setAudioPlaying(false);
     setState('idle');
     setQuestion('');
     setTurn(null);
@@ -147,7 +135,7 @@ export function VoiceDock() {
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') closeSheet();
       if (event.key !== 'Tab') return;
-      const elements = Array.from(dockRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input, a[href], summary, audio[controls]') ?? []).filter((element) => element.getClientRects().length);
+      const elements = Array.from(dockRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input, a[href], summary') ?? []).filter((element) => element.getClientRects().length);
       const first = elements[0]; const last = elements[elements.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -167,21 +155,7 @@ export function VoiceDock() {
 
   useEffect(() => () => {
     turnRequestRef.current++;
-    speechRequestRef.current?.abort();
-    audioRef.current?.pause();
-    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
   }, []);
-
-  function stopVoice() {
-    speechRequestRef.current?.abort();
-    audioRef.current?.pause();
-    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-    audioUrlRef.current = null;
-    setAudioUrl(null);
-    setVoiceLoading(false);
-    setVoiceError('');
-    setAudioPlaying(false);
-  }
 
   useEffect(() => {
     const Ctor = typeof window !== 'undefined'
@@ -211,7 +185,6 @@ export function VoiceDock() {
     setQuestion(transcript);
     setTurn(null);
     setText('');
-    stopVoice();
     setState('processing');
     setError('');
     try {
@@ -228,36 +201,10 @@ export function VoiceDock() {
       setHistory((items) => [...items.slice(-5), { question: transcript, answer: data.spoken || data.visual.summary, visual: data.visual }]);
       setState(data.confirmation ? 'confirm' : 'idle');
       if (confirmActionId) window.dispatchEvent(new Event('harbor:tasks-updated'));
-      if (data.voiceEnabled !== false) void speak(data.spoken);
     } catch (err) {
       if (requestId !== turnRequestRef.current) return;
       setState('error');
       setError(err instanceof Error ? err.message : 'Something went wrong');
-    }
-  }
-
-  async function speak(phrase: string) {
-    const controller = new AbortController();
-    speechRequestRef.current = controller;
-    setVoiceLoading(true);
-    try {
-      const response = await fetch('/api/speech', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: phrase }), signal: controller.signal,
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || 'Voice unavailable. You can still read the answer.');
-      }
-      const blob = await response.blob();
-      if (controller.signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      audioUrlRef.current = url;
-      setAudioUrl(url);
-    } catch (err) {
-      if (!controller.signal.aborted) setVoiceError(err instanceof Error ? err.message : 'Voice unavailable.');
-    } finally {
-      if (!controller.signal.aborted) setVoiceLoading(false);
     }
   }
 
@@ -266,7 +213,6 @@ export function VoiceDock() {
   function listen() {
     setSheetOpen(true);
     turnRequestRef.current++;
-    stopVoice();
     setError('');
     setTurn(null);
     if (!recRef.current) {
@@ -341,18 +287,6 @@ export function VoiceDock() {
               <div className="nexdo-followups" aria-label="Follow-up questions">{(turn.executive.intent === 'DRIVING_BRIEFING' ? ['Tell me about the conflict.', 'What can wait?', "What's my first meeting?"] : turn.executive.intent === 'FIX_SCHEDULE' ? ["Don't move that meeting.", 'What can wait?'] : ['Why?', 'Give me another one.', "I don't want to work on that."]).map((prompt) => <button className="harbor-btn" key={prompt} onClick={() => void submit(prompt)}>{prompt}</button>)}</div>
             </div>}
             {turn.visual.tasks.length > 0 && (!turn.visual.sections?.length || turn.confirmation) && <ul className="voice-results">{turn.visual.tasks.map((item, index) => <li key={`${index}-${item}`}><span>{index + 1}</span><p>{item.replace(/^\d+\.\s*/, '')}</p></li>)}</ul>}
-            {audioUrl && <p className="nexdo-voice-disclosure mt-2 text-xs text-[var(--muted)]">AI-generated voice · OpenAI Coral</p>}
-            {voiceLoading && <p role="status" className="mt-1 text-xs">Preparing voice…</p>}
-            {voiceError && <details className="mt-2 text-xs"><summary>Audio unavailable · read the answer above</summary><p>{voiceError}</p></details>}
-            {audioUrl && <div className="voice-audio-strip md:hidden"><button aria-label={audioPlaying ? 'Pause spoken response' : 'Play spoken response'} onClick={() => { if (audioPlaying) audioRef.current?.pause(); else void audioRef.current?.play().catch(() => setVoiceError('Tap Play to try audio again.')); }}>{audioPlaying ? <Pause size={21} /> : <Play size={21} />}</button><div className={cn('voice-wave', audioPlaying && 'playing')} aria-hidden="true">{Array.from({ length: 27 }, (_, index) => <i key={index} style={{ height: `${6 + ((index * 17) % 25)}px`, animationDelay: `${index * 45}ms` }} />)}</div><span>{audioPlaying ? 'Speaking…' : 'Ready to play'}</span></div>}
-            {audioUrl && <audio
-              ref={audioRef} src={audioUrl} controls autoPlay className="voice-native-audio mt-2 w-full"
-              aria-label="Play Nexdo’s AI-generated response"
-              onPlay={() => { setAudioPlaying(true); setState((current) => current === 'confirm' ? current : 'speaking'); }}
-              onPause={() => { setAudioPlaying(false); setState((current) => current === 'confirm' ? current : 'idle'); }}
-              onEnded={() => { setAudioPlaying(false); setState((current) => current === 'confirm' ? current : 'idle'); }}
-              onError={() => setVoiceError('Audio could not be played. You can still read the answer.')}
-            />}
             {turn.confirmation && (
               <div className="mt-3 flex gap-2">
                 <button type="button" className="harbor-btn harbor-btn-brand" onClick={() => void submit('yes', turn.confirmation?.actionId)}>Apply changes</button>

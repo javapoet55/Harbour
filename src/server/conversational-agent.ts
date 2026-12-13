@@ -148,12 +148,13 @@ Handle every requested operation in actions, not just the first.
 Capture task energy as LOW, MEDIUM, or HIGH and dependencies in depends_on_ids when expressed.
 If an essential target, destination, date, or meaning is genuinely ambiguous, set needs_clarification and ask one concise question; do not emit actions that depend on the missing fact.
 For read-only questions, answer only from context and use a NOOP action.
-Keep the spoken response to one or two sentences by default; expand only when useful.
-For response_sections, use 2 to 5 short titled groups with 1 to 6 grounded items each.
-Each item must be one short line, no line breaks, and no markdown formatting.
-For non-clarification responses, include 2 to 5 sections; for clarification, response_sections must be an empty array.
-Titles should be clear and concise (for example, "What I changed", "Why", "Next action").
-Use an empty response_sections array only for a one-line clarification.
+Lead response with the actual answer, addressing the user as "you" or "your". Never narrate their intent (for example, "The user wants to know") or expose internal interpretation.
+Keep response to one or two sentences by default; for count questions state the count first.
+Use response_sections for supporting details: 1 to 5 short titled groups with 1 to 6 grounded items each when useful. A simple answer may use an empty array; clarification must use an empty array.
+Titles should be clear and concise (for example, "Today's tasks", "Breakdown", "Next steps"). The UI renders titles as bold headings and items as bullets: supply plain text without markdown, bullet prefixes, or line breaks.
+Each item must contain one complete task, appointment, fact, or action. Do not combine unrelated items or repeat the summary.
+Omit routine "Scope" sections, timezone explanations, and counting methodology unless requested or necessary to explain a material ambiguity or limitation. Still use the user's timezone internally for accurate counts.
+Keep interpretation as internal planning context; response and response_sections must be suitable to display directly to the user.
 Refer to calendar events as "calendar appointments" to distinguish them from tasks.
 Full briefings default to the next 5 days unless the user specifies another range.
 Record memory_updates only for explicit corrections or durable preferences stated by the user.
@@ -315,12 +316,12 @@ async function executePlan(userId: string, plan: AgentPlan, actionId: string, ta
   return taskIds;
 }
 
-function turn(plan: AgentPlan, confirmation?: { prompt: string; actionId: string } | null): AssistantTurn {
+export function buildConversationalTurn(plan: AgentPlan, confirmation?: { prompt: string; actionId: string } | null): AssistantTurn {
   const lines = plan.actions.filter((action) => action.type !== 'NOOP').map(describeAction).filter(Boolean);
   const spoken = plan.needs_clarification ? plan.clarification_question || plan.response : plan.response || plan.interpretation;
   return {
     transcript: '', intent: { intent: 'UNKNOWN', confidence: 1, confirmationRequired: Boolean(confirmation), raw: '' }, spoken,
-    visual: { summary: plan.interpretation, appointments: [], tasks: lines, overdue: [], next: plan.needs_clarification ? spoken : confirmation ? 'Review the proposed changes and confirm to apply them.' : plan.response, rangeLabel: plan.needs_clarification ? 'Clarification needed' : confirmation ? 'Proposed changes' : 'Assistant', sections: plan.response_sections },
+    visual: { summary: spoken, appointments: [], tasks: lines, overdue: [], next: plan.needs_clarification ? spoken : confirmation ? 'Review the proposed changes and confirm to apply them.' : plan.response, rangeLabel: plan.needs_clarification ? 'Clarification needed' : confirmation ? 'Proposed changes' : 'Assistant', sections: plan.response_sections },
     confirmation,
   };
 }
@@ -350,7 +351,7 @@ export async function runConversationalAgent(userId: string, transcript: string,
     const taskIds = await executePlan(userId, plan, pending.id, stored.taskVersions, stored.scheduleVersion);
     await prisma.assistantAction.update({ where: { id: pending.id }, data: { executed: true, confirmation: 'CONFIRMED', resultJson: JSON.stringify({ taskIds }) } });
     await saveMemories(userId, plan.memory_updates, taskIds);
-    return { ...turn({ ...plan, response: `Done. ${plan.interpretation}` }, null), transcript };
+    return { ...buildConversationalTurn({ ...plan, response: `Done. ${plan.interpretation}` }, null), transcript };
   }
 
   const plan = await extractPlan(userId, transcript);
@@ -362,7 +363,7 @@ export async function runConversationalAgent(userId: string, transcript: string,
   const material = plan.actions.some((action) => action.type !== 'NOOP');
   if (plan.needs_clarification || !material) {
     await prisma.assistantAction.create({ data: { userId, sessionId: session.id, intent: plan.needs_clarification ? 'AGENT_CLARIFICATION' : 'AGENT_READ', payloadJson: JSON.stringify(plan), confirmation: 'NONE', executed: true, resultJson: JSON.stringify({ response: plan.response }) } });
-    return { ...turn(plan, null), transcript };
+    return { ...buildConversationalTurn(plan, null), transcript };
   }
   const scheduleVersion = await scheduleContextVersion(userId);
   const warnings = await planScheduleWarnings(userId, plan);
@@ -376,5 +377,5 @@ export async function runConversationalAgent(userId: string, transcript: string,
   const stored: StoredAgentPlan = { scheduleVersion, agentVersion: 1, plan, taskVersions: Object.fromEntries(versions.map((task) => [task.id, task.updatedAt.toISOString()])) };
   await prisma.assistantAction.updateMany({ where: { userId, intent: 'AGENT_PLAN', executed: false }, data: { executed: true, confirmation: 'SUPERSEDED', resultJson: JSON.stringify({ reason: 'Replaced by a newer conversational proposal' }) } });
   const action = await prisma.assistantAction.create({ data: { userId, sessionId: session.id, intent: 'AGENT_PLAN', payloadJson: JSON.stringify(stored), confirmation: 'REQUIRED' } });
-  return { ...turn(plan, { prompt: plan.interpretation, actionId: action.id }), transcript };
+  return { ...buildConversationalTurn(plan, { prompt: plan.interpretation, actionId: action.id }), transcript };
 }
