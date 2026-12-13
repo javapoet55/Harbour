@@ -50,7 +50,7 @@ export async function runMorningSummaries(now = new Date(), scope?: { userId: st
               : 'Today is not one of your selected working days. You can update Working days in Settings.'] },
           ],
           action: { label: 'Open NexDo', path: '/' },
-          footerNote: 'Your daily briefing, delivered at 6:00 a.m. in your profile time zone. To stop these emails, turn off Daily morning email in NexDo Settings.',
+          footerNote: 'Your one daily task and calendar email, delivered at 6:00 a.m. in your profile time zone. Individual task reminders are not sent by email. To stop these emails, turn off Daily morning email in NexDo Settings.',
           ignoreNote: 'Based on tasks and calendars synced to NexDo. Device-only Apple Calendar events are not included.',
         });
         // Recheck settings and destination after rendering, immediately before claiming delivery.

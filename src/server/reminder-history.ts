@@ -26,10 +26,10 @@ export function noticeOutcome(
   const mine = reminder.attempts.filter((a) => a.channel === channel && a.generation === reminder.generation);
   if (mine.some((a) => SENT.includes(a.status))) return 'sent';
   if (reminder.status === 'CANCELLED') return 'cancelled';
-  if (reminder.status === 'EXPIRED') return 'skipped';
+  if (reminder.status === 'EXPIRED' || channel === 'email') return 'skipped';
   if (mine.length && ['FAILED', 'DELIVERED'].includes(reminder.status)) return 'failed';
   if (reminder.fireAt > now) return 'scheduled';
-  // Due, not yet tried on this channel: email waits for the escalation delay after the pop-up.
+  // Due push notices are waiting for the scheduler; individual email delivery is disabled.
   if (['FAILED', 'DELIVERED'].includes(reminder.status)) return 'skipped';
   return mine.length ? 'failed' : 'sending';
 }
@@ -121,7 +121,7 @@ export async function updateReminder(userId: string, id: string, raw: unknown, n
       const key = `${id}:requested`;
       const existing = await tx.reminder.findUnique({ where: { idempotencyKey: key } });
       if (existing) await tx.reminder.update({ where: { id: existing.id }, data: { fireAt: at, status: 'SCHEDULED', generation: { increment: 1 } } });
-      else await tx.reminder.create({ data: { userId, taskId: id, fireAt: at, offsetLabel: 'requested reminder', critical: task.critical, idempotencyKey: key, channelPlan: 'push,email' } });
+      else await tx.reminder.create({ data: { userId, taskId: id, fireAt: at, offsetLabel: 'requested reminder', critical: task.critical, idempotencyKey: key, channelPlan: task.critical ? 'push,sms' : 'push' } });
     }
   });
   if (task.startAt || moved) await pushTaskToExternal(userId, id).catch(() => undefined);

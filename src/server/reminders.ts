@@ -2,9 +2,7 @@ import { measuredJob, recordEvent } from '@/server/health/telemetry';
 import { prisma } from './db';
 import type { Prisma } from '@/generated/prisma';
 import { anyDelivered, escalationExhausted, isPermanentFailure, nextEscalationChannel, SMS_NO_PHONE_NUMBER, type Attempt, type Channel, type EscalationPrefs } from '@/lib/escalation';
-import { emailProvider, pushProvider, smsProvider } from '@/providers';
-import { reminderMessage } from './email/messages';
-import { taskDueLabel } from '@/lib/task-timeline';
+import { pushProvider, smsProvider } from '@/providers';
 import { inc } from '@/lib/metrics';
 import { log } from '@/lib/logger';
 
@@ -31,7 +29,7 @@ export async function scheduleDefaultReminders(userId: string, taskId: string, d
       offsetLabel: offset.label,
       critical,
       idempotencyKey: key,
-      channelPlan: critical ? 'push,email,sms' : 'push,email',
+      channelPlan: critical ? 'push,sms' : 'push',
     });
   }
 }
@@ -40,7 +38,7 @@ export async function scheduleRequestedReminder(userId: string, taskId: string, 
   const idempotencyKey = `${taskId}:requested`;
   return upsertReminderOccurrence(
     prisma,
-    { userId, taskId, fireAt, offsetLabel: 'requested reminder', critical, idempotencyKey, channelPlan: critical ? 'push,email,sms' : 'push,email' },
+    { userId, taskId, fireAt, offsetLabel: 'requested reminder', critical, idempotencyKey, channelPlan: critical ? 'push,sms' : 'push' },
     { critical },
   );
 }
@@ -99,9 +97,10 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
     const prefs = reminder.user.preference;
     if (!prefs) continue;
     const escalation: EscalationPrefs = {
-      // The reminder's own choices (pop-up, email) narrow the account-wide settings; they never widen them.
+      // Per-task pop-up preferences narrow the account-wide push setting.
       pushEnabled: prefs.pushEnabled && (reminder.task?.notifyPush ?? true),
-      emailEnabled: prefs.emailEnabled && (reminder.task?.notifyEmail ?? true),
+      // Email is reserved for the single 6 a.m. daily briefing, including legacy queued reminders.
+      emailEnabled: false,
       smsEnabled: prefs.smsEnabled,
       escalateToEmailMinutes: prefs.escalateToEmailMinutes,
       escalateToSmsMinutes: prefs.escalateToSmsMinutes,
@@ -118,7 +117,7 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       failureReason: a.failureReason,
     }));
     // A channel that can never work for this account is given up without waiting for the next tick, so
-    // an account with no push subscription still gets its email on this one. One hop per channel at
+    // an account with no push subscription can still get an enabled critical SMS. One hop per channel at
     // most, so a tick stays bounded however badly delivery is going.
     for (let hop = 0; hop < 3; hop += 1) {
       const channel = nextEscalationChannel(escalation, history, now);
@@ -135,7 +134,6 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       const body = reminder.offsetLabel;
       let result: { id: string; status: 'SENT' | 'FAILED'; reason?: string } = { id: '', status: 'FAILED', reason: 'unknown' };
       if (channel === 'push') result = await pushProvider.send({ userId: reminder.userId, title, body });
-      if (channel === 'email') result = await emailProvider.send({ to: reminder.user.email, ...reminderMessage(title, body, reminderDueLabel(reminder.task, reminder.user.timeZone, now)) });
       if (channel === 'sms') result = prefs.phoneNumber
         ? await smsProvider.send({ to: prefs.phoneNumber, text: `${title}: ${body}` })
         : { id: '', status: 'FAILED', reason: SMS_NO_PHONE_NUMBER };
@@ -195,11 +193,6 @@ export async function acknowledgeReminder(userId: string, reminderId: string) {
 }
 
 export const tickReminders = (...args: Parameters<typeof tickRemindersImpl>) => measuredJob('Reminder scheduler', () => tickRemindersImpl(...args));
-
-function reminderDueLabel(task: { dueAt: Date | null; startAt: Date | null } | null, timeZone: string, now: Date) {
-  if (!task?.dueAt && !task?.startAt) return undefined;
-  return taskDueLabel({ dueAt: task.dueAt?.toISOString() ?? null, startAt: task.startAt?.toISOString() ?? null }, timeZone, now);
-}
 
 /** Retain notification history while making all pending deliveries ineligible. */
 export async function cancelTaskReminders(db: ReminderDb, userId: string, taskId: string) {

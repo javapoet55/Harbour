@@ -158,7 +158,7 @@ async function completeTaskInTransaction(tx: Prisma.TransactionClient, task: Com
       if (!nextReminderAt) await scheduleDefaultReminders(userId, nextTask.id, nextTask.dueAt ?? nextStart, task.critical, tx);
       if (nextReminderAt) await tx.reminder.create({ data: {
         userId, taskId: nextTask.id, fireAt: nextReminderAt, offsetLabel: 'requested reminder', critical: task.critical,
-        idempotencyKey: `${nextTask.id}:requested`, channelPlan: task.critical ? 'push,email,sms' : 'push,email',
+        idempotencyKey: `${nextTask.id}:requested`, channelPlan: task.critical ? 'push,sms' : 'push',
       } });
     }
 

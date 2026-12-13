@@ -7,7 +7,7 @@ import { POST } from '@/app/api/notifications/morning-tick/route';
 const now = new Date('2026-10-10T13:00:00Z');
 let userId: string;
 beforeEach(async () => {
-  userId = (await prisma.user.create({ data: { email: `morning-${crypto.randomUUID()}@example.test`, name: 'Morning Test', passwordHash: 'unused', timeZone: 'America/Los_Angeles', preference: { create: { morningSummary: true, emailEnabled: true } } } })).id;
+  userId = (await prisma.user.create({ data: { email: `morning-${crypto.randomUUID()}@example.test`, name: 'Morning Test', passwordHash: 'unused', timeZone: 'America/Los_Angeles', preference: { create: { morningSummary: true, emailEnabled: true, workingDays: '1,2,3,4,5' } } } })).id;
   vi.spyOn(emailProvider, 'send').mockResolvedValue({ status: 'SENT', id: 'test' });
 });
 afterEach(async () => {
@@ -41,6 +41,7 @@ describe('local morning delivery', () => {
     expect(email.html).toContain('Open NexDo');
     expect(email.text).toContain('not one of your selected working days');
     expect(email.text).not.toContain('0 free minutes');
+    expect(email.text).toContain('Individual task reminders are not sent by email.');
     expect(email.text).toContain('Call dentist');
     expect(email.text).toContain('Team meeting');
     expect(email.text).not.toContain('Tomorrow only');
