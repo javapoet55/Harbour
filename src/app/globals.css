@@ -449,3 +449,14 @@ body { background:radial-gradient(ellipse at 0 0,#dff6ff,transparent 48%),radial
   .side-app { gap:8px; padding:12px 10px; } .side-app small { display:none; } .side-app img { width:96px; height:96px; }
 }
 @media (max-height:760px) { .side-ai { display:none; } .side-app img { width:88px; height:88px; } }
+
+.voice-suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 0 0; flex-shrink: 0; }
+.voice-suggestions button { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 9px 11px; border: 1px solid #ddd7fa; border-radius: 12px; background: #f6f3ff; color: #483393; font-size: 13px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+.voice-suggestions button svg { flex-shrink: 0; }
+.voice-suggestions button:hover { background: #ebe5ff; }
+.voice-suggestions button:disabled { opacity: .6; cursor: wait; }
+.voice-suggestions button:focus-visible { outline: 2px solid #6345dd; outline-offset: 2px; }
+@media (max-width: 767px) {
+  .harbor-voice-dock:not(.voice-sheet-open) .voice-suggestions { display: none; }
+  .voice-suggestions { grid-template-columns: 1fr; gap: 6px; padding-top: 8px; }
+}

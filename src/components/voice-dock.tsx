@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, X, CalendarDays, ChevronRight, Sparkles, Target, AlarmClock, CalendarSearch, Sunrise } from 'lucide-react';
+import { Mic, X, CalendarDays, ChevronRight, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import type { ExecutiveRecommendation } from '@/lib/executive-contract';
 import { normalizeSectionTitle, splitSectionItem } from '@/lib/assistant-sections';
+import { DEFAULT_ASSISTANT_PROMPTS, normalizeAssistantPrompts } from '@/lib/assistant-prompts';
 import { useFocusSession, formatFocus } from './focus-session';
 
 type VoiceState = 'idle' | 'listening' | 'processing' | 'confirm' | 'error';
@@ -42,39 +43,6 @@ function AnswerSections({ visual }: { visual: Turn['visual'] }) {
   );
 }
 
-const PROMPT_SHORTCUTS = [
-  {
-    label: 'Give me my full briefing',
-    detail: 'Priorities, deadlines, conflicts, and your next move',
-    prompt: 'Nexdo, brief me',
-    Icon: Sparkles,
-  },
-  {
-    label: 'Pick my Top 3 focus tasks',
-    detail: 'Ranked by urgency, effort, and completion risk',
-    prompt: 'What should I focus on today?',
-    Icon: Target,
-  },
-  {
-    label: 'Show deadlines and risks',
-    detail: 'See what is due in the next 5 days',
-    prompt: 'What deadlines are coming in the next 5 days?',
-    Icon: AlarmClock,
-  },
-  {
-    label: 'Find time in my schedule',
-    detail: 'Surface open time around calendar commitments',
-    prompt: 'Show me my free time today',
-    Icon: CalendarSearch,
-  },
-  {
-    label: 'Help me plan tomorrow',
-    detail: 'Check whether tomorrow has enough capacity',
-    prompt: 'Plan tomorrow so I can finish everything',
-    Icon: Sunrise,
-  },
-] as const;
-
 export function VoiceDock() {
   const focus = useFocusSession();
   const pathname = usePathname();
@@ -83,6 +51,7 @@ export function VoiceDock() {
   const [text, setText] = useState('');
   const [turn, setTurn] = useState<Turn | null>(null);
   const [error, setError] = useState('');
+  const [prompts, setPrompts] = useState(DEFAULT_ASSISTANT_PROMPTS);
   const recRef = useRef<SpeechRecognition | null>(null);
   const turnRequestRef = useRef(0);
   const contextActionRef = useRef<string | undefined>(undefined);
@@ -179,6 +148,7 @@ export function VoiceDock() {
   }, []);
 
   async function submit(transcript: string, confirmActionId?: string, rejectActionId?: string) {
+    if (state === 'processing') return;
     if (!transcript.trim() && !confirmActionId && !rejectActionId) return;
     const requestId = ++turnRequestRef.current;
     setSheetOpen(true);
@@ -224,6 +194,21 @@ export function VoiceDock() {
     recRef.current.start();
   }
 
+  useEffect(() => {
+    if ((pathname === '/' && !summoned && !sheetOpen) || state === 'processing' || state === 'listening') return;
+    const controller = new AbortController();
+    void fetch('/api/assistant/prompts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page: pathname, question: question.slice(0, 4000), answer: (turn?.spoken || turn?.visual.summary || '').slice(0, 6000) }),
+      signal: controller.signal,
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!controller.signal.aborted) setPrompts(normalizeAssistantPrompts(data.prompts));
+    }).catch(() => { /* Keep three usable suggestions if refresh fails. */ });
+    return () => controller.abort();
+  }, [pathname, summoned, sheetOpen, state, turn, question]);
+
   // My Day has its own Ask Nexdo bar at the top of the page, so on a desktop this dock stays out of the
   // way there until a question has been asked, and can be closed again afterwards.
   const onMyDay = pathname === '/' && !mobileView;
@@ -255,18 +240,21 @@ export function VoiceDock() {
             }}
           >
             <input
-              ref={inputRef} className="harbor-input min-w-0"
+              ref={inputRef} className="harbor-input min-w-0 flex-1"
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder={sheetOpen && mobileView ? 'Type a follow-up…' : 'Ask Nexdo…'}
               aria-label="Text assistant"
             />
-            <button type="submit" className="harbor-btn harbor-btn-brand px-3">Ask</button>
+            <button type="submit" className="harbor-btn harbor-btn-brand shrink-0 whitespace-nowrap px-3" disabled={state === 'processing' || !text.trim()}>Ask NexDo</button>
           </form>
         </div>
         {SHOW_MIC && <p className="voice-desktop-status mt-2 hidden text-xs uppercase tracking-wide text-[var(--faint)] sm:block">Voice is {state.replace('-', ' ')}</p>}
+        <nav className="voice-suggestions" aria-label="Suggested questions">
+          {prompts.map((prompt) => <button key={prompt} type="button" disabled={state === 'processing'} onClick={() => void submit(prompt)}><Sparkles size={15} aria-hidden="true" /><span>{prompt}</span></button>)}
+        </nav>
         <div className="voice-conversation">
-        {sheetOpen && mobileView && <>{history.slice(0, turn ? -1 : undefined).map((item, index) => <div key={index} className="voice-history"><p className="voice-question">{item.question}</p>{item.visual?.sections?.length ? <details><summary className="voice-response-summary">Previous answer · {item.visual.summary}</summary><AnswerSections visual={item.visual} /></details> : <p className="voice-answer">{item.answer}</p>}</div>)}{question && <p className="voice-question">{question}</p>}{!question && <div className="voice-welcome"><p>Let’s make room for what matters.</p><div className="voice-prompt-list" aria-label="Suggested questions">{PROMPT_SHORTCUTS.map(({ label, detail, prompt, Icon }) => <button key={label} type="button" className="voice-prompt" onClick={() => void submit(prompt)}><Icon size={19} aria-hidden="true" /><span><strong>{label}</strong><small>{detail}</small></span><ChevronRight size={18} aria-hidden="true" /></button>)}</div></div>}</>}
+        {sheetOpen && mobileView && <>{history.slice(0, turn ? -1 : undefined).map((item, index) => <div key={index} className="voice-history"><p className="voice-question">{item.question}</p>{item.visual?.sections?.length ? <details><summary className="voice-response-summary">Previous answer · {item.visual.summary}</summary><AnswerSections visual={item.visual} /></details> : <p className="voice-answer">{item.answer}</p>}</div>)}{question && <p className="voice-question">{question}</p>}</>}
         {state === 'processing' && <p role="status" className="p-3 text-sm text-[var(--muted)]">Nexdo is thinking…</p>}
         {state === 'listening' && <p role="status" className="p-3 text-sm text-[var(--muted)]">Listening…</p>}
         {error && <p role="alert" className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
@@ -284,7 +272,7 @@ export function VoiceDock() {
               {focus.session && <div className="nexdo-inline-focus"><strong>{focus.session.title} · {formatFocus(focus.seconds)}</strong><button className="harbor-btn" type="button" onClick={focus.toggle}>{focus.session.endsAt ? 'Pause' : 'Resume'}</button></div>}
               {focus.error && <p role="alert">{focus.error}</p>}
               <details><summary>How Nexdo decided</summary><ul>{turn.executive.assumptions.map((item) => <li key={item}>{item}</li>)}</ul></details>
-              <div className="nexdo-followups" aria-label="Follow-up questions">{(turn.executive.intent === 'DRIVING_BRIEFING' ? ['Tell me about the conflict.', 'What can wait?', "What's my first meeting?"] : turn.executive.intent === 'FIX_SCHEDULE' ? ["Don't move that meeting.", 'What can wait?'] : ['Why?', 'Give me another one.', "I don't want to work on that."]).map((prompt) => <button className="harbor-btn" key={prompt} onClick={() => void submit(prompt)}>{prompt}</button>)}</div>
+
             </div>}
             {turn.visual.tasks.length > 0 && (!turn.visual.sections?.length || turn.confirmation) && <ul className="voice-results">{turn.visual.tasks.map((item, index) => <li key={`${index}-${item}`}><span>{index + 1}</span><p>{item.replace(/^\d+\.\s*/, '')}</p></li>)}</ul>}
             {turn.confirmation && (
