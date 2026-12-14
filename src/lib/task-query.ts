@@ -140,7 +140,8 @@ export function startOfDay(at: number, timeZone: string): number {
 export function addDays(at: number, days: number, timeZone: string): number {
   const [year, month, day] = dayKey(at, timeZone).split('-').map(Number);
   // Noon keeps the arithmetic clear of both DST edges before the day is re-derived.
-  return startOfDay(Date.UTC(year, month - 1, day + days, 12), timeZone);
+  const noon = Date.UTC(year, month - 1, day + days, 12);
+  return startOfDay(noon - zoneOffset(noon, timeZone), timeZone);
 }
 
 /** The day interval containing `at`: `calendar.dateInterval(of: .day, for:)`. */
