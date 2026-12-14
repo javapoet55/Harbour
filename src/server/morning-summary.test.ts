@@ -8,7 +8,7 @@ const now = new Date('2026-10-10T13:00:00Z');
 let userId: string;
 beforeEach(async () => {
   vi.stubEnv('RAILWAY_ENVIRONMENT_ID', 'ae671585-c210-4f49-b8f8-9047e9f38182');
-  userId = (await prisma.user.create({ data: { email: `morning-${crypto.randomUUID()}@example.test`, name: 'Morning Test', passwordHash: 'unused', timeZone: 'America/Los_Angeles', preference: { create: { morningSummary: true, emailEnabled: true } } } })).id;
+  userId = (await prisma.user.create({ data: { email: `morning-${crypto.randomUUID()}@example.test`, name: 'Morning Test', passwordHash: 'unused', timeZone: 'America/Los_Angeles', preference: { create: { morningSummary: true, emailEnabled: true, workingDays: '1,2,3,4,5' } } } })).id;
   vi.spyOn(emailProvider, 'send').mockResolvedValue({ status: 'SENT', id: 'test' });
 });
 afterEach(async () => {
