@@ -34,6 +34,12 @@ model User {
   // Cookies signed before this moment are refused ("sign out everywhere", password change or reset).
   sessionsRevokedAt DateTime?
   sessions UserSession[]
+  // Set by an administrator (admin app → Security). A suspended account cannot sign in or use a session.
+  suspendedAt DateTime?
+  suspendedReason String?
+  // Set by an administrator: the next sign-in is refused until the password is reset by emailed code.
+  passwordResetRequiredAt DateTime?
+  securityEvents SecurityEvent[]
 
   moments ImportantMoment[]
   momentEmailAccount MomentEmailAccount?
@@ -718,6 +724,10 @@ model UserSession {
   createdAt  DateTime @default(now())
   lastSeenAt DateTime @default(now())
   expiresAt  DateTime
+  // Where the session was started, for the admin security panel. Keyed hash plus a masked hint; see src/server/security/refs.ts.
+  ipRef      String?
+  ipHint     String?
+  device     String?
   @@index([userId])
   @@index([expiresAt])
 }
@@ -1049,4 +1059,76 @@ model AiDailyUsage {
 
   @@id([userId, feature, day])
   @@index([day])
+}
+
+/// Append-only record of security-relevant events (sign-ins, refusals, limits, admin sign-ins).
+/// Never holds passwords, codes, tokens, full email addresses of unknown accounts or raw IP addresses.
+model SecurityEvent {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  /// Last occurrence, for repeated events folded into one row (count > 1).
+  lastSeenAt DateTime @default(now())
+  type       String
+  /// success, failure, blocked or info
+  outcome    String
+  /// info, warn or high
+  severity   String   @default("info")
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// Keyed hash of the email address the event was about, so attempts on one address group together.
+  accountRef String?
+  /// Keyed hash of the client address, and a masked form for people to read.
+  ipRef      String?
+  ipHint     String?
+  device     String?
+  route      String?
+  /// Small JSON object of non-sensitive details.
+  detail     String?
+  count      Int      @default(1)
+  /// Set for folded events: one row per key per time window.
+  bucketKey  String?  @unique
+
+  @@index([createdAt])
+  @@index([type, createdAt])
+  @@index([userId, createdAt])
+  @@index([ipRef, createdAt])
+  @@index([accountRef, createdAt])
+}
+
+/// Addresses and email domains an administrator has blocked. Addresses are stored as keyed hashes.
+model SecurityBlock {
+  id          String    @id @default(cuid())
+  /// ip or email_domain
+  kind        String
+  value       String
+  /// What an administrator sees: the masked address or the domain.
+  label       String
+  reason      String
+  createdById String
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  revokedById String?
+
+  @@unique([kind, value])
+  @@index([expiresAt])
+}
+
+/// A security rule that fired. One row per rule, subject and hour (dedupeKey), so a burst raises one alert.
+model SecurityAlert {
+  id             String    @id @default(cuid())
+  createdAt      DateTime  @default(now())
+  rule           String
+  severity       String    @default("warn")
+  summary        String
+  /// Small JSON object: counts, the masked address, the user id or account reference.
+  detail         String
+  /// OPEN, ACKNOWLEDGED or RESOLVED
+  status         String    @default("OPEN")
+  handledById    String?
+  handledAt      DateTime?
+  emailedAt      DateTime?
+  dedupeKey      String    @unique
+
+  @@index([status, createdAt])
 }

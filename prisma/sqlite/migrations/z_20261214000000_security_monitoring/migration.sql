@@ -1,0 +1,65 @@
+-- Security monitoring: an append-only event log, an admin blocklist, alerts, account suspension and
+-- forced password reset, and where each session was started.
+ALTER TABLE "User" ADD COLUMN "suspendedAt" DATETIME;
+ALTER TABLE "User" ADD COLUMN "suspendedReason" TEXT;
+ALTER TABLE "User" ADD COLUMN "passwordResetRequiredAt" DATETIME;
+
+ALTER TABLE "UserSession" ADD COLUMN "ipRef" TEXT;
+ALTER TABLE "UserSession" ADD COLUMN "ipHint" TEXT;
+ALTER TABLE "UserSession" ADD COLUMN "device" TEXT;
+
+CREATE TABLE "SecurityEvent" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastSeenAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "type" TEXT NOT NULL,
+    "outcome" TEXT NOT NULL,
+    "severity" TEXT NOT NULL DEFAULT 'info',
+    "userId" TEXT,
+    "accountRef" TEXT,
+    "ipRef" TEXT,
+    "ipHint" TEXT,
+    "device" TEXT,
+    "route" TEXT,
+    "detail" TEXT,
+    "count" INTEGER NOT NULL DEFAULT 1,
+    "bucketKey" TEXT,
+    CONSTRAINT "SecurityEvent_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX "SecurityEvent_bucketKey_key" ON "SecurityEvent"("bucketKey");
+CREATE INDEX "SecurityEvent_createdAt_idx" ON "SecurityEvent"("createdAt");
+CREATE INDEX "SecurityEvent_type_createdAt_idx" ON "SecurityEvent"("type", "createdAt");
+CREATE INDEX "SecurityEvent_userId_createdAt_idx" ON "SecurityEvent"("userId", "createdAt");
+CREATE INDEX "SecurityEvent_ipRef_createdAt_idx" ON "SecurityEvent"("ipRef", "createdAt");
+CREATE INDEX "SecurityEvent_accountRef_createdAt_idx" ON "SecurityEvent"("accountRef", "createdAt");
+
+CREATE TABLE "SecurityBlock" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "kind" TEXT NOT NULL,
+    "value" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "reason" TEXT NOT NULL,
+    "createdById" TEXT NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expiresAt" DATETIME,
+    "revokedAt" DATETIME,
+    "revokedById" TEXT
+);
+CREATE UNIQUE INDEX "SecurityBlock_kind_value_key" ON "SecurityBlock"("kind", "value");
+CREATE INDEX "SecurityBlock_expiresAt_idx" ON "SecurityBlock"("expiresAt");
+
+CREATE TABLE "SecurityAlert" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "rule" TEXT NOT NULL,
+    "severity" TEXT NOT NULL DEFAULT 'warn',
+    "summary" TEXT NOT NULL,
+    "detail" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'OPEN',
+    "handledById" TEXT,
+    "handledAt" DATETIME,
+    "emailedAt" DATETIME,
+    "dedupeKey" TEXT NOT NULL
+);
+CREATE UNIQUE INDEX "SecurityAlert_dedupeKey_key" ON "SecurityAlert"("dedupeKey");
+CREATE INDEX "SecurityAlert_status_createdAt_idx" ON "SecurityAlert"("status", "createdAt");

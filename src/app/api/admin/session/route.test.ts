@@ -6,7 +6,7 @@ vi.mock('@/server/admin-session', () => ({ adminClientAuthorized: () => true, ad
 vi.mock('@/server/admin-api-session', () => ({ requestAdminCodeApi: mocks.requestAdminCodeApi, verifyAdminCodeApi: vi.fn() }));
 import { POST } from './route';
 
-const request = () => POST(new Request('http://backend.test/api/admin/session', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Client-IP': '192.0.2.1' }, body: JSON.stringify({ action: 'request', email: 'admin@nexdo.test' }) }));
+const request = () => POST(new Request('http://backend.test/api/admin/session', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Client-IP': '192.0.2.1', 'X-Admin-Client-User-Agent': 'Mozilla/5.0 Test' }, body: JSON.stringify({ action: 'request', email: 'admin@nexdo.test' }) }));
 beforeEach(() => { mocks.after.mockReset(); mocks.requestAdminCodeApi.mockReset(); });
 
 it('hands the email send to after() so Next keeps it running after the response', async () => {
@@ -15,7 +15,8 @@ it('hands the email send to after() so Next keeps it running after the response'
   mocks.requestAdminCodeApi.mockResolvedValue({ delivery });
   const response = await request();
   expect(response.status).toBe(200);
-  expect(mocks.requestAdminCodeApi).toHaveBeenCalledWith('admin@nexdo.test', '192.0.2.1');
+  // The visitor's address and browser, as forwarded by the admin frontend, go with the request for the security log.
+  expect(mocks.requestAdminCodeApi).toHaveBeenCalledWith('admin@nexdo.test', '192.0.2.1', 'Mozilla/5.0 Test');
   expect(mocks.after).toHaveBeenCalledWith(delivery);
   finish();
 });

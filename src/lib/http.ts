@@ -14,6 +14,10 @@ export function jsonError(err: unknown) {
     const messages: Record<string, string> = { AUTH_RATE_LIMITED: 'Too many attempts. Please try again later.', BOT_CHECK_FAILED: 'Please complete the security check and try again.', SIGNUP_SECURITY_UNAVAILABLE: 'Account security checks are temporarily unavailable. Please try again shortly.', DISPOSABLE_EMAIL: 'Please use a permanent email address to create your Nexdo account.', INVALID_EMAIL_DOMAIN: 'Please enter a valid email address.' };
     return NextResponse.json({ error: messages[err.message] }, { status: err.message === 'AUTH_RATE_LIMITED' ? 429 : err.message === 'SIGNUP_SECURITY_UNAVAILABLE' ? 503 : 400 });
   }
+  // Security monitoring (src/server/security): the admin blocklist, account suspension and forced password reset.
+  if (err instanceof Error && err.message === 'ACCESS_BLOCKED') return NextResponse.json({ code: 'ACCESS_BLOCKED', error: 'This request can’t be completed from your network. If you think this is a mistake, contact Nexdo support.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+  if (err instanceof Error && err.message === 'ACCOUNT_SUSPENDED') return NextResponse.json({ code: 'ACCOUNT_SUSPENDED', error: 'This account is suspended. Contact Nexdo support for help.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+  if (err instanceof Error && err.message === 'PASSWORD_RESET_REQUIRED') return NextResponse.json({ code: 'PASSWORD_RESET_REQUIRED', error: 'For your security, reset your password before signing in. Choose “Forgot password” to get a reset code.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
   if (err instanceof Error && err.message === 'TASK_CHANGED') return NextResponse.json({ error: 'Your task changed. Refresh and try again.' }, { status: 409 });
   if (err instanceof Error && err.message === 'INVALID_TASK_STATE') return NextResponse.json({ error: 'Restore this task before starting it.' }, { status: 409 });
   if (err instanceof ScheduleWarning) return NextResponse.json({ code: 'SCHEDULE_WARNING', error: err.message, warnings: err.warnings }, { status: 409 });

@@ -3,6 +3,8 @@
 // cannot know the nonce, so a script smuggled into AI or user text does not run even if an escaping
 // mistake ever let it reach the page. React escapes all such text already; this is the second lock.
 
+export const CSP_REPORT_PATH = '/api/security/csp-report';
+
 /** A fresh, unguessable value per response. */
 export function createNonce() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -34,6 +36,8 @@ export function contentSecurityPolicy(nonce: string, options: { development?: bo
     "base-uri 'self'",
     "object-src 'none'",
     ...(development ? [] : ['upgrade-insecure-requests']),
+    // Browsers post what they blocked here; it appears in the admin app under Security.
+    `report-uri ${CSP_REPORT_PATH}`,
   ];
   return directives.join('; ');
 }

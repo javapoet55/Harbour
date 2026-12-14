@@ -8,6 +8,7 @@ import { revokeAllSessions } from '@/server/session-store';
 import { validatePassword } from '@/server/account-auth';
 import { healthRoute } from '@/server/health/telemetry';
 import { jsonError } from '@/lib/http';
+import { recordSecurityEvent } from '@/server/security/events';
 
 const input = z.object({ currentPassword: z.string().min(1).max(72), newPassword: z.string().min(1).max(72), confirmPassword: z.string().min(1).max(72) });
 async function changePassword(req: Request) {
@@ -20,6 +21,8 @@ async function changePassword(req: Request) {
     validatePassword(newPassword);
     if (!user.passwordHash) return NextResponse.json({ error: 'This account uses a sign-in provider. Use password reset to set a password first.' }, { status: 400 });
     if (Buffer.byteLength(currentPassword, 'utf8') > 72 || !await bcrypt.compare(currentPassword, user.passwordHash)) {
+      // Someone on a signed-in device who does not know the password.
+      await recordSecurityEvent({ type: 'auth.password.change_failed', outcome: 'failure', request: req, userId: user.id });
       return NextResponse.json({ error: 'Your current password is incorrect.' }, { status: 400 });
     }
     if (currentPassword === newPassword) return NextResponse.json({ error: 'Choose a different new password.' }, { status: 400 });
@@ -29,6 +32,7 @@ async function changePassword(req: Request) {
     // A changed password signs out every device, not only this one: whoever knew the old password is out.
     await revokeAllSessions(user.id);
     await clearSession();
+    await recordSecurityEvent({ type: 'auth.password.changed', outcome: 'success', request: req, userId: user.id });
     return NextResponse.json({ ok: true });
   } catch (error) { return jsonError(error); }
 }

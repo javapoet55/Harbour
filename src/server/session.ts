@@ -2,6 +2,8 @@ import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 import { sessionSigningKey } from './session-key';
 import { createSession, revokeSession, sessionMaxAgeMs } from './session-store';
+import { prisma } from './db';
+import { currentSecurityContext } from './security/refs';
 
 const COOKIE = 'harbor_session';
 // HttpOnly keeps the cookie away from page scripts. Secure is on wherever NODE_ENV is production (every
@@ -16,7 +18,10 @@ const cookieOptions = () => ({ httpOnly: true, secure: process.env.NODE_ENV === 
  */
 export async function writeSession(userId: string, options: { remember?: boolean } = {}) {
   const key = sessionSigningKey(); // Fails before any session is stored when the signing secret is not configured.
-  const session = await createSession(userId, { remember: options.remember });
+  // Every way of signing in ends here, so a suspended account cannot start a session by any of them.
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { suspendedAt: true } });
+  if (account?.suspendedAt) throw new Error('ACCOUNT_SUSPENDED');
+  const session = await createSession(userId, { remember: options.remember, context: await currentSecurityContext() });
   const token = await new SignJWT({ sub: userId, sid: session.id })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()

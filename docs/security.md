@@ -10,6 +10,10 @@
 - Production reminder-ticker requests require the `HARBOR_CRON_SECRET` bearer token.
 - Never overwrite an external calendar event unless the connection is `writeEnabled` and the user confirmed the change.
 
+## Security monitoring
+
+Sign-ins, refusals, limits, policy violations and admin sign-ins are recorded and shown in the admin app under Security, with alerts, a blocklist, account suspension and forced password reset. See [security-monitoring.md](security-monitoring.md).
+
 ## Browser security
 
 What protects a signed-in browser, and where each piece lives. The same rules apply to the admin app (`admin/`) unless noted.
@@ -20,7 +24,7 @@ What protects a signed-in browser, and where each piece lives. The same rules ap
 
 ### Cross-site request forgery
 
-Every `POST`, `PUT`, `PATCH` and `DELETE` is checked in `src/middleware.ts` before any route runs (`src/lib/csrf.ts`). A write is accepted when the browser reports it as same-origin (`Sec-Fetch-Site`), or its `Origin` is this app's own host, `APP_URL`, or an entry in `CSRF_TRUSTED_ORIGINS`. Anything else gets `403` with `code: "CROSS_SITE_REQUEST"` and a `csrf.blocked` log line. Sibling subdomains (`www.`, `admin.`, `app-dev.`) are refused too; `SameSite` cookies alone would trust them.
+Every `POST`, `PUT`, `PATCH` and `DELETE` is checked in `src/middleware.ts` before any route runs (`src/lib/csrf.ts`). A write is accepted when the browser reports it as same-origin (`Sec-Fetch-Site`), or its `Origin` is this app's own host, `APP_URL`, or an entry in `CSRF_TRUSTED_ORIGINS`. Anything else gets `403` with `code: "CROSS_SITE_REQUEST"` and a `csrf.blocked` log line. The refusal is also recorded in the security event log ([security-monitoring.md](security-monitoring.md)). Sibling subdomains (`www.`, `admin.`, `app-dev.`) are refused too; `SameSite` cookies alone would trust them.
 
 Requests with neither header are not browser pages: the iOS and Android apps, the cron workers and Twilio's webhooks. They pass this check and are authenticated as before. No `GET` endpoint changes data; keep it that way, because reads are never checked.
 
@@ -32,7 +36,7 @@ Each page response carries a policy with a fresh nonce (`src/lib/csp.ts`, set in
 
 User and AI text is only ever rendered as React text, which React escapes. `dangerouslySetInnerHTML`, `innerHTML`, `eval` and friends are forbidden by ESLint (`react/no-danger`) and by `src/lib/no-raw-html.test.ts`. The policy is the second lock if that rule is ever broken.
 
-Adding a third-party script, frame, font or API call from the browser means adding its host to `src/lib/csp.ts`; otherwise the browser blocks it. `CSP_REPORT_ONLY=true` switches the policy to report-only (violations appear in the browser console, nothing is blocked) for a cautious first rollout.
+Adding a third-party script, frame, font or API call from the browser means adding its host to `src/lib/csp.ts`; otherwise the browser blocks it. `CSP_REPORT_ONLY=true` switches the policy to report-only (violations appear in the browser console, nothing is blocked) for a cautious first rollout. Either way the policy names a `report-uri`, so browsers post each violation to Nexdo and it appears in the admin app under Security.
 
 Zod is told not to probe for `eval` in the browser (`src/lib/zod-csp.ts`); import that file next to any new client-side schema.
 

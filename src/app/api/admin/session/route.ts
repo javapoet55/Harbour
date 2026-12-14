@@ -24,16 +24,17 @@ async function healthHandlerPOST(request: Request) {
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return reply({ error: 'Enter your email address and the 6-digit code.' }, 400);
   const clientIp = request.headers.get('x-admin-client-ip');
+  const userAgent = request.headers.get('x-admin-client-user-agent');
   const body = parsed.data;
   try {
     if (body.action === 'request') {
       // Delivery continues after the response, so response time does not depend on whether an email is sent.
       // after() tells Next to keep this request's work alive until the send finishes and is logged.
-      const { delivery } = await requestAdminCodeApi(body.email, clientIp);
+      const { delivery } = await requestAdminCodeApi(body.email, clientIp, userAgent);
       afterResponse(delivery);
       return reply(codeRequestAccepted);
     }
-    return reply(await verifyAdminCodeApi(body.email, body.code, clientIp));
+    return reply(await verifyAdminCodeApi(body.email, body.code, clientIp, userAgent));
   } catch (error) {
     const reason = error instanceof Error ? error.message : '';
     if (reason === 'INVALID_ADMIN_CODE') return reply({ error: 'That code is incorrect or has expired. Check the latest email or request a new code.' }, 401);

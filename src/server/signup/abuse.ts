@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import { prisma } from '@/server/db';
 import { sessionSigningKey } from '@/server/session-key';
 import { log } from '@/lib/logger';
+import { recordSecurityEvent } from '@/server/security/events';
 
 export const AUTH_LIMITS = { windowMs: 15 * 60_000, signup: 5, otpRequests: 3, verifyIp: 30, cooldownMs: 60_000 };
 export function securityRef(value: string) {
@@ -43,7 +44,15 @@ export async function consumeLimit(scope: string, identity: string, limit: numbe
       await tx.authRateBucket.updateMany({ where: { key, expiresAt: { lte: now } }, data: { count: 0, expiresAt: new Date(+now + windowMs) } });
       return (await tx.authRateBucket.updateMany({ where: { key, count: { lt: limit } }, data: { count: { increment: 1 } } })).count === 1;
     });
-    if (!allowed) { securityEvent(scope.startsWith('signup') ? 'signup_rate_limited' : 'otp_rate_limited'); throw new Error('AUTH_RATE_LIMITED'); }
+    if (!allowed) {
+      securityEvent(scope.startsWith('signup') ? 'signup_rate_limited' : 'otp_rate_limited');
+      // The 60-second resend cooldown is ordinary impatience and policy reports are not sign-in attempts; every other limit is recorded.
+      if (!scope.startsWith('otp-cooldown') && scope !== 'csp-report') {
+        const byAccount = scope === 'login-account' || scope.startsWith('otp-send');
+        await recordSecurityEvent({ type: 'auth.rate_limited', outcome: 'blocked', email: byAccount ? identity : null, detail: { limit: scope }, fold: { key: `${scope}:${identity}`, windowMs } });
+      }
+      throw new Error('AUTH_RATE_LIMITED');
+    }
   } catch (e) {
     if (e instanceof Error && e.message === 'AUTH_RATE_LIMITED') throw e;
     log('warn', 'signup_rate_store_unavailable'); throw new Error('SIGNUP_SECURITY_UNAVAILABLE');
@@ -108,5 +117,9 @@ export async function verifyBot(token: unknown) {
     if (!response.ok) throw new Error();
     result = await response.json();
   } catch { throw new Error('SIGNUP_SECURITY_UNAVAILABLE'); }
-  if (result.success !== true || result.action !== 'signup' || !hosts.includes(result.hostname)) { securityEvent('signup_bot_check_failed'); throw new Error('BOT_CHECK_FAILED'); }
+  if (result.success !== true || result.action !== 'signup' || !hosts.includes(result.hostname)) {
+    securityEvent('signup_bot_check_failed');
+    await recordSecurityEvent({ type: 'auth.signup.bot_check_failed', outcome: 'blocked' });
+    throw new Error('BOT_CHECK_FAILED');
+  }
 }

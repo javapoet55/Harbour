@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { middleware } from './middleware';
+import { crossSiteReportToken } from '@/lib/cross-site-report';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -66,6 +67,8 @@ describe('cross-site writes', () => {
 
   it('refuses a write another site made the browser send, before any route runs', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const reports = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', reports);
     for (const path of ['/api/tasks', '/api/auth/login', '/api/account', '/api/auth/logout-everywhere']) {
       const response = send(path, path === '/api/account' ? 'DELETE' : 'POST', { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site', cookie: 'harbor_session=valid' });
       expect(response.status, path).toBe(403);
@@ -73,7 +76,45 @@ describe('cross-site writes', () => {
     }
     expect(warn).toHaveBeenCalledTimes(4);
     expect(String(warn.mock.calls[0][0])).toContain('csrf.blocked');
+    await vi.waitFor(() => expect(reports).toHaveBeenCalledTimes(4)); // One report each; see the next test.
+    vi.unstubAllGlobals();
     warn.mockRestore();
+  });
+
+  it('reports the refusal to its own server for the security log, proving itself with the derived token', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubEnv('HARBOR_SESSION_SECRET', 's'.repeat(64));
+    vi.stubEnv('AUTH_TRUSTED_IP_HEADER', 'x-real-ip');
+    vi.stubEnv('PORT', '8080');
+    const sent = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', sent);
+    const pending: Promise<unknown>[] = [];
+    const request = new NextRequest('http://localhost/api/account', { method: 'DELETE', headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site', 'x-real-ip': '203.0.113.60', 'x-forwarded-for': '1.2.3.4', 'user-agent': 'Mozilla/5.0 Test' } });
+    const response = middleware(request, { waitUntil: (promise: Promise<unknown>) => { pending.push(promise); } } as never);
+    expect(response.status).toBe(403); // Answered before the report is sent.
+    await Promise.all(pending);
+    expect(sent).toHaveBeenCalledOnce();
+    const [url, init] = sent.mock.calls[0];
+    // To this server on the local interface, never to the host the browser named.
+    expect(url).toBe('http://127.0.0.1:8080/api/internal/security/cross-site-report');
+    expect(JSON.parse(String(init.body))).toEqual({ reason: 'origin:https://evil.example', path: '/api/account', method: 'DELETE', address: '203.0.113.60', userAgent: 'Mozilla/5.0 Test' });
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${await crossSiteReportToken('s'.repeat(64))}`);
+    vi.unstubAllGlobals();
+  });
+
+  it('still refuses when the report cannot be sent or the secret is missing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const sent = vi.fn(async () => { throw new Error('connection refused'); });
+    vi.stubGlobal('fetch', sent);
+    const blocked = () => send('/api/tasks', 'POST', { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
+    vi.stubEnv('HARBOR_SESSION_SECRET', 's'.repeat(64));
+    expect(blocked().status).toBe(403);
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    vi.stubEnv('HARBOR_SESSION_SECRET', '');
+    expect(blocked().status).toBe(403);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toHaveBeenCalledOnce(); // No secret, no report.
+    vi.unstubAllGlobals();
   });
 
   it("lets the app's own pages and the phone apps write", () => {

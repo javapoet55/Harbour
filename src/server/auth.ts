@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from './db';
 import { readSession } from './session';
 import { userForSession } from './session-store';
+import { requestAddressBlocked } from './security/blocks';
 
 export async function login(email: string, password: string) {
   if (process.env.NODE_ENV === 'production' && password === 'harbor-demo') return null;
@@ -22,6 +23,8 @@ export async function login(email: string, password: string) {
 export async function currentUser() {
   const session = await readSession();
   if (!session) return null;
+  // An address on the admin blocklist is treated as signed out, whatever cookie it presents.
+  if (await requestAddressBlocked()) return null;
   if (session.sessionId) return userForSession(session.sessionId, session.userId);
   // Cookie from before server-side sessions (no session id). It keeps working until its own 14-day expiry
   // unless the user has since signed out everywhere or changed their password. Remove this branch once
@@ -30,7 +33,7 @@ export async function currentUser() {
     where: { id: session.userId, deletedAt: null, emailVerifiedAt: { not: null } },
     include: { preference: true },
   });
-  if (!user || (user.sessionsRevokedAt && session.issuedAt <= user.sessionsRevokedAt)) return null;
+  if (!user || user.suspendedAt || (user.sessionsRevokedAt && session.issuedAt <= user.sessionsRevokedAt)) return null;
   return user;
 }
 

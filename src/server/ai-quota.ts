@@ -1,6 +1,7 @@
 import { prisma } from '@/server/db';
 import { log } from '@/lib/logger';
 import { AI_FEATURE_LABELS, aiQuotaBody } from '@/lib/ai-quota-message';
+import { recordSecurityEvent } from '@/server/security/events';
 
 /**
  * Daily quota for each signed-in AI feature: every account gets AI_DAILY_LIMIT uses (default 10) of each
@@ -56,6 +57,8 @@ export async function takeAiQuota(user: { id: string; timeZone?: string | null }
   }
   if (!taken) {
     log('info', 'ai_quota.limit_reached', { feature });
+    // One row per account, feature and day: the admin Security page lists accounts that keep hitting limits.
+    await recordSecurityEvent({ type: 'ai.quota_reached', outcome: 'blocked', severity: 'info', userId: user.id, detail: { feature, limit }, fold: { key: `${user.id}:${feature}:${day}`, windowMs: 24 * 60 * 60_000 } });
     throw new AiQuotaError(feature, limit, resetsAt);
   }
   return { day, limit };

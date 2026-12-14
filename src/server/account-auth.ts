@@ -186,7 +186,8 @@ export async function resetPassword(input: { email: string; code: string; passwo
     if (claimed.count !== 1) throw new Error('INVALID_RESET_CODE');
     await tx.emailVerificationToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } });
     // A valid reset code proves control of the inbox, so it also verifies the email.
-    await tx.user.update({ where: { id: user.id }, data: { passwordHash, emailVerifiedAt: user.emailVerifiedAt ?? new Date() } });
+    // It also satisfies a reset an administrator required (passwordResetRequiredAt).
+    await tx.user.update({ where: { id: user.id }, data: { passwordHash, emailVerifiedAt: user.emailVerifiedAt ?? new Date(), passwordResetRequiredAt: null } });
     // Whoever was signed in with the forgotten password is signed out everywhere.
     await revokeAllSessions(user.id, tx);
     await recordPromotionEligibility(user.id, tx);

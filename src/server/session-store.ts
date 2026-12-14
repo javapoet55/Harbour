@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Prisma } from '@/generated/prisma';
 import { prisma } from './db';
+import type { SecurityContext } from './security/refs';
 
 // Server-side record of every signed-in browser and app. The session cookie only names a row here, so
 // deleting the row signs that device out at once, wherever a copy of its cookie may be.
@@ -31,14 +32,15 @@ export const UNREMEMBERED_SESSION_MS = DAY_MS;
  * Starts a session for this user and removes that user's dead ones, so the table needs no cleanup job.
  * `remember: false` is a sign-in on a browser the user does not want to stay signed in on.
  */
-export async function createSession(userId: string, options: { remember?: boolean; now?: Date } = {}) {
+export async function createSession(userId: string, options: { remember?: boolean; now?: Date; context?: SecurityContext } = {}) {
   const now = options.now ?? new Date();
   const id = randomBytes(32).toString('hex');
   const lifetime = options.remember === false ? Math.min(UNREMEMBERED_SESSION_MS, sessionMaxAgeMs()) : sessionMaxAgeMs();
   const expiresAt = new Date(now.getTime() + lifetime);
   await prisma.$transaction([
     prisma.userSession.deleteMany({ where: { userId, OR: [{ expiresAt: { lte: now } }, { lastSeenAt: { lte: new Date(now.getTime() - sessionIdleMs()) } }] } }),
-    prisma.userSession.create({ data: { id, userId, lastSeenAt: now, expiresAt } }),
+    // Where the session started (masked address, device), shown to administrators in the Security panel.
+    prisma.userSession.create({ data: { id, userId, lastSeenAt: now, expiresAt, ipRef: options.context?.ipRef, ipHint: options.context?.ipHint, device: options.context?.device } }),
   ]);
   return { id, expiresAt };
 }
@@ -47,7 +49,7 @@ export async function createSession(userId: string, options: { remember?: boolea
 export async function userForSession(id: string, userId: string, now = new Date()) {
   const session = await prisma.userSession.findUnique({ where: { id }, include: { user: { include: { preference: true } } } });
   if (!session || session.userId !== userId || !sessionActive(session, now)) return null;
-  if (session.user.deletedAt || !session.user.emailVerifiedAt) return null;
+  if (session.user.deletedAt || !session.user.emailVerifiedAt || session.user.suspendedAt) return null;
   if (now.getTime() - session.lastSeenAt.getTime() >= SESSION_TOUCH_INTERVAL_MS) {
     // Activity tracking must never fail the request it is observing.
     await prisma.userSession.updateMany({ where: { id }, data: { lastSeenAt: now } }).catch(() => undefined);

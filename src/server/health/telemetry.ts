@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { inc } from '@/lib/metrics';
 import { prisma } from '@/server/db';
+import { recordSecurityEvent } from '@/server/security/events';
+import { currentSecurityContext } from '@/server/security/refs';
 
 export const healthContext = new AsyncLocalStorage<{ traceId: string; feature: string; userId?: string }>();
 export const newTrace = () => randomBytes(16).toString('hex');
@@ -52,9 +54,27 @@ export function healthRoute<A extends unknown[]>(operation: string, handler: (..
         const headers = new Headers(response.headers); headers.set('X-Request-ID', traceId);
         return new Response(response.body, { status, statusText: response.statusText, headers });
       } catch (error) { errorCode = safeError(error); throw error; }
-      finally { await recordEvent({ kind: 'api', service: 'API', operation, status, durationMs: performance.now() - start, errorCode }); }
+      finally {
+        await recordEvent({ kind: 'api', service: 'API', operation, status, durationMs: performance.now() - start, errorCode });
+        await recordRefusal(operation, status, args[0]);
+      }
     });
   };
+}
+/**
+ * Requests answered 401 or 403 go to the security event log, one row per address and route per ten
+ * minutes with a count, so an address working through the API without a session stands out. The auth
+ * and admin sign-in routes record their own, more specific events and are left out.
+ */
+async function recordRefusal(operation: string, status: number, request: unknown) {
+  if ((status !== 401 && status !== 403) || !(request instanceof Request)) return;
+  if (operation.includes('/api/auth/') || operation.includes('/api/admin/session')) return;
+  // Neither call throws: this runs after every response and must never change one.
+  const context = await currentSecurityContext(request);
+  await recordSecurityEvent({
+    type: status === 401 ? 'request.unauthorized' : 'request.forbidden', outcome: 'failure', severity: 'info', context, route: operation,
+    userId: healthContext.getStore()?.userId, fold: { key: `${context.ipRef ?? 'unknown'}:${operation}`, windowMs: 10 * 60_000 },
+  });
 }
 const hosts: Record<string, string> = {
   'api.nal.usda.gov': 'USDA FoodData Central', 'world.openfoodfacts.org': 'Open Food Facts',

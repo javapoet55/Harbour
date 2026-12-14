@@ -15,6 +15,11 @@ describe('content security policy', () => {
     expect(scripts).not.toMatch(/\s(\*|https:|data:|blob:)(\s|$)/);
   });
 
+  it('asks browsers to report what was blocked to Nexdo itself, in development too', () => {
+    expect(directive(policy, 'report-uri')).toBe('report-uri /api/security/csp-report');
+    expect(directive(contentSecurityPolicy('abc123', { development: true }), 'report-uri')).toBe('report-uri /api/security/csp-report');
+  });
+
   it('blocks plugins, foreign form targets, base-tag hijacking and framing by other sites', () => {
     expect(directive(policy, 'object-src')).toBe("object-src 'none'");
     expect(directive(policy, 'form-action')).toBe("form-action 'self'");

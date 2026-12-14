@@ -33,7 +33,10 @@ function LoginForm() {
           router.push(`/verify-email?email=${encodeURIComponent(body.email || email)}&reason=unverified`);
           return;
         }
-        setError('Those credentials were not accepted.');
+        // These three are told only to someone who gave the right password (or whose network is blocked),
+        // and the person needs to know what to do next. Every other failure gets the same plain answer.
+        const explained = ['PASSWORD_RESET_REQUIRED', 'ACCOUNT_SUSPENDED', 'ACCESS_BLOCKED'].includes(body.code) && typeof body.error === 'string';
+        setError(explained ? body.error : 'Those credentials were not accepted.');
         return;
       }
       router.push('/');
