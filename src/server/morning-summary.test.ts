@@ -38,12 +38,12 @@ describe('local morning delivery', () => {
     const email = vi.mocked(emailProvider.send).mock.calls[0][0];
     expect(email.to).toBe(`updated-${userId}@example.test`);
     expect(email.html).toContain('<h2');
-    expect(email.html).toContain('Saturday, October 10, 2026');
-    expect(email.html).toContain('Pacific Daylight Time');
+    expect(email.html).toContain('Saturday, October 10');
+    expect(email.html).toContain('Pacific time');
     expect(email.html).toContain('Open NexDo');
-    expect(email.text).toContain('not one of your selected working days');
+    expect(email.text).toContain('Today’s schedule');
     expect(email.text).not.toContain('0 free minutes');
-    expect(email.text).toContain('Individual task reminders are not sent by email.');
+    expect(email.text).toContain('Needs attention');
     expect(email.text).toContain('Call dentist');
     expect(email.text).toContain('Team meeting');
     expect(email.text).not.toContain('Tomorrow only');
@@ -52,6 +52,26 @@ describe('local morning delivery', () => {
     expect(emailProvider.send).toHaveBeenCalledTimes(1);
     await runMorningSummaries(new Date(+now + 86400000), { userId });
     expect(emailProvider.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders contact numbers, escaped titles and distinct links for overlapping podcast reminders', async () => {
+    const startAt = new Date('2026-10-10T19:00:00Z');
+    const titles = ['Call <clinic> (650) 555-0123', 'Podcast https://example.test/one', 'Podcast https://example.test/two', 'Podcast https://example.test/one'];
+    await prisma.task.createMany({ data: titles.map(title => ({ userId, title, startAt, durationMin: 30 })) });
+    await runMorningSummaries(now, { userId });
+    const { text, html } = vi.mocked(emailProvider.send).mock.calls[0][0];
+    expect(html).toContain('href="tel:6505550123"');
+    expect(html).toContain('&lt;clinic&gt;');
+    expect(text).toContain('Noon — Call <clinic>');
+    expect(text).toContain('3 overlapping podcast reminders, 2 episodes.');
+    expect(html?.match(/href="https:\/\/example\.test\/one"/g)).toHaveLength(1);
+  });
+
+  it('renders an empty schedule without an attention panel', async () => {
+    await runMorningSummaries(now, { userId });
+    const { html } = vi.mocked(emailProvider.send).mock.calls[0][0];
+    expect(html).toContain('Nothing scheduled today.');
+    expect(html).not.toContain('Needs attention');
   });
 
   it('delivers once across cloned environments and repeated production ticks', async () => {
