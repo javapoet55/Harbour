@@ -4,6 +4,9 @@ import { buildTodayBriefing } from './schedule-intelligence';
 import { renderEmail } from './email/template';
 import { tzToday, ymd, zonedDateTime } from '@/lib/time';
 
+// Railway environment IDs remain stable across renames and are distinct on cloned environments.
+const BRIEFING_PRODUCTION_ENVIRONMENT = 'ae671585-c210-4f49-b8f8-9047e9f38182';
+
 /** A one-hour recovery window handles worker restarts, without sending stale evening briefs. */
 export function morningDay(now: Date, timeZone: string): string | null {
   try {
@@ -14,6 +17,9 @@ export function morningDay(now: Date, timeZone: string): string | null {
 }
 export async function runMorningSummaries(now = new Date(), scope?: { userId: string }) {
   const counts = { sent: 0, skipped: 0, failed: 0 };
+  // Every environment has its own database, so per-account delivery claims alone cannot
+  // stop a staging or development copy of the same account from emailing the customer.
+  if (process.env.RAILWAY_ENVIRONMENT_ID !== BRIEFING_PRODUCTION_ENVIRONMENT) return counts;
   let cursor: string | undefined;
   do {
     const users = await prisma.user.findMany({

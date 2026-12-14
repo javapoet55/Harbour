@@ -7,10 +7,12 @@ import { POST } from '@/app/api/notifications/morning-tick/route';
 const now = new Date('2026-10-10T13:00:00Z');
 let userId: string;
 beforeEach(async () => {
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID', 'ae671585-c210-4f49-b8f8-9047e9f38182');
   userId = (await prisma.user.create({ data: { email: `morning-${crypto.randomUUID()}@example.test`, name: 'Morning Test', passwordHash: 'unused', timeZone: 'America/Los_Angeles', preference: { create: { morningSummary: true, emailEnabled: true } } } })).id;
   vi.spyOn(emailProvider, 'send').mockResolvedValue({ status: 'SENT', id: 'test' });
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await prisma.user.delete({ where: { id: userId } });
 });
@@ -49,6 +51,18 @@ describe('local morning delivery', () => {
     expect(emailProvider.send).toHaveBeenCalledTimes(1);
     await runMorningSummaries(new Date(+now + 86400000), { userId });
     expect(emailProvider.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('delivers once across cloned environments and repeated production ticks', async () => {
+    for (const environment of ['ceec0fbd-99c0-4999-b8d4-1c22b4d84691', '87ef667d-83c1-4e44-b999-da36996d4cfd', 'preview', '']) {
+      vi.stubEnv('RAILWAY_ENVIRONMENT_ID', environment);
+      expect(await runMorningSummaries(now, { userId })).toEqual({ sent: 0, skipped: 0, failed: 0 });
+    }
+    expect(await prisma.userMemory.count({ where: { userId, source: 'morning-summary' } })).toBe(0);
+    expect(emailProvider.send).not.toHaveBeenCalled();
+    vi.stubEnv('RAILWAY_ENVIRONMENT_ID', 'ae671585-c210-4f49-b8f8-9047e9f38182');
+    await Promise.all([runMorningSummaries(now, { userId }), runMorningSummaries(now, { userId })]);
+    expect(emailProvider.send).toHaveBeenCalledTimes(1);
   });
 
   it.each(['morningSummary', 'emailEnabled'] as const)('honors disabled %s', async field => {
