@@ -1,7 +1,7 @@
 import { prisma } from '@/server/db';
 import { emailProvider } from '@/providers';
 import { buildTodayBriefing } from './schedule-intelligence';
-import { renderEmail } from './email/template';
+import { renderMorningBriefing } from './email/morning-briefing';
 import { tzToday, ymd, zonedDateTime } from '@/lib/time';
 
 // Railway environment IDs remain stable across renames and are distinct on cloned environments.
@@ -39,26 +39,7 @@ export async function runMorningSummaries(now = new Date(), scope?: { userId: st
         // A sending/uncertain attempt is never automatically replayed: the provider may have accepted it.
         if (previous && (previous.status !== 'retry' || previous.attempts >= 3 || previous.retryAt > +now)) { counts.skipped++; continue; }
         const briefing = await buildTodayBriefing(user.id, now);
-        const dateLabel = new Intl.DateTimeFormat('en-US', { timeZone: user.timeZone, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(now);
-        const zoneLabel = new Intl.DateTimeFormat('en-US', { timeZone: user.timeZone, timeZoneName: 'long' }).formatToParts(now).find(part => part.type === 'timeZoneName')?.value ?? user.timeZone.replaceAll('_', ' ');
-        const today = briefing.today;
-        const message = renderEmail({
-          heading: 'Your morning briefing', preheader: briefing.visual.summary,
-          subheading: `${dateLabel} · ${zoneLabel}`,
-          intro: today.commitments ? 'Here’s your day ahead, with your schedule and the items that need attention.' : 'A little room to breathe. Nothing is scheduled today.',
-          metrics: [{ label: 'Appointments', value: String(today.appointments) }, { label: 'Open tasks', value: String(today.tasks) }, { label: 'Attention items', value: String(today.attention.length) }],
-          sections: [
-            { title: 'Your schedule', items: briefing.visual.sections[1].items },
-            { title: 'Needs attention', items: briefing.visual.sections[2].items },
-            { title: 'Your next step', items: briefing.visual.sections[3].items },
-            { title: 'Working time', items: [today.workingToday
-              ? `${today.availableMinutes} minutes unreserved during your remaining working hours. This may include several gaps.`
-              : 'Today is not one of your selected working days. You can update Working days in Settings.'] },
-          ],
-          action: { label: 'Open NexDo', path: '/' },
-          footerNote: 'Your daily briefing, delivered at 6:00 a.m. in your profile time zone. To stop these emails, turn off Daily morning email in NexDo Settings.',
-          ignoreNote: 'Based on tasks and calendars synced to NexDo. Device-only Apple Calendar events are not included.',
-        });
+        const message = renderMorningBriefing(briefing.today, briefing.visual.summary);
         // Recheck settings and destination after rendering, immediately before claiming delivery.
         const current = await prisma.user.findFirst({ where: { id: user.id, deletedAt: null, preference: { morningSummary: true, emailEnabled: true } }, select: { email: true, timeZone: true } });
         if (!current || current.timeZone !== user.timeZone) { counts.skipped++; continue; }
