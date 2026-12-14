@@ -1,6 +1,8 @@
 // Content Security Policy for the admin pages. Scripts run only when they carry this response's nonce
 // (Next adds it to its own) or are loaded by one that does. The admin loads nothing from other hosts.
 
+export const CSP_REPORT_PATH = '/api/csp-report';
+
 /** A fresh, unguessable value per response. */
 export function createNonce() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -24,5 +26,7 @@ export function contentSecurityPolicy(nonce: string, options: { development?: bo
     "base-uri 'self'",
     "object-src 'none'",
     ...(development ? [] : ['upgrade-insecure-requests']),
+    // Browsers post what they blocked here; it is forwarded to the backend and shown under Security.
+    `report-uri ${CSP_REPORT_PATH}`,
   ].join('; ');
 }

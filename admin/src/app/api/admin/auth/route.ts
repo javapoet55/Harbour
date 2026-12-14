@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { adminCodeRequestSchema, adminSessionSchema } from '@/contract/session';
 import { BackendError, backendErrorMessage, backendFetch } from '@/server/backend';
 import { allowLoginAttempt } from '@/server/login-limit';
-import { clientIp, sameOrigin } from '@/server/request';
+import { clientIp, clientUserAgent, sameOrigin } from '@/server/request';
 import { requestToken } from '@/server/proxy';
 import { clearSessionCookie, setSessionCookie } from '@/server/session';
 
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
       return response;
     }
     if (!allowLoginAttempt(ip)) return reply({ error: 'Too many attempts. Please try again in 15 minutes.' }, 429);
-    const backend = await backendFetch('/api/admin/session', { method: 'POST', body, clientIp: ip });
+    const backend = await backendFetch('/api/admin/session', { method: 'POST', body, clientIp: ip, clientUserAgent: clientUserAgent(request.headers) });
     if (!backend.ok) {
       if (![400, 401, 429].includes(backend.status)) return unavailable();
       return reply({ error: await backendErrorMessage(backend, 'Unable to sign in.') }, backend.status);

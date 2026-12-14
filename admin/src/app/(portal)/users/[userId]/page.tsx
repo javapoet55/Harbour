@@ -15,6 +15,9 @@ import {
 import { Donut, EmptyState, formatNumber, LineChart, MetricCard, Panel } from '@/components/admin/admin-ui';
 import { adminUserDashboardSchema, isAdminUserId } from '@/contract/user-dashboard';
 import { adminData } from '@/server/admin-data';
+import { UserSecurityPanel } from '@/components/admin/security/user-security-panel';
+import { userSecuritySchema } from '@/contract/security';
+import { changeUserSecurity } from '../../security/actions';
 
 function formatDate(value: string, includeTime = false) {
   return new Date(value).toLocaleString('en-US', {
@@ -28,7 +31,10 @@ const colors = ['#287ff5', '#7b5ce8', '#29bfa8', '#ffb522', '#f05c6b', '#ef793e'
 export default async function AdminUserDashboardPage({ params }: { params: Promise<{ userId: string }> }) {
   const { userId } = await params;
   if (!isAdminUserId(userId)) notFound();
-  const data = await adminData(`/api/admin/users/${userId}`, adminUserDashboardSchema);
+  const [data, security] = await Promise.all([
+    adminData(`/api/admin/users/${userId}`, adminUserDashboardSchema),
+    adminData(`/api/admin/security/users/${userId}`, userSecuritySchema),
+  ]);
   const location = [data.user.city, data.user.country].filter(Boolean).join(', ') || 'Not provided';
   const aiTotal = data.aiBreakdown.reduce((sum, row) => sum + row.value, 0);
   const voiceTotal = data.voiceBreakdown.reduce((sum, row) => sum + row.value, 0);
@@ -43,7 +49,7 @@ export default async function AdminUserDashboardPage({ params }: { params: Promi
       <div className="admin-user-identity"><span>{data.user.initials}</span><div><div><h1>{data.user.name}</h1><b className={data.user.verified ? '' : 'pending'}>{data.user.verified ? 'Verified' : 'Unverified'}</b></div><p>{data.user.email}</p><small>User ID&nbsp; {data.user.id}</small></div></div>
       <dl className="admin-user-facts">
         <div><dt>Current plan</dt><dd><span className={`admin-plan plan-${data.user.plan.toLowerCase()}`}>{data.user.plan === 'MAX' ? 'Max' : data.user.plan === 'PRO' ? 'Pro' : 'Free'}</span></dd></div>
-        <div><dt>Status</dt><dd><span className="admin-status">{data.user.status}</span></dd></div>
+        <div><dt>Status</dt><dd>{security.user.suspendedAt ? <span className="admin-security-badge severity-high">Suspended</span> : <span className="admin-status">{data.user.status}</span>}</dd></div>
         <div><dt>Sign up date</dt><dd><CalendarDays size={16}/><span>{formatDate(data.user.createdAt)}</span></dd></div>
         <div><dt>Last activity</dt><dd><Clock3 size={16}/><span>{formatDate(data.user.lastActiveAt, true)}</span></dd></div>
         <div><dt>Platform</dt><dd><MonitorSmartphone size={16}/><span>{data.device.platform}</span></dd></div>
@@ -52,7 +58,7 @@ export default async function AdminUserDashboardPage({ params }: { params: Promi
     </section>
 
     <nav className="admin-user-tabs" aria-label="User dashboard sections">
-      <a href="#overview" className="active">Overview</a><a href="#usage">Usage &amp; Analytics</a><a href="#voice">Voice Usage</a><a href="#feedback">Feedback</a><a href="#activity">Activity Log</a><a href="#devices">Devices</a><a href="#settings">Settings</a>
+      <a href="#overview" className="active">Overview</a><a href="#usage">Usage &amp; Analytics</a><a href="#voice">Voice Usage</a><a href="#feedback">Feedback</a><a href="#activity">Activity Log</a><a href="#devices">Devices</a><a href="#settings">Settings</a><a href="#security">Security</a>
     </nav>
 
     <div id="overview" className="admin-metrics admin-user-metrics">
@@ -83,6 +89,8 @@ export default async function AdminUserDashboardPage({ params }: { params: Promi
         </div>
       </Panel>
     </div>
+
+    <UserSecurityPanel data={security} act={changeUserSecurity.bind(null, userId)} />
   </>;
 }
 

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { NexdoLogo } from '@/components/nexdo-logo';
 import { useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { BarChart3, Bug, Bot, ChevronDown, ClipboardList, CircleDollarSign, Gauge, HeartPulse, LogOut, Mic2, QrCode, Users } from 'lucide-react';
+import { BarChart3, Bug, Bot, ChevronDown, ClipboardList, CircleDollarSign, Gauge, HeartPulse, LogOut, Mic2, QrCode, ShieldAlert, Users } from 'lucide-react';
 
 const primaryLinks = [
   { href: '/ask', label: 'Ask Nexdo', icon: Bot },
@@ -23,6 +23,7 @@ const reportLinks = [
 
 const otherLinks = [
   { href: '/health', label: 'System Health', icon: HeartPulse },
+  { href: '/security', label: 'Security', icon: ShieldAlert },
 ];
 
 export function AdminShell({ children, name, email }: { children: React.ReactNode; name: string; email: string }) {
