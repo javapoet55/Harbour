@@ -11,7 +11,7 @@ async function errorText(response: Response, fallback: string): Promise<string> 
 }
 
 /** Changing the password signs out every device, this one included, so it ends at the sign-in page. */
-export function ChangePasswordCard() {
+export function ChangePasswordForm() {
   const router = useRouter();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -38,8 +38,8 @@ export function ChangePasswordCard() {
     }
   }
 
-  return <section className="harbor-card p-4" aria-labelledby="acct-password-title">
-    <h2 id="acct-password-title" className="font-semibold">Change password</h2>
+  return <section className="mt-4 border-t border-[var(--line)] pt-4" aria-labelledby="acct-password-title">
+    <h3 id="acct-password-title" className="font-semibold">Change password</h3>
     <form onSubmit={submit} aria-busy={busy}>
       <label className="mt-3 block text-sm">Current password<PasswordInput autoComplete="current-password" value={current} disabled={busy} onChange={(event) => setCurrent(event.target.value)} /></label>
       <label className="mt-3 block text-sm">New password<PasswordInput autoComplete="new-password" value={next} disabled={busy} onChange={(event) => setNext(event.target.value)} /></label>

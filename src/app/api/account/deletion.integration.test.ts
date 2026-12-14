@@ -31,7 +31,12 @@ it('deletes owned data and credentials, clears the session, and rejects an old s
   const response = await DELETE();
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ ok: true });
-  for (const table of [prisma.task, prisma.reminder, prisma.calendarConnection, prisma.emailVerificationToken, prisma.feedback] as any[]) expect(await table.count({ where: { userId: owner.id } })).toBe(0);
+  const where = { userId: owner.id };
+  expect(await prisma.task.count({ where })).toBe(0);
+  expect(await prisma.reminder.count({ where })).toBe(0);
+  expect(await prisma.calendarConnection.count({ where })).toBe(0);
+  expect(await prisma.emailVerificationToken.count({ where })).toBe(0);
+  expect(await prisma.feedback.count({ where })).toBe(0);
   expect(await prisma.user.findUnique({ where: { id: other.id } })).not.toBeNull();
   expect(mocks.clearSession).toHaveBeenCalledOnce();
   expect(await currentUser()).toBeNull();

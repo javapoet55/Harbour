@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Authed } from '@/components/authed';
 import type { PreferenceForm } from '@/lib/types';
 import { readCachedProfile, writeCachedProfile } from '@/lib/profile-cache';
-import { ChangePasswordCard, DeleteAccountCard, ReportBugCard } from '@/components/account-safety';
+import { ChangePasswordForm, DeleteAccountCard, ReportBugCard } from '@/components/account-safety';
 
 type Connection = { id: string; provider: string; accountEmail: string; calendarName: string; visible: boolean; writeEnabled: boolean; status: string; lastSyncedAt: string | null };
 
@@ -181,10 +181,12 @@ export default function SettingsPage() {
           <h2 className="font-semibold">Security</h2>
           <p className="mt-2 text-sm text-[var(--muted)]">Signs you out of Nexdo on every browser and phone, including this one. Use it if you lost a device or signed in on a shared computer.</p>
           <button type="button" className="harbor-btn mt-3" onClick={() => void signOutEverywhere()}>Sign out everywhere</button>
+          <ChangePasswordForm />
         </section>
-        <ChangePasswordCard />
-        <ReportBugCard />
-        <DeleteAccountCard />
+        <div className="grid content-start gap-4">
+          <ReportBugCard />
+          <DeleteAccountCard />
+        </div>
       </div>
       <button type="button" className="harbor-btn harbor-btn-brand mt-4" onClick={() => void save()}>Save settings</button>
       {saved && <p className="mt-3 text-sm text-[var(--ok)]">{saved}</p>}
