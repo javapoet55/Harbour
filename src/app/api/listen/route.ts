@@ -6,16 +6,20 @@ import { healthRoute } from '@/server/health/telemetry';
 import { takeAiQuota, refundAiQuota } from '@/server/ai-quota';
 import { voiceAllowanceResponse, recordVoiceUsage } from '@/server/voice/usage';
 import { jsonError } from '@/lib/http';
-import { pdfLimit } from '@/lib/listen';
+import { pdfLimit, podcastLimit } from '@/lib/listen';
 import { settings, plan, speak } from '@/server/listen';
+import { ArticleError, articleUrl, fetchArticle } from '@/server/listen-article';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
+class LibraryFullError extends Error {}
+const libraryFull = 'Your library holds 20 podcasts. Delete one before creating another.';
 const headers = { 'Cache-Control': 'private, no-store' };
 const fail = (error: string, status = 400) => Response.json({ error }, { status, headers });
 const select = {
   id: true,
   title: true,
+  sourceUrl: true,
   language: true,
   minutes: true,
   format: true,
@@ -115,30 +119,63 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
     if (upload) {
       const form = await body.formData().catch(() => null);
       const pdf = form?.get('pdf');
+      const rawUrl = form?.get('url');
       const opts = settings.safeParse(form && Object.fromEntries(form)).data;
-      if (!opts || !(pdf instanceof File) || pdf.size > pdfLimit || !pdf.name.toLowerCase().endsWith('.pdf'))
-        return fail('Choose a valid PDF up to 4 MB.');
-      const data = Buffer.from(await pdf.arrayBuffer());
-      if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-2048).includes('%%EOF'))
-        return fail('Invalid or incomplete PDF.');
+      if (!opts || (pdf !== null && rawUrl !== null) || (pdf === null && rawUrl === null))
+        return fail('Choose exactly one source: a PDF or a public webpage URL.');
+      let sourceUrl: string | null = null;
+      let data: Buffer | null = null;
+      if (typeof rawUrl === 'string') {
+        try { sourceUrl = articleUrl(rawUrl).href; }
+        catch (error) { return fail(error instanceof ArticleError ? error.message : 'Invalid webpage URL.'); }
+      } else {
+        if (!(pdf instanceof File) || pdf.size > pdfLimit || !pdf.name.toLowerCase().endsWith('.pdf'))
+          return fail('Choose a valid PDF up to 4 MB.');
+        data = Buffer.from(await pdf.arrayBuffer());
+        if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-2048).includes('%%EOF'))
+          return fail('Invalid or incomplete PDF.');
+      }
       const { language, format, minutes, requestId } = opts;
       const prior = await prisma.listenEpisode.findFirst({ where: { userId, requestId }, select });
       if (prior) return Response.json(prior, { headers });
-      if ((await prisma.listenEpisode.count({ where: { userId } })) >= 20)
-        return fail('Your library holds 20 podcasts. Delete one before creating another.', 409);
+      if ((await prisma.listenEpisode.count({ where: { userId } })) >= podcastLimit)
+        return fail(libraryFull, 409);
       const blocked = await voiceAllowanceResponse(userId, user.timeZone);
       if (blocked) return blocked;
       await takeAiQuota(user, 'listen');
       try {
-        const { title, parts } = await plan(data, opts);
-        const episode = await prisma.listenEpisode.create({
-          data: { userId, title, language, format, minutes, requestId, parts: { create: parts } },
-          select,
-        });
-        return Response.json(episode, { headers });
-      } catch {
+        const source = sourceUrl ? await fetchArticle(sourceUrl) : data!;
+        const { title, parts } = await plan(source, opts);
+        // The early check avoids model spend when full. The serializable check and
+        // insert enforce the same per-user cap against concurrent generations.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const result = await prisma.$transaction(async (tx) => {
+              const existing = await tx.listenEpisode.findFirst({ where: { userId, requestId }, select });
+              if (existing) return { episode: existing, created: false };
+              if (await tx.listenEpisode.count({ where: { userId } }) >= podcastLimit)
+                throw new LibraryFullError();
+              return { episode: await tx.listenEpisode.create({
+                data: { userId, title, sourceUrl, language, format, minutes, requestId, parts: { create: parts } },
+                select,
+              }), created: true };
+            }, { isolationLevel: 'Serializable' });
+            if (!result.created) await refundAiQuota(user, 'listen');
+            return Response.json(result.episode, { headers });
+          } catch (error) {
+            // Retry only transaction write conflicts, not the paid model call.
+            if (attempt < 2 && typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') continue;
+            throw error;
+          }
+        }
+      } catch (error) {
         await refundAiQuota(user, 'listen');
-        return fail('Could not create the script. Try a shorter, readable, unlocked PDF or retry later.', 502);
+        // A repeated request may have completed concurrently; return the saved episode instead.
+        const saved = await prisma.listenEpisode.findFirst({ where: { userId, requestId }, select });
+        if (saved) return Response.json(saved, { headers });
+        if (error instanceof LibraryFullError) return fail(libraryFull, 409);
+        if (error instanceof ArticleError) return fail(error.message, 422);
+        return fail(sourceUrl ? 'Could not create the article podcast. Try another readable webpage or retry later.' : 'Could not create the script. Try a shorter, readable, unlocked PDF or retry later.', 502);
       }
     }
     if (!parsed) return fail('Missing episode.');

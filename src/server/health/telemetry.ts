@@ -28,6 +28,7 @@ export async function recordEvent(event: Measurement) {
 
 }
 export function featureFor(route: string) {
+  if (route.includes('/api/listen')) return 'Listen';
   if (route.includes('realtime') || route.includes('voice') || route.includes('speech') || route.includes('transcribe')) return 'Voice';
   if (route.includes('shopping')) return 'Shopping List AI';
   if (route.includes('moments')) return 'Moments';

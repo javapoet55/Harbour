@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
@@ -10,12 +11,14 @@ import { useMe } from '../src/query/useMe';
 type Episode = {
   id: string;
   title: string;
+  sourceUrl?: string | null;
   language: string;
   format: string;
   position: number;
   parts: { ready: boolean }[];
 };
 const path = '/api/listen';
+const podcastLimit = 20;
 const audio = (owner: string, id: string) =>
   new File(Paths.document, 'listen-' + encodeURIComponent(owner) + '-' + encodeURIComponent(id) + '.mp3');
 const time = (s: number) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -23,9 +26,10 @@ function cacheRows(key: string, rows: Episode[]) {
   return Storage.setItem(
     key,
     JSON.stringify(
-      rows.map(({ id, title, language, format, position, parts }) => ({
+      rows.map(({ id, title, sourceUrl, language, format, position, parts }) => ({
         id,
         title,
+        sourceUrl,
         language,
         format,
         position,
@@ -169,7 +173,9 @@ function Library({ owner }: { owner: string }) {
   const [items, setItems] = useState<Episode[]>([]),
     [current, setCurrent] = useState<Episode>(),
     [busy, setBusy] = useState(''),
+    [deleting, setDeleting] = useState(''),
     [pdf, setPdf] = useState<File>(),
+    [articleUrl, setArticleUrl] = useState(''),
     [language, setLanguage] = useState('English'),
     [format, setFormat] = useState('Two-host podcast'),
     [minutes, setMinutes] = useState('5'),
@@ -179,6 +185,7 @@ function Library({ owner }: { owner: string }) {
   const view = useRef<ScrollView>(null),
     alive = useRef(true);
   const request = useRef('');
+  const deletingRef = useRef(false);
   function show(err: unknown) {
     Alert.alert('NexDo Listen', err instanceof Error ? err.message : 'Please try again.');
   }
@@ -201,23 +208,31 @@ function Library({ owner }: { owner: string }) {
     };
   }, [key]);
   async function choose() {
+    if (busy || deletingRef.current || items.length >= podcastLimit) return;
     try {
       const picked = await File.pickFileAsync({ mimeTypes: ['application/pdf'] });
       if (picked.canceled) return;
       if (picked.result.size > 4194304) throw Error('Choose a PDF up to 4 MB.');
       request.current = randomUUID();
       setPdf(picked.result);
+      setArticleUrl('');
     } catch (err) {
       show(err);
     }
   }
   async function run(episode?: Episode) {
+    if (busy || deletingRef.current || (!episode && items.length >= podcastLimit)) return;
     try {
-      setBusy('Reading your PDF…');
+      setBusy(episode ? 'Preparing podcast…' : pdf ? 'Reading your PDF…' : 'Reading your article…');
       let e = episode;
-      if (!e && pdf) {
+      if (!e && (pdf || articleUrl.trim())) {
         const data = new FormData();
-        data.append('pdf', { uri: pdf.uri, name: 'source.pdf', type: 'application/pdf' } as unknown as Blob);
+        if (pdf) data.append('pdf', { uri: pdf.uri, name: 'source.pdf', type: 'application/pdf' } as unknown as Blob);
+        else {
+          const input = articleUrl.trim();
+          if (!/^https?:\/\/[^\s]+$/i.test(input)) throw Error('Enter a public webpage URL beginning with https://.');
+          data.append('url', input);
+        }
         for (const [k, v] of Object.entries({
           requestId: request.current,
           language,
@@ -229,6 +244,7 @@ function Library({ owner }: { owner: string }) {
           data.append(k, v);
         e = await getApi().post<Episode>(path, data, { timeoutMs: 125000 });
         setPdf(undefined);
+        setArticleUrl('');
       }
       while (e && alive.current) {
         const item = e;
@@ -255,6 +271,40 @@ function Library({ owner }: { owner: string }) {
       show(err);
     } finally {
       setBusy('');
+    }
+  }
+  function confirmDelete(e: Episode) {
+    if (busy || deletingRef.current) return;
+    Alert.alert('Delete podcast?', 'Permanently delete “' + e.title + '”, its transcript and audio from NexDo? This cannot be undone.', [
+      {text:'Cancel',style:'cancel'},
+      {text:'Delete',style:'destructive',onPress:()=>void remove(e)},
+    ]);
+  }
+  async function remove(e: Episode) {
+    if (busy || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(e.id);
+    try {
+      await getApi().post(path,{action:'delete',id:e.id});
+      setCurrent(current=>current?.id===e.id?undefined:current);
+      const remaining=items.filter(item=>item.id!==e.id);
+      setItems(remaining);
+      try {
+        // Update the account's offline library and delete the local MP3 as well.
+        const results = await Promise.allSettled([
+          cacheRows(key,remaining),
+          Storage.removeItem('listen-position:'+owner+':'+e.id),
+          Promise.resolve().then(()=>{ const file=audio(owner,e.id); if(file.exists) file.delete(); }),
+        ]);
+        if (results.some(result=>result.status==='rejected')) throw new Error('Offline cleanup incomplete');
+      } catch {
+        Alert.alert('Podcast deleted','The server copy was deleted, but this device could not clear all offline data.');
+      }
+    } catch (err) {
+      show(err);
+    } finally {
+      deletingRef.current=false;
+      setDeleting('');
     }
   }
   async function forget(e: Episode) {
@@ -287,10 +337,12 @@ function Library({ owner }: { owner: string }) {
       <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
-        <Pressable disabled={!!busy} onPress={choose} style={styles.button}>
+        <Pressable disabled={!!busy || !!deleting || items.length >= podcastLimit} onPress={choose} style={styles.button}>
           <Text style={styles.white}>{pdf?.name ?? '+ Upload PDF · Up to 4 MB'}</Text>
         </Pressable>
-        {pdf && (
+        <Text style={styles.ink}>Or add a webpage or article</Text>
+        <TextInput accessibilityLabel="Webpage URL" placeholder="https://example.com/article" placeholderTextColor="#675985" style={[styles.choice, styles.ink]} value={articleUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={2048} editable={!busy && !deleting && items.length < podcastLimit} onChangeText={value => {setArticleUrl(value);setPdf(undefined);request.current=randomUUID();}} />
+        {!!(pdf || articleUrl.trim()) && (
           <>
             <Choice items={['English', 'Spanish', 'Tamil', 'Hindi']} value={language} set={setLanguage} />
             <Choice
@@ -311,10 +363,9 @@ function Library({ owner }: { owner: string }) {
               onChangeText={setFocus}
             />
             <Text style={styles.ink}>
-              OpenAI processes your PDF and creates AI voices. NexDo stores the script and audio. Uses voice
-              minutes. Up to 3 episodes daily.
+              {pdf ? 'OpenAI processes your PDF and creates AI voices.' : 'NexDo retrieves the public webpage and sends extracted text to OpenAI. The source URL is saved with the episode.'} NexDo stores the script and audio. Uses voice minutes. Up to 3 episodes daily.
             </Text>
-            <Pressable disabled={!!busy} style={styles.button} onPress={() => run()}>
+            <Pressable disabled={!!busy || !!deleting || items.length >= podcastLimit} style={styles.button} onPress={() => run()}>
               <Text style={styles.white}>Generate podcast</Text>
             </Pressable>
           </>
@@ -325,14 +376,21 @@ function Library({ owner }: { owner: string }) {
           {busy}
         </Text>
       )}
-      <Text style={styles.title}>Podcast library</Text>
+      <View style={styles.libraryHeader}><Text style={styles.title}>Podcast library</Text><Text style={styles.ink}>{items.length} / {podcastLimit}</Text></View>
+      {items.length >= podcastLimit && <Text style={styles.ink}>Library full. Delete a podcast before creating another.</Text>}
       {items.map((e) => (
         <View style={styles.card} key={e.id}>
-          <Text style={styles.ink}>{e.title}</Text>
+          <View style={styles.libraryHeader}>
+            <Text style={[styles.ink,{flex:1}]}>{e.title}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={'Delete '+e.title} accessibilityHint="Permanently deletes the podcast" disabled={!!busy || !!deleting} onPress={()=>confirmDelete(e)} style={styles.deleteButton}>
+              <Ionicons name="trash-outline" size={23} color="#b4233b"/>
+            </Pressable>
+          </View>
           <Text style={styles.ink}>
             {e.language} · {e.format}
           </Text>
-          <Pressable disabled={!!busy} onPress={() => run(e)} style={styles.button}>
+          {e.sourceUrl && /^https?:\/\//i.test(e.sourceUrl) && <Pressable accessibilityRole="link" onPress={() => {void Linking.openURL(e.sourceUrl!).catch(show);}}><Text style={styles.ink}>Open original article</Text></Pressable>}
+          <Pressable disabled={!!busy || !!deleting} onPress={() => run(e)} style={styles.button}>
             <Text style={styles.white}>
               {audio(owner, e.id).exists
                 ? 'Open offline player'
@@ -342,7 +400,7 @@ function Library({ owner }: { owner: string }) {
             </Text>
           </Pressable>
           {audio(owner, e.id).exists && (
-            <Pressable onPress={() => forget(e)}>
+            <Pressable disabled={!!busy || !!deleting} onPress={() => forget(e)}>
               <Text style={styles.ink}>Remove offline copy</Text>
             </Pressable>
           )}
@@ -352,6 +410,8 @@ function Library({ owner }: { owner: string }) {
   );
 }
 const styles = StyleSheet.create({
+  libraryHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10},
+  deleteButton:{width:44,height:44,alignItems:'center',justifyContent:'center',backgroundColor:'#fff1f2',borderRadius:12},
   card: { padding: 20, borderRadius: 24, gap: 15, backgroundColor: 'white' },
   title: { fontWeight: '800', fontSize: 25, color: '#251844' },
   row: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },

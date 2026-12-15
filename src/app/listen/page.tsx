@@ -11,6 +11,7 @@ import {
   Download,
   FileText,
   Headphones,
+  Link2,
   Pause,
   Play,
   RotateCcw,
@@ -21,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { Authed } from '@/components/authed';
-import { formats, languages, pdfLimit, type Episode } from '@/lib/listen';
+import { formats, languages, pdfLimit, podcastLimit, type Episode } from '@/lib/listen';
 import './listen.css';
 
 async function api<T>(data?: FormData | object): Promise<T> {
@@ -235,10 +236,13 @@ export default function Listen() {
     paused = useRef(false);
   const [library, setLibrary] = useState<Episode[]>([]),
     [file, setFile] = useState<File>(),
+    [webAddress, setWebAddress] = useState(''),
+    [article, setArticle] = useState(''),
     [format, setFormat] = useState<(typeof formats)[number]>(formats[0]),
     [language, setLanguage] = useState<(typeof languages)[number]>('English'),
     [minutes, setMinutes] = useState(5),
     [busy, setBusy] = useState(''),
+    [deleting, setDeleting] = useState(''),
     [error, setError] = useState(''),
     [active, setActive] = useState(''),
     [loading, setLoading] = useState(true);
@@ -261,20 +265,34 @@ export default function Listen() {
     };
   }, []);
   function choose(pdf?: File) {
-    if (!pdf || busy) return;
+    if (!pdf || busy || deleting || library.length >= podcastLimit) return;
     if (!pdf.name.toLowerCase().endsWith('.pdf') || !pdf.size || pdf.size > pdfLimit) {
       setError('Choose a PDF up to 4 MB.');
       return;
     }
     setError('');
     setFile(pdf);
+    setArticle('');
     request.current = crypto.randomUUID();
     modal.current?.showModal();
+  }
+  function chooseArticle() {
+    if (busy || deleting || loading || library.length >= podcastLimit) return;
+    try {
+      const value = new URL(webAddress.trim());
+      if (!['http:', 'https:'].includes(value.protocol) || !value.hostname || value.username || value.password || webAddress.length > 2048) throw new Error();
+      value.hash = '';
+      setError('');
+      setFile(undefined);
+      setArticle(value.href);
+      request.current = crypto.randomUUID();
+      modal.current?.showModal();
+    } catch { setError('Enter a valid public webpage URL, including https://.'); }
   }
   async function generate(source: FormData | Episode) {
     paused.current = false;
     setError('');
-    setBusy('Reading your PDF and writing the script…');
+    setBusy(source instanceof FormData && source.has('url') ? 'Reading your article and writing the script…' : 'Preparing your podcast…');
     try {
       let episode = source instanceof FormData ? await api<Episode>(source) : source;
       for (;;) {
@@ -302,13 +320,16 @@ export default function Listen() {
     }
   }
   async function remove(e: Episode) {
-    if (!confirm('Delete “' + e.title + '” and its transcript from NexDo?')) return;
+    if (busy || deleting || !confirm('Permanently delete “' + e.title + '”, its transcript and audio from NexDo? This cannot be undone.')) return;
+    setDeleting(e.id);
+    setError('');
     try {
       await api({ action: 'delete', id: e.id });
       setLibrary((items) => items.filter((x) => x.id !== e.id));
+      setActive((id) => id === e.id ? '' : id);
     } catch (err) {
       report(err);
-    }
+    } finally { setDeleting(''); }
   }
   return (
     <Authed>
@@ -333,7 +354,7 @@ export default function Listen() {
               <br />
               Listen to it.
             </h2>
-            <p>Turn a PDF into a conversation in your language.</p>
+            <p>Turn a PDF or webpage into a conversation in your language.</p>
           </div>
           <input
             hidden
@@ -345,9 +366,10 @@ export default function Listen() {
               e.target.value = '';
             }}
           />
+          <div className="nl-sources">
           <button
             className="nl-drop"
-            disabled={!!busy || loading}
+            disabled={!!busy || !!deleting || loading || library.length >= podcastLimit}
             onClick={() => input.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
@@ -360,6 +382,15 @@ export default function Listen() {
             <span>Up to 4 MB</span>
             <b>+ Upload document</b>
           </button>
+          <form className="nl-link-source" onSubmit={(e) => { e.preventDefault(); chooseArticle(); }}>
+            <label htmlFor="listen-web-url"><Link2 size={20}/> Add a webpage or article</label>
+            <div className="nl-link-input">
+              <input id="listen-web-url" type="url" inputMode="url" autoCapitalize="none" autoComplete="url" placeholder="https://example.com/article" maxLength={2048} value={webAddress} onChange={e => setWebAddress(e.target.value)} disabled={!!busy || loading} required />
+              <button disabled={!!busy || !!deleting || loading || library.length >= podcastLimit || !webAddress.trim()} type="submit">Continue</button>
+            </div>
+            <small>Public articles only. No sign-in or paywall.</small>
+          </form>
+          </div>
         </div>
         {busy && (
           <div role="status" className="nl-status">
@@ -382,8 +413,9 @@ export default function Listen() {
         )}
         <div className="nl-heading">
           <h2>Your podcast library</h2>
-          <span>{library.length} / 20</span>
+          <span>{library.length} / {podcastLimit}</span>
         </div>
+        {library.length >= podcastLimit && <p role="status">Library full. Delete a podcast before creating another.</p>}
         {loading ? (
           <p>Loading library…</p>
         ) : !library.length ? (
@@ -427,25 +459,23 @@ export default function Listen() {
                   </button>
                 </>
               ) : (
-                <button disabled={!!busy} onClick={() => generate(e)}>
+                <button disabled={!!busy || !!deleting} onClick={() => generate(e)}>
                   Resume
                 </button>
               )}
+              <button type="button" className="nl-delete" aria-label={'Delete ' + e.title} title="Permanently delete episode" disabled={!!busy || !!deleting} onClick={() => void remove(e)}><Trash2 size={20}/></button>
             </div>
             <details>
               <summary>Transcript &amp; sources</summary>
-              <p>AI-generated. Verify page references against the PDF.</p>
+              {e.sourceUrl ? <p>AI-generated from this webpage. <a href={e.sourceUrl} target="_blank" rel="noreferrer noopener">Open original article <Link2 size={15}/></a></p> : <p>AI-generated. Verify page references against the PDF.</p>}
               {e.parts.map((p, i) => (
                 <p key={i}>
                   <b>
-                    {e.format === formats[0] ? 'Host ' + p.speaker : 'Narrator'} · p. {p.page}
+                    {e.format === formats[0] ? 'Host ' + p.speaker : 'Narrator'}{e.sourceUrl ? ' · Article' : ' · p. ' + p.page}
                   </b>{' '}
                   {p.words}
                 </p>
               ))}
-              <button disabled={!!busy} onClick={() => remove(e)}>
-                <Trash2 size={16} /> Delete episode
-              </button>
             </details>
           </article>
         ))}
@@ -462,10 +492,11 @@ export default function Listen() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!file || busy) return;
+              if ((!file && !article) || busy || deleting || library.length >= podcastLimit) return;
               const data = new FormData(e.currentTarget);
               data.set('requestId', request.current);
-              data.set('pdf', file);
+              if (file) data.set('pdf', file);
+              else data.set('url', article);
               data.set('language', language);
               data.set('format', format);
               data.set('minutes', String(minutes));
@@ -480,7 +511,7 @@ export default function Listen() {
               </button>
             </div>
             <p>
-              <FileText size={16} /> {file?.name}
+              {article ? <Link2 size={16}/> : <FileText size={16}/>} {article || file?.name}
             </p>
             <fieldset>
               <legend>Listening language</legend>
@@ -531,10 +562,9 @@ export default function Listen() {
               <textarea name="focus" maxLength={300} placeholder="Key takeaways, business opportunities…" />
             </label>
             <p>
-              OpenAI processes your PDF and generates AI voices. NexDo saves the transcript and MP3. The PDF is
-              discarded after processing. Up to 3 episodes daily. Uses your voice minutes.
+              {article ? 'NexDo fetches this public webpage and sends extracted text to OpenAI. NexDo saves the source URL, transcript and MP3, not the downloaded page.' : 'OpenAI processes your PDF and generates AI voices. NexDo saves the transcript and MP3. The PDF is discarded after processing.'} Up to 3 episodes daily. Uses your voice minutes.
             </p>
-            <button className="nl-submit" disabled={!!busy}>
+            <button className="nl-submit" disabled={!!busy || !!deleting || library.length >= podcastLimit}>
               <Sparkles size={18} /> Generate podcast
             </button>
           </form>

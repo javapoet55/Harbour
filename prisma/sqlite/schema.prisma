@@ -1129,6 +1129,7 @@ model ListenEpisode {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   requestId String
   title String
+  sourceUrl String?
   language String
   format String
   minutes Int
