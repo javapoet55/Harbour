@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  listenEpisodes ListenEpisode[]
   aiDailyUsage AiDailyUsage[]
   notes Note[]
   reminderCalls ReminderCall[]
@@ -1120,4 +1121,34 @@ model ShoppingTrip {
   pickupAt DateTime?
   reviewHash String?
   providerReceipt String?
+}
+
+model ListenEpisode {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  requestId String
+  title String
+  language String
+  format String
+  minutes Int
+  position Float @default(0)
+  createdAt DateTime @default(now())
+  parts ListenPart[]
+  @@unique([userId, requestId])
+}
+
+model ListenPart {
+  episodeId String
+  episode ListenEpisode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  sequence Int
+  speaker String
+  words String
+  page Int
+  audio Bytes?
+  lease String?
+  until DateTime?
+  attempts Int @default(0)
+  ready Boolean @default(false)
+  @@id([episodeId, sequence])
 }

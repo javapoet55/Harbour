@@ -248,6 +248,7 @@ export function RootNavigator() {
             Both draw their own bar, since a form sheet has no navigator header on Android.
           */}
           <Stack.Screen name="execution-center" options={{ headerShown: true, title: 'AI Execution Center' }} />
+          <Stack.Screen name="listen" options={{ headerShown: true, title: "NexDo Listen" }} />
           <Stack.Screen name="attention" options={ATTENTION_SHEET_OPTIONS} />
           <Stack.Screen name="reschedule-all" options={SHEET_OPTIONS} />
           {/*

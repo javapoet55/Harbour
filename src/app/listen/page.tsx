@@ -1,0 +1,545 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AudioLines,
+  BookOpen,
+  Brain,
+  BriefcaseBusiness,
+  Check,
+  ChevronDown,
+  CloudUpload,
+  Download,
+  FileText,
+  Headphones,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Sparkles,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { Authed } from '@/components/authed';
+import { formats, languages, pdfLimit, type Episode } from '@/lib/listen';
+import './listen.css';
+
+async function api<T>(data?: FormData | object): Promise<T> {
+  const res = await fetch(
+    '/api/listen',
+    data
+      ? {
+          method: 'POST',
+          ...(data instanceof FormData
+            ? { body: data }
+            : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), keepalive: true }),
+        }
+      : { cache: 'no-store' },
+  );
+  const value = await res.json();
+  if (!res.ok) throw new Error(value.error || 'Please sign in again.');
+  return value;
+}
+const ready = (e: Episode) => e.parts.every((p) => p.ready);
+const clock = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
+const url = (id: string) => '/api/listen?audio=' + encodeURIComponent(id);
+function Wave({ cover = false }: { cover?: boolean }) {
+  return (
+    <svg
+      className={cover ? 'nl-cover' : 'nl-wave'}
+      aria-hidden="true"
+      viewBox="0 0 400 320"
+      preserveAspectRatio="xMidYMid slice"
+    >
+      {Array.from({ length: 44 }, (_, i) => (
+        <path
+          key={i}
+          d={`M-50 ${170 + i * 2} C 100 ${-220 + i * 12} 240 ${580 - i * 14} 460 ${60 + i * 4}`}
+          fill="none"
+          stroke={`hsl(${183 + i * 2.5} 96% ${cover ? 75 : 63}%)`}
+          opacity=".76"
+          strokeWidth="1.6"
+        />
+      ))}
+    </svg>
+  );
+}
+function Player({ episode, onSave }: { episode: Episode; onSave: (position: number) => void }) {
+  const ref = useRef<HTMLAudioElement>(null),
+    dialog = useRef<HTMLDialogElement>(null);
+  const [playing, setPlaying] = useState(false),
+    [time, setTime] = useState(episode.position),
+    [duration, setDuration] = useState(0),
+    [speed, setSpeed] = useState(1),
+    [error, setError] = useState('');
+  const last = useRef(episode.position),
+    initial = useRef(episode.position);
+  function save(t: number) {
+    last.current = t;
+    onSave(t);
+    void api({ action: 'progress', id: episode.id, position: t }).catch(() =>
+      setError('Could not save your position.'),
+    );
+  }
+  function toggle() {
+    const a = ref.current!;
+    if (!a.paused) a.pause();
+    else void a.play().catch(() => setError('Playback unavailable. Try downloading the MP3.'));
+  }
+  function skip(by: number) {
+    const a = ref.current!;
+    a.currentTime = Math.max(0, Math.min(a.duration || 0, a.currentTime + by));
+  }
+  useEffect(() => {
+    const a = ref.current!;
+    const store = () => {
+      if (!a.paused) void api({ action: 'progress', id: episode.id, position: a.currentTime }).catch(() => {});
+    };
+    window.addEventListener('pagehide', store);
+    const media = navigator.mediaSession;
+    if (media && typeof MediaMetadata !== 'undefined') {
+      media.metadata = new MediaMetadata({ title: episode.title, artist: 'NexDo Listen' });
+      try {
+        media.setActionHandler('seekbackward', () => skip(-15));
+        media.setActionHandler('seekforward', () => skip(30));
+      } catch {}
+    }
+    return () => {
+      store();
+      window.removeEventListener('pagehide', store);
+      if (media) {
+        media.metadata = null;
+        try {
+          media.setActionHandler('seekbackward', null);
+          media.setActionHandler('seekforward', null);
+        } catch {}
+      }
+    };
+  }, [episode.id, episode.title]);
+  const button = (
+    <button className="nl-play" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>
+      {playing ? <Pause /> : <Play fill="currentColor" />}
+    </button>
+  );
+  const controls = (
+    <div className="nl-controls">
+      <button aria-label="Back 15 seconds" onClick={() => skip(-15)}>
+        <RotateCcw />
+        15
+      </button>
+      {button}
+      <button aria-label="Forward 30 seconds" onClick={() => skip(30)}>
+        <RotateCw />
+        30
+      </button>
+    </div>
+  );
+  return (
+    <section className="nl-player">
+      <audio
+        ref={ref}
+        src={url(episode.id)}
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const a = e.currentTarget;
+          setDuration(a.duration);
+          if (initial.current < a.duration) a.currentTime = initial.current;
+        }}
+        onPlay={() => {
+          setPlaying(true);
+          setError('');
+        }}
+        onPause={(e) => {
+          setPlaying(false);
+          save(e.currentTarget.ended ? 0 : e.currentTarget.currentTime);
+        }}
+        onEnded={() => {
+          save(0);
+          setTime(0);
+        }}
+        onError={() => setError('Audio unavailable. Refresh the page.')}
+        onTimeUpdate={(e) => {
+          const t = e.currentTarget.currentTime;
+          setTime(t);
+          if (Math.abs(t - last.current) >= 10) save(t);
+        }}
+      />
+      <button className="nl-expand" onClick={() => dialog.current?.showModal()}>
+        <AudioLines />
+        <span>
+          <small>
+            {playing ? 'NOW PLAYING' : 'OPEN PLAYER'} · {clock(time)}
+          </small>
+          <strong>{episode.title}</strong>
+        </span>
+      </button>
+      {controls}
+      {error && <p role="alert">{error}</p>}
+      <dialog ref={dialog} className="nl-dark">
+        <div className="nl-between">
+          <button aria-label="Minimize player" onClick={() => dialog.current?.close()}>
+            <ChevronDown />
+          </button>
+          <small>NOW LISTENING</small>
+          <a aria-label="Download MP3" download={episode.title + '.mp3'} href={url(episode.id)}>
+            <Download />
+          </a>
+        </div>
+        <Wave cover />
+        <h2>{episode.title}</h2>
+        <p>
+          {episode.language} · {episode.format} · AI voices
+        </p>
+        <input
+          type="range"
+          min={0}
+          max={duration || 1}
+          value={time}
+          step=".1"
+          aria-label="Playback position"
+          onChange={(e) => {
+            ref.current!.currentTime = +e.target.value;
+            setTime(+e.target.value);
+          }}
+        />
+        <div className="nl-between">
+          <span>{clock(time)}</span>
+          <span>{clock(duration)}</span>
+        </div>
+        {controls}
+        <div className="nl-speeds">
+          {[0.75, 1, 1.25, 1.5, 2].map((v) => (
+            <button
+              key={v}
+              aria-pressed={v === speed}
+              onClick={() => {
+                setSpeed(v);
+                ref.current!.playbackRate = v;
+              }}
+            >
+              {v}×
+            </button>
+          ))}
+        </div>
+        <p>Set up before driving. Use hands-free media controls.</p>
+        {error && <p role="alert">{error}</p>}
+      </dialog>
+    </section>
+  );
+}
+
+export default function Listen() {
+  const input = useRef<HTMLInputElement>(null),
+    modal = useRef<HTMLDialogElement>(null),
+    request = useRef(''),
+    paused = useRef(false);
+  const [library, setLibrary] = useState<Episode[]>([]),
+    [file, setFile] = useState<File>(),
+    [format, setFormat] = useState<(typeof formats)[number]>(formats[0]),
+    [language, setLanguage] = useState<(typeof languages)[number]>('English'),
+    [minutes, setMinutes] = useState(5),
+    [busy, setBusy] = useState(''),
+    [error, setError] = useState(''),
+    [active, setActive] = useState(''),
+    [loading, setLoading] = useState(true);
+  const current =
+    library.find((e) => e.id === active) ?? library.find((e) => ready(e) && e.position > 0) ?? library.find(ready);
+  function report(err: unknown) {
+    setError(err instanceof Error ? err.message : 'Please try again.');
+  }
+  useEffect(() => {
+    let live = true;
+    api<Episode[]>()
+      .then((items) => {
+        if (live) setLibrary(items);
+      })
+      .catch(report)
+      .finally(() => setLoading(false));
+    return () => {
+      live = false;
+      paused.current = true;
+    };
+  }, []);
+  function choose(pdf?: File) {
+    if (!pdf || busy) return;
+    if (!pdf.name.toLowerCase().endsWith('.pdf') || !pdf.size || pdf.size > pdfLimit) {
+      setError('Choose a PDF up to 4 MB.');
+      return;
+    }
+    setError('');
+    setFile(pdf);
+    request.current = crypto.randomUUID();
+    modal.current?.showModal();
+  }
+  async function generate(source: FormData | Episode) {
+    paused.current = false;
+    setError('');
+    setBusy('Reading your PDF and writing the script…');
+    try {
+      let episode = source instanceof FormData ? await api<Episode>(source) : source;
+      for (;;) {
+        const item = episode;
+        setLibrary((old) => [item, ...old.filter((e) => e.id !== item.id)]);
+        if (ready(item)) {
+          if (!current) setActive(item.id);
+          break;
+        }
+        if (paused.current) break;
+        setBusy(
+          'Keep this page open · Recording section ' +
+            (item.parts.filter((p) => p.ready).length + 1) +
+            ' of ' +
+            item.parts.length +
+            ' · ' +
+            item.language,
+        );
+        episode = await api<Episode>({ action: 'next', id: item.id });
+      }
+    } catch (err) {
+      report(err);
+    } finally {
+      setBusy('');
+    }
+  }
+  async function remove(e: Episode) {
+    if (!confirm('Delete “' + e.title + '” and its transcript from NexDo?')) return;
+    try {
+      await api({ action: 'delete', id: e.id });
+      setLibrary((items) => items.filter((x) => x.id !== e.id));
+    } catch (err) {
+      report(err);
+    }
+  }
+  return (
+    <Authed>
+      <div className="nl">
+        <header>
+          <span className="nl-logo">
+            <Headphones />
+          </span>
+          <div>
+            <h1>NexDo Listen</h1>
+            <p>Your knowledge. Anywhere.</p>
+          </div>
+        </header>
+        <div className="nl-hero">
+          <Wave />
+          <div>
+            <small>
+              <Sparkles size={15} /> AI AUDIO STUDIO
+            </small>
+            <h2>
+              Don’t just read it.
+              <br />
+              Listen to it.
+            </h2>
+            <p>Turn a PDF into a conversation in your language.</p>
+          </div>
+          <input
+            hidden
+            ref={input}
+            type="file"
+            accept=".pdf,application/pdf"
+            onChange={(e) => {
+              choose(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <button
+            className="nl-drop"
+            disabled={!!busy || loading}
+            onClick={() => input.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              choose(e.dataTransfer.files[0]);
+            }}
+          >
+            <CloudUpload size={36} />
+            <strong>Drop your PDF here</strong>
+            <span>Up to 4 MB</span>
+            <b>+ Upload document</b>
+          </button>
+        </div>
+        {busy && (
+          <div role="status" className="nl-status">
+            <AudioLines />
+            {busy}
+            <button
+              onClick={() => {
+                paused.current = true;
+                setBusy('Pausing after this section…');
+              }}
+            >
+              Pause
+            </button>
+          </div>
+        )}
+        {error && (
+          <p className="nl-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="nl-heading">
+          <h2>Your podcast library</h2>
+          <span>{library.length} / 20</span>
+        </div>
+        {loading ? (
+          <p>Loading library…</p>
+        ) : !library.length ? (
+          <div className="nl-empty">
+            <Headphones size={34} />
+            <h3>Your first listen starts here</h3>
+            <p>Choose two hosts or a solo voice. Download the MP3 before a drive or workout.</p>
+          </div>
+        ) : null}
+        {library.map((e) => (
+          <article key={e.id} className={e.id === current?.id ? 'nl-selected' : ''}>
+            <div className="nl-row">
+              <Wave cover />
+              <div className="nl-info">
+                <h3>{e.title}</h3>
+                <p>
+                  {e.language} · {e.format} ·{' '}
+                  {ready(e)
+                    ? e.position
+                      ? 'Resume at ' + clock(e.position)
+                      : 'Ready'
+                    : e.parts.filter((p) => p.ready).length + ' / ' + e.parts.length + ' sections'}
+                </p>
+              </div>
+              {ready(e) ? (
+                <>
+                  <a aria-label={'Download ' + e.title} href={url(e.id)} download={e.title + '.mp3'}>
+                    <Download size={20} />
+                  </a>
+                  <button
+                    className="nl-play"
+                    aria-label={'Open ' + e.title}
+                    onClick={() => {
+                      setActive(e.id);
+                      window.requestAnimationFrame(() =>
+                        document.querySelector<HTMLButtonElement>('.nl-expand')?.click(),
+                      );
+                    }}
+                  >
+                    <Play size={19} fill="currentColor" />
+                  </button>
+                </>
+              ) : (
+                <button disabled={!!busy} onClick={() => generate(e)}>
+                  Resume
+                </button>
+              )}
+            </div>
+            <details>
+              <summary>Transcript &amp; sources</summary>
+              <p>AI-generated. Verify page references against the PDF.</p>
+              {e.parts.map((p, i) => (
+                <p key={i}>
+                  <b>
+                    {e.format === formats[0] ? 'Host ' + p.speaker : 'Narrator'} · p. {p.page}
+                  </b>{' '}
+                  {p.words}
+                </p>
+              ))}
+              <button disabled={!!busy} onClick={() => remove(e)}>
+                <Trash2 size={16} /> Delete episode
+              </button>
+            </details>
+          </article>
+        ))}
+        {current && (
+          <Player
+            key={current.id}
+            episode={current}
+            onSave={(position) =>
+              setLibrary((items) => items.map((e) => (e.id === current.id ? { ...e, position } : e)))
+            }
+          />
+        )}
+        <dialog ref={modal} className="nl-create">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!file || busy) return;
+              const data = new FormData(e.currentTarget);
+              data.set('requestId', request.current);
+              data.set('pdf', file);
+              data.set('language', language);
+              data.set('format', format);
+              data.set('minutes', String(minutes));
+              modal.current?.close();
+              void generate(data);
+            }}
+          >
+            <div className="nl-between">
+              <h2>Create your podcast</h2>
+              <button type="button" aria-label="Close" onClick={() => modal.current?.close()}>
+                <X />
+              </button>
+            </div>
+            <p>
+              <FileText size={16} /> {file?.name}
+            </p>
+            <fieldset>
+              <legend>Listening language</legend>
+              <div className="nl-grid">
+                {languages.map((l, i) => (
+                  <button type="button" key={l} aria-pressed={l === language} onClick={() => setLanguage(l)}>
+                    {l}
+                    {i > 0 && <span>{['', 'Español', 'தமிழ்', 'हिन्दी'][i]}</span>}
+                    {language === l && <Check size={16} />}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Audio format</legend>
+              <div className="nl-grid">
+                {formats.map((f, i) => {
+                  const Icon = [Users, BriefcaseBusiness, Brain, BookOpen][i];
+                  return (
+                    <button type="button" key={f} aria-pressed={f === format} onClick={() => setFormat(f)}>
+                      <Icon size={19} />
+                      {f}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Target duration</legend>
+              <div className="nl-speeds">
+                {[2, 5, 10].map((m) => (
+                  <button type="button" key={m} aria-pressed={m === minutes} onClick={() => setMinutes(m)}>
+                    {m} min
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <label>
+              Level of detail
+              <select name="depth" defaultValue="Balanced">
+                <option>Simple</option>
+                <option>Balanced</option>
+                <option>Expert</option>
+              </select>
+            </label>
+            <label>
+              Focus (optional)
+              <textarea name="focus" maxLength={300} placeholder="Key takeaways, business opportunities…" />
+            </label>
+            <p>
+              OpenAI processes your PDF and generates AI voices. NexDo saves the transcript and MP3. The PDF is
+              discarded after processing. Up to 3 episodes daily. Uses your voice minutes.
+            </p>
+            <button className="nl-submit" disabled={!!busy}>
+              <Sparkles size={18} /> Generate podcast
+            </button>
+          </form>
+        </dialog>
+      </div>
+    </Authed>
+  );
+}

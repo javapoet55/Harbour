@@ -8,6 +8,7 @@ import { AI_FEATURE_LABELS, aiQuotaBody } from '@/lib/ai-quota-message';
  * the database, so every server instance shares them and a restart does not reset them.
  */
 export const AI_FEATURES = {
+  listen: 1,
   assistant: 1, voice_tasks: 1, live_transcription: 1, dictation: 1, spoken_replies: 1,
   shopping_photo: 1, shopping_image: 1, shopping_suggestions: 1, shopping_alternatives: 1,
   greeting_wish: 1, greeting_art: 1, checkin_call: 1, support_ticket: 1, execute_email: 1,
@@ -15,6 +16,7 @@ export const AI_FEATURES = {
 export type AiFeature = keyof typeof AI_FEATURES;
 
 export function aiDailyLimit(feature?: AiFeature) {
+  if (feature === 'listen') return 3;
   if (feature === 'assistant') return 25;
   const value = Number(process.env.AI_DAILY_LIMIT ?? '10');
   return Number.isInteger(value) && value > 0 ? value : 10;
