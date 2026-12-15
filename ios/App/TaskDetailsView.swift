@@ -6,6 +6,7 @@ struct TaskDetailsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let task: NexdoTask
     enum InitialSection { case notes, schedule }
@@ -117,6 +118,11 @@ struct TaskDetailsView: View {
         } message: { Text(message ?? "") }
     }
 
+    // Brand indigo is too dark on the sheet's dark-mode surfaces. Keep the original light appearance.
+    private var headerAccent: Color {
+        colorScheme == .dark ? Color(red: 184.0 / 255, green: 173.0 / 255, blue: 1) : .nexdoIndigo
+    }
+
     @ViewBuilder private var header: some View {
         if hasBusinessResearch {
             HStack {
@@ -127,8 +133,9 @@ struct TaskDetailsView: View {
                 Spacer()
                 Button(action: closeTaskDetails) {
                     Image(systemName: "xmark").font(.title3).frame(width: 42, height: 42)
+                        .foregroundStyle(colorScheme == .dark ? headerAccent : Color.nexdoInk)
                 }
-                    .background(Color.nexdoIndigo.opacity(0.04), in: Circle()).overlay(Circle().stroke(Color.nexdoIndigo.opacity(0.12)))
+                    .background(headerAccent.opacity(colorScheme == .dark ? 0.12 : 0.04), in: Circle()).overlay(Circle().stroke(headerAccent.opacity(colorScheme == .dark ? 0.25 : 0.12)))
                     .accessibilityLabel("Close task details")
             }.buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 14).disabled(blocked)
         } else {
@@ -136,7 +143,7 @@ struct TaskDetailsView: View {
         let links = TaskTitleLink.detect(in: title)
         HStack {
             VStack(alignment: .leading, spacing: 5) {
-                Text("TASK DETAILS").font(.caption.weight(.bold)).tracking(1.7).foregroundStyle(Color.nexdoIndigo)
+                Text("TASK DETAILS").font(.caption.weight(.bold)).tracking(1.7).foregroundStyle(headerAccent)
                 if let lifeReminderLabel = currentTask.lifeReminderLabel {
                     Label(lifeReminderLabel, systemImage: "sparkles")
                         .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoMagenta)
@@ -153,8 +160,8 @@ struct TaskDetailsView: View {
             Spacer()
             Button { closeTaskDetails() } label: {
                 Image(systemName: "xmark").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.nexdoIndigo).frame(width: 44, height: 44)
-                    .background(Color.nexdoIndigo.opacity(0.09), in: Circle())
+                    .foregroundStyle(headerAccent).frame(width: 44, height: 44)
+                    .background(headerAccent.opacity(colorScheme == .dark ? 0.12 : 0.09), in: Circle())
             }.buttonStyle(.plain).accessibilityLabel("Close task details").disabled(blocked)
         }.padding(.horizontal, 20).padding(.vertical, 18)
             .overlay(alignment: .bottom) { Divider().overlay(Color.nexdoIndigo.opacity(0.10)) }

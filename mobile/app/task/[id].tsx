@@ -129,8 +129,12 @@ function taskTitleParts(title: string): TaskTitlePart[] {
 const isTitlePhone = (href: string) => href.startsWith('tel:');
 const titleDestination = (href: string) => isTitlePhone(href) ? href.slice(4) : href;
 
+// Maintain the branded light-mode color while making title actions readable at night.
+const taskDetailHeaderAccent = (theme: Theme) => theme.scheme === 'dark' ? '#B8ADFF' : theme.colors.link;
+
 export default function TaskDetail() {
   const theme = useTheme();
+  const headerAccent = taskDetailHeaderAccent(theme);
   const insets = useSafeAreaInsets();
   const android = isAndroid();
   // `section`: `TaskDetailsView(task:initialSection:)` (TaskDetailsView.swift:9, :81-85), from the Daily
@@ -225,8 +229,8 @@ export default function TaskDetail() {
       testID="detail-open-title-link"
       style={[styles.titleLinkButton, blocked && styles.dimmed]}
     >
-      <Ionicons name={allPhones ? 'call-outline' : 'open-outline'} size={17} color={theme.colors.link} />
-      <Text style={[styles.titleLinkLabel, { color: theme.colors.link }]}>{titleActionLabel}</Text>
+      <Ionicons name={allPhones ? 'call-outline' : 'open-outline'} size={17} color={headerAccent} />
+      <Text style={[styles.titleLinkLabel, { color: headerAccent }]}>{titleActionLabel}</Text>
     </Pressable>
   ) : null;
 
@@ -287,7 +291,7 @@ export default function TaskDetail() {
       ) : (
       <View style={[styles.header, { borderBottomColor: withAlpha(brand.nexdoIndigo, 0.1) }]}>
         <View style={styles.headerText}>
-          <Text style={[styles.eyebrow, { color: theme.colors.link }]}>TASK DETAILS</Text>
+          <Text style={[styles.eyebrow, { color: headerAccent }]}>TASK DETAILS</Text>
           {/* `Label(lifeReminderLabel, systemImage: "sparkles")`, `.caption.weight(.semibold)`, magenta
               (TaskDetailsView.swift:98-102). Read as one element: "Smart reminder: <label>". */}
           {reminderLabel ? (
@@ -305,7 +309,7 @@ export default function TaskDetail() {
                   accessibilityRole="link"
                   accessibilityState={{ disabled: blocked }}
                   onPress={blocked ? undefined : () => openTitleLink(href)}
-                  style={[styles.inlineLink, { color: theme.colors.link }]}
+                  style={[styles.inlineLink, { color: headerAccent }]}
                 >{part.text}</NativeText>
               ) : part.text;
             })}
@@ -320,9 +324,9 @@ export default function TaskDetail() {
           disabled={blocked}
           onPress={() => router.back()}
           testID="detail-close"
-          style={[styles.close, { backgroundColor: withAlpha(brand.nexdoIndigo, 0.09) }]}
+          style={[styles.close, { backgroundColor: withAlpha(headerAccent, theme.scheme === 'dark' ? 0.12 : 0.09) }]}
         >
-          <TaskSymbol name="xmark" size={17} color={theme.colors.link} />
+          <TaskSymbol name="xmark" size={17} color={headerAccent} />
         </Pressable>
       </View>
       )}
@@ -816,8 +820,8 @@ export default function TaskDetail() {
                     testID={`detail-title-link-${index}`}
                     style={[styles.titleLinkRow, { borderBottomColor: theme.colors.separator }]}
                   >
-                    <Text style={[styles.inlineLink, styles.grow, { color: theme.colors.link }]}>{isTitlePhone(href) ? `Call ${titleDestination(href)}` : href}</Text>
-                    <Ionicons name={isTitlePhone(href) ? 'call-outline' : 'open-outline'} size={17} color={theme.colors.link} />
+                    <Text style={[styles.inlineLink, styles.grow, { color: headerAccent }]}>{isTitlePhone(href) ? `Call ${titleDestination(href)}` : href}</Text>
+                    <Ionicons name={isTitlePhone(href) ? 'call-outline' : 'open-outline'} size={17} color={headerAccent} />
                   </Pressable>
                 ))}
               </ScrollView>
@@ -863,7 +867,8 @@ const SYSTEM_ORANGE = '#FF9500';
  * same as Close; it is gone, and the system Back still closes the page.
  */
 function BusinessHeader({ theme, blocked, onClose }: { theme: Theme; blocked: boolean; onClose: () => void }) {
-  const circle = [styles.headerCircle, { backgroundColor: withAlpha(brand.nexdoIndigo, 0.04), borderColor: withAlpha(brand.nexdoIndigo, 0.12) }];
+  const accent = taskDetailHeaderAccent(theme);
+  const circle = [styles.headerCircle, { backgroundColor: withAlpha(accent, theme.scheme === 'dark' ? 0.12 : 0.04), borderColor: withAlpha(accent, theme.scheme === 'dark' ? 0.25 : 0.12) }];
   return (
     <View style={styles.businessHeader} testID="detail-business-header">
       {/* Where Back was: an empty slot as wide as Close, so the title stays centred. */}
@@ -880,7 +885,7 @@ function BusinessHeader({ theme, blocked, onClose }: { theme: Theme; blocked: bo
         style={circle}
         testID="detail-close"
       >
-        <TaskSymbol name="xmark" size={20} color={theme.colors.link} />
+        <TaskSymbol name="xmark" size={20} color={accent} />
       </Pressable>
     </View>
   );
