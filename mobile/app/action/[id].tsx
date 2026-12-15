@@ -25,6 +25,7 @@ import {
 } from '../../src/actions/contacts';
 import { ACTION_ERRORS, TaskActionError } from '../../src/actions/errors';
 import { taskAgentApi, type TaskAgentEnvelope, type TaskAgentRun } from '../../src/api/taskAgent';
+import { ExecuteEmailReview } from '../../src/components/ExecuteEmailReview';
 import { ActionContactDetailsSheet } from '../../src/components/ActionContactDetailsSheet';
 import { TaskSymbol } from '../../src/components/TaskSymbol';
 import { Text } from '../../src/components/Text';
@@ -85,6 +86,7 @@ export default function TaskAction() {
   const [busy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
+  const [emailReview,setEmailReview]=useState<{address:ActionAddress;person:ActionContact;taskId:string}|null>(null);
   const [enteringDetails, setEnteringDetails] = useState<TaskActionRecipient | null>(null);
   const started = useRef(false);
   // `businessDraft` and `businessFlow` are read by handlers that run before a re-render.
@@ -280,7 +282,7 @@ export default function TaskAction() {
   };
 
   /** `prepare(_:)` (TaskActionView.swift:380-390). */
-  const prepare = async (address: ActionAddress, person: ActionContact | null = contact, option: TaskActionChannel | null = channel) => {
+  const prepare = async (address: ActionAddress, person: ActionContact | null = contact, option: TaskActionChannel | null = channel, nativeEmail = false) => {
     const current = currentAction();
     if (!usableRef.current || !option || !current || !person) return;
     setAddresses([]);
@@ -294,6 +296,7 @@ export default function TaskAction() {
       return;
     }
 
+    if(option==='email'&&!nativeEmail){setEmailReview({address,person,taskId:current.taskId});return;}
     const available = option === 'message' ? await canSendMessage() : await canSendEmail();
     if (!available) {
       setError(ACTION_ERRORS.unavailable);
@@ -738,6 +741,7 @@ export default function TaskAction() {
         )}
       </ScrollView>
 
+      {emailReview?<ExecuteEmailReview taskId={emailReview.taskId} recipient={emailReview.address.value} recipientName={emailReview.person.name} onClose={()=>setEmailReview(null)} onNative={()=>{const target=emailReview;setEmailReview(null);void prepare(target.address,target.person,'email',true);}} onAccepted={()=>{if(useCoordinator.getState().approveExecution(actionID))useCoordinator.getState().transitionTo(actionID,'completed');setReceipt('Email provider accepted the email. Delivery is not verified.');}}/>:null}
       {enteringDetails ? (
         <ActionContactDetailsSheet initial={enteringDetails} onCancel={() => setEnteringDetails(null)} onSave={saveDetails} visible />
       ) : null}

@@ -12,6 +12,7 @@ export const AI_FEATURE_LABELS: Record<string, string> = {
   greeting_wish: 'AI-written wishes',
   greeting_art: 'AI greeting card artwork',
   checkin_call: 'test check-in calls',
+  execute_email: 'AI email drafts',
   support_ticket: 'support ticket messages',
 };
 

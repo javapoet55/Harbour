@@ -724,6 +724,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func executeEmailSnapshot(_ taskID: String) async throws -> ExecuteEmailSnapshot {
+        try await api.request("/api/execute-email?taskId=\(taskID)")
+    }
+    func executeEmailRequest<T: Encodable, R: Decodable & Sendable>(_ input: T) async throws -> R {
+        try await api.request("/api/execute-email", method: "POST", body: JSONEncoder().encode(input))
+    }
+
     func loadFollowUp(_ taskID: String) async throws -> FollowUpEnvelope {
         try await api.request("/api/tasks/\(taskID)/preparation")
     }
