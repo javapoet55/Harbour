@@ -1301,6 +1301,7 @@ private struct TodayView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.nexdoIndigo.opacity(0.12)))
 
+                        ExecutionCenterPanel(compact: true).id(model.profile?.id)
                         TodayQuickAccess(onPlanWeek: onPlanWeek) { showingWeeklySummary = true }
 
                         TodayIntelligenceCard(

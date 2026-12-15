@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
     paths:
+      - '**/*[Ee]xecution[Cc]enter*'
+      - '**/execution-center*'
+      - '**/execution-center/**'
+      - 'src/components/execution-email-approval.tsx'
+      - 'mobile/src/components/ExecutionSummary*'
       - 'src/server/execute-email/**'
       - 'src/app/api/execute-email/**'
       - 'prisma/**'
@@ -42,7 +47,7 @@ jobs:
       - run: npm ci
       - run: npm run db:generate
       - run: npm run typecheck
-      - run: npm test -- src/server/execute-email/service.test.ts src/server/shopping-agent/service.test.ts
+      - run: npm test -- src/server/execution-center.test.ts src/server/execute-email/service.test.ts src/server/shopping-agent/service.test.ts
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -58,7 +63,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- --runInBand src/actions/notifications.test.ts src/lib/taskActionDetector.test.ts src/components/TaskActionCard.test.tsx src/features/shopping/useShoppingTripLink.test.tsx
+      - run: npm test -- --runInBand src/actions/notifications.test.ts src/lib/taskActionDetector.test.ts src/components/TaskActionCard.test.tsx src/components/ExecutionSummary.test.tsx src/features/shopping/useShoppingTripLink.test.tsx
   ios:
     runs-on: macos-latest
     timeout-minutes: 35

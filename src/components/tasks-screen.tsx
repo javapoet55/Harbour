@@ -50,7 +50,7 @@ function badgeFor(task: Task): { label: string; tone: string; Icon: typeof Flag 
  * reminder, event, note) and the Pomodoro Focus Timer on the right. Tasks load once and are grouped and
  * filtered in the browser, so the counts always match the lists.
  */
-export function TasksScreen() {
+export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [timeZone, setTimeZone] = useState('');
   const [loading, setLoading] = useState(true);
@@ -78,7 +78,7 @@ export function TasksScreen() {
   const [creating, setCreating] = useState<{ folderId: string | null; title: string } | null>(null);
   const [quick, setQuick] = useState<'reminder' | 'event' | null>(null);
   const [noteSheet, setNoteSheet] = useState<{ note: Note | null } | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(initialTaskId ?? null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [popover, setPopover] = useState<'filters' | 'sort' | null>(null);
   const [quickText, setQuickText] = useState('');

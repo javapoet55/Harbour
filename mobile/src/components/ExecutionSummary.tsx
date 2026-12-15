@@ -1,0 +1,65 @@
+import { useQuery } from '@tanstack/react-query';
+import { router } from 'expo-router';
+import { Pressable } from 'react-native';
+import { getApi } from '../api';
+import { useSession } from '../store/session';
+import { Text } from './Text';
+
+export const filters = {
+  approval: 'Awaiting approval',
+  waiting: 'In progress / waiting',
+  completed: 'Completed / verified',
+  attention: 'Needs attention',
+  cancelled: 'Cancelled',
+};
+export type Category = keyof typeof filters;
+type Page = {
+  counts: Record<Category, number>;
+  items: {
+    id: string;
+    taskId: string;
+    taskAvailable: boolean;
+    agent: string;
+    title: string;
+    detail: string;
+    category: Category;
+    createdAt: string;
+    reviewUrl: string | null;
+  }[];
+  nextCursor: string | null;
+};
+export function useExecutions(category = '', cursor = '', limit = 25) {
+  const owner = useSession((s) => s.profile?.id);
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (category) params.set('category', category);
+  if (cursor) params.set('cursor', cursor);
+  return useQuery({
+    queryKey: ['executions', owner, category, cursor, limit],
+    enabled: !!owner,
+    queryFn: () => getApi().get<Page>('/api/execution-center?' + params),
+  });
+}
+export function ExecutionSummary() {
+  const { data, isError } = useExecutions('', '', 1);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push('/execution-center')}
+      style={{ padding: 12 }}
+    >
+      <Text variant="title">NexDo Execute ›</Text>
+      <Text>
+        {isError
+          ? 'Execution history unavailable'
+          : data
+            ? data.counts.approval +
+              ' awaiting approval · ' +
+              data.counts.waiting +
+              ' waiting · ' +
+              data.counts.attention +
+              ' need attention'
+            : 'Loading executions…'}
+      </Text>
+    </Pressable>
+  );
+}

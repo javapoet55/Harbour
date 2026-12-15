@@ -577,6 +577,15 @@ final class AppModel: ObservableObject {
         if let usage:VoiceUsage=try? await api.request("/api/voice/usage",timeout:15),profile?.id==owner {voiceUsage=usage}
     }
 
+    func executionPage(category: String, cursor: String, compact: Bool) async throws -> ExecutionPage {
+        var parts = URLComponents()
+        parts.path = "/api/execution-center"
+        parts.queryItems = [URLQueryItem(name: "limit", value: compact ? "1" : "25")]
+        if !category.isEmpty { parts.queryItems?.append(URLQueryItem(name: "category", value: category)) }
+        if !cursor.isEmpty { parts.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
+        return try await api.request(parts.string ?? "/api/execution-center")
+    }
+
     func loadTaskAgent(taskID: String) async throws -> TaskAgentEnvelope {
         try await api.request("/api/tasks/\(taskID)/agent")
     }

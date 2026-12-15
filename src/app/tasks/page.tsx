@@ -1,10 +1,11 @@
 import { Authed } from '@/components/authed';
 import { TasksScreen } from '@/components/tasks-screen';
 
-export default function TasksPage() {
+export default async function TasksPage({searchParams}: {searchParams: Promise<{task?: string}>}) {
+  const {task} = await searchParams;
   return (
     <Authed>
-      <TasksScreen />
+      <TasksScreen key={task} initialTaskId={task} />
     </Authed>
   );
 }

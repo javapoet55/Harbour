@@ -10,6 +10,7 @@ import { TodayActionsView } from '../../../../src/components/TodayActions';
 import { FocusNextCard, ProtectedTimeCard } from '../../../../src/components/TodayNextAction';
 import { FocusSessionStrip } from '../../../../src/components/FocusSessionStrip';
 import { TodayIntelligenceCard } from '../../../../src/components/TodayIntelligenceCard';
+import { ExecutionSummary } from '../../../../src/components/ExecutionSummary';
 import { TodayQuickAccess } from '../../../../src/components/TodayQuickAccess';
 import { StatusBarScrim, TasksTopBar, TodayBackdrop } from '../../../../src/components/TodayShell';
 import { overdueResults } from '../../../../src/lib/overdueTasks';
@@ -187,6 +188,7 @@ export default function Today() {
 
         {/* Section 5: Quick Access (RootView.swift:1078): the one Weekly Summary button
             (TodayQuickAccess.swift:3-18). Moments and Shopping are reached through Wellness only. */}
+        <ExecutionSummary />
         <TodayQuickAccess onWeekly={() => router.push('/today/weekly-summary')} />
 
         {/* `FocusSessionStrip` renders itself only while a session is live. */}
