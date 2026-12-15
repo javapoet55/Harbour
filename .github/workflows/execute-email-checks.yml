@@ -21,6 +21,19 @@ on:
       - 'ios/App/TaskAction*.swift'
       - 'ios/App/NexdoApp.swift'
       - '.github/workflows/execute-email-checks.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*[Ee]xecution[Cc]enter*'
+      - '**/execution-center/**'
+      - 'src/server/execute-email/**'
+      - 'src/server/shopping-agent/**'
+      - 'src/components/shopping-agent*'
+      - 'src/components/execution-email-approval.tsx'
+      - 'mobile/src/components/Execution*'
+      - 'mobile/src/components/ExecuteEmailReview.tsx'
+      - 'ios/App/TaskAction*.swift'
+      - '.github/workflows/execute-email-checks.yml'
   workflow_dispatch:
 
 permissions:

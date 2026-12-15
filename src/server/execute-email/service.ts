@@ -83,7 +83,7 @@ export async function approveAndSend(userId:string,input:z.infer<typeof approval
   if(claimed.count!==1)throw new ExecuteError('Draft or task changed. Refresh before trying again.',409);
   return account;
   },{isolationLevel:'Serializable'});
-  const result=await submitEmail({userId,provider:input.provider,connectionKey:account.connectionKey,recipient:draft.recipient,subject:input.subject,body:input.body,id:draft.id});
+  const result=await submitEmail({userId,provider:input.provider,connectionKey:account.connectionKey,recipient:draft.recipient,subject:input.subject,body:input.body,id:draft.id}).catch(()=>({status:'UNCERTAIN' as const,receipt:undefined,message:'Submission outcome unknown. Check Sent mail; NexDo will not retry automatically.'}));
   // If persistence fails, leave SENDING (never auto-retry; operator/user must check Sent).
   await prisma.executeEmailDraft.updateMany({where:{id:draft.id,status:'SENDING'},data:{status:result.status,providerReceipt:result.receipt??null,sentAt:result.status==='ACCEPTED'?new Date():null}});
   return {draft:publicDraft(await prisma.executeEmailDraft.findUnique({where:{id:draft.id}})),message:result.message};

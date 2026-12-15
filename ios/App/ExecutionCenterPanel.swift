@@ -44,7 +44,7 @@ struct ExecutionCenterPanel: View {
                 }
             } else {
                 List {
-                    if failed { Text("Execution history unavailable.") }
+                    if failed { Text("Execution history unavailable. Refresh to try again.") }
                     if let page {
                         Picker("Show executions", selection: $category) {
                             Text("All (\(page.counts.values.reduce(0, +)))").tag("")
@@ -56,21 +56,28 @@ struct ExecutionCenterPanel: View {
                         ForEach(page.items) { item in row(item) }
                         if let next = page.nextCursor { Button("Older executions") { cursor = next } }
                     } else if !failed { ProgressView("Loading executions…") }
+                    Text("Updates every 15 seconds while open").font(.caption).foregroundStyle(.secondary)
                     Button("Refresh history", action: refresh)
                 }
             }
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
-        .task(id: [category, cursor, generation.uuidString, model.profile?.id ?? ""]) {
+        .task(id: [category, cursor, generation.uuidString, model.profile?.id ?? "", String(describing: scenePhase), String(presenting)]) {
             let owner = model.profile?.id
             page = nil
             failed = false
-            guard owner != nil else { return }
-            do {
-                let result = try await model.executionPage(category: category, cursor: cursor, compact: compact)
-                guard !Task.isCancelled, model.profile?.id == owner else { return }
-                page = result
-            } catch { if !Task.isCancelled { failed = true } }
+            guard owner != nil, scenePhase == .active, !(compact && presenting) else { return }
+            while !Task.isCancelled && model.profile?.id == owner {
+                do {
+                    let result = try await model.executionPage(category: category, cursor: cursor, compact: compact)
+                    guard !Task.isCancelled, model.profile?.id == owner else { return }
+                    page = result; failed = false
+                } catch {
+                    guard !Task.isCancelled, model.profile?.id == owner else { return }
+                    page = nil; failed = true
+                }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
         }
     }
 

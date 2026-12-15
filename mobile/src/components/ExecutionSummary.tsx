@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { Pressable } from 'react-native';
+import { AppState, Pressable } from 'react-native';
+import { useEffect, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { getApi } from '../api';
 import { useSession } from '../store/session';
 import { Text } from './Text';
@@ -30,12 +32,23 @@ type Page = {
 };
 export function useExecutions(category = '', cursor = '', limit = 25) {
   const owner = useSession((s) => s.profile?.id);
+  const focused = useIsFocused();
+  const [active, setActive] = useState(() => AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => setActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+  const visible = active && focused;
   const params = new URLSearchParams({ limit: String(limit) });
   if (category) params.set('category', category);
   if (cursor) params.set('cursor', cursor);
   return useQuery({
     queryKey: ['executions', owner, category, cursor, limit],
-    enabled: !!owner,
+    enabled: !!owner && visible,
+    refetchInterval: visible ? 15000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+    retry: 1,
     queryFn: () => getApi().get<Page>('/api/execution-center?' + params),
   });
 }

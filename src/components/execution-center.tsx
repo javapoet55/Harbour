@@ -22,11 +22,14 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
     setVersion((v) => v + 1);
   };
   useEffect(() => {
-    window.addEventListener('focus', refresh);
-    window.addEventListener('pageshow', refresh);
+    const resume = () => { if (!document.hidden) setVersion((v) => v + 1); };
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
     return () => {
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('pageshow', refresh);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
     };
   }, []);
   useEffect(() => {
@@ -34,7 +37,10 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
     const params = new URLSearchParams({ limit: compact ? '1' : '25' });
     if (category) params.set('category', category);
     if (cursor) params.set('cursor', cursor);
-    void fetch('/api/execution-center?' + params, {
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      if (controller.signal.aborted) return;
+      if (!document.hidden) await fetch('/api/execution-center?' + params, {
       cache: 'no-store',
       signal: controller.signal,
     })
@@ -46,7 +52,10 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
       .catch(() => {
         if (!controller.signal.aborted) setResult({ key, error: true });
       });
-    return () => controller.abort();
+      if (!controller.signal.aborted) timer = setTimeout(poll, 15000);
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [key, category, cursor, compact]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
@@ -60,7 +69,7 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
           <a href="/execution-center">NexDo Execute ›</a>
         </h2>
       ) : (
-        <h1 className="text-2xl font-semibold">AI Execution Center</h1>
+        <><h1 className="text-2xl font-semibold">AI Execution Center</h1><small>Updates every 15 seconds while open</small></>
       )}
       {current?.error ? (
         <p role="alert">

@@ -292,7 +292,7 @@ export async function send(userId: string, input: z.infer<typeof approval>) {
   );
   let result: Submission;
   if (input.provider === 'sms') {
-    const sent = await smsProvider.send({ to: message.recipient, text: message.body });
+    const sent = await smsProvider.send({ to: message.recipient, text: message.body }).catch(() => ({ status: 'FAILED' as const, id: undefined, reason: 'Transport outcome unknown' }));
     result = {
       status:
         sent.status === 'SENT' && sent.id && !/^(mock-sms-|twilio-)/.test(sent.id)
@@ -313,7 +313,7 @@ export async function send(userId: string, input: z.infer<typeof approval>) {
       body: message.body,
       id: input.listId,
       shoppingReview: input.hash,
-    });
+    }).catch(() => ({ status: 'UNCERTAIN' as const, message: 'Submission outcome unknown. Contact the store before taking further action.' }));
   }
   await prisma.$transaction(
     async (tx) => {

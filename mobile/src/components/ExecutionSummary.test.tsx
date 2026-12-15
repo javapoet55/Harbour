@@ -8,6 +8,7 @@ const mockQuery = jest.fn();
 jest.mock('expo-router', () => ({
   router: { push: (...args: unknown[]) => mockPush(...args) },
 }));
+jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('@tanstack/react-query', () => ({
   useQuery: (options: unknown) => mockQuery(options),
 }));
@@ -45,6 +46,7 @@ it('opens the center from the owner summary', async () => {
   await render(<ExecutionSummary />);
   await fireEvent.press(screen.getByRole('button'));
   expect(mockPush).toHaveBeenCalledWith('/execution-center');
+  expect(mockQuery.mock.calls[0][0]).toMatchObject({refetchInterval:15000, refetchIntervalInBackground:false,retry:1});
   expect(mockQuery.mock.calls[0][0].queryKey).toEqual([
     'executions',
     'owner',
