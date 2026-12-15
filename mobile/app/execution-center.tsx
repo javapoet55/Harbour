@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { Alert, Button, Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { Text } from '../src/components/Text';
-import { filters, useExecutions } from '../src/components/ExecutionSummary';
+import { filters, useExecutions, type AnalyticsDays, type ExecutionAnalytics } from '../src/components/ExecutionSummary';
 import { getApiUrl } from '../src/config';
 import { useTheme } from '../src/theme';
 
 export default function ExecutionCenter() {
   const [category, setCategory] = useState('');
   const [cursor, setCursor] = useState('');
-  const query = useExecutions(category, cursor);
+  const [days, setDays] = useState<AnalyticsDays>(30);
+  const query = useExecutions(category, cursor, 25, days);
   const theme = useTheme();
   const data = query.data;
   function choose(value: string) {
@@ -34,6 +35,11 @@ export default function ExecutionCenter() {
         <Text>Loading executions…</Text>
       ) : (
         <>
+          <Text variant="title">Execution analytics</Text>
+          <View style={{flexDirection:'row', flexWrap:'wrap'}}>
+            {([7,30,90] as const).map(d => <Button key={d} title={d + ' days'} disabled={days === d} onPress={() => setDays(d)} />)}
+          </View>
+          {data.analytics && <AnalyticsPanel analytics={data.analytics}/>}
           <Button
             title={
               'All (' +
@@ -103,4 +109,25 @@ export default function ExecutionCenter() {
       )}
     </ScrollView>
   );
+}
+
+function AnalyticsPanel({analytics}: {analytics: ExecutionAnalytics}) {
+  const theme = useTheme();
+  const m = analytics.totals;
+  const tiles = [['Execution records',m.total],['Provider accepted',m.providerAccepted],['Store-confirmed pickups',m.storeConfirmed],['Ready for pickup',m.storeReady],['Rejected submissions',m.rejected],['Uncertain / unknown',m.uncertain]] as const;
+  return <View style={{gap:10,padding:12,borderWidth:1,borderColor:theme.colors.fieldBorder,borderRadius:12}}>
+    <Text>Records created in this period · latest known status</Text>
+    <Text>Updated {new Date(analytics.asOf).toLocaleString()}</Text>
+    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+      {tiles.map(([label,n]) => <View key={label} style={{width:'47%',minWidth:100,padding:8,borderRadius:8,backgroundColor:theme.colors.fieldSurface}}><Text variant="title">{n}</Text><Text>{label}</Text></View>)}
+    </View>
+    {!m.total && <Text>No execution records in this period.</Text>}
+    {Object.entries(m.counts).map(([key,n]) => <Text key={key}>{filters[key as keyof typeof filters]}: {n}</Text>)}
+    <Text variant="title">Agent breakdown</Text>
+    {([['Email Execute', analytics.agents.email],['Shopping List Agent', analytics.agents.shopping]] as const).map(([label,value]) => <View key={label} style={{gap:4}}>
+      <Text>{label}: {value.total} records</Text><Text>{value.providerAccepted} provider accepted · {value.rejected} rejected · {value.uncertain} uncertain</Text>
+      {label==='Shopping List Agent' && <Text>{value.storeConfirmed} confirmed · {value.storeReady} ready</Text>}
+    </View>)}
+    <Text>Provider acceptance does not prove delivery. Outcome metrics can overlap. This snapshot does not count every attempt or retry.</Text>
+  </View>;
 }

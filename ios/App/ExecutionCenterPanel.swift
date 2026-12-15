@@ -6,6 +6,17 @@ struct ExecutionPage: Decodable, Sendable {
         let taskAvailable: Bool
         let reviewUrl: String?
     }
+    struct Analytics: Decodable, Sendable {
+        struct Metrics: Decodable, Sendable {
+            let total, providerAccepted, storeConfirmed, storeReady, rejected, uncertain: Int
+            let counts: [String: Int]
+        }
+        let days: Int
+        let from, asOf: String
+        let totals: Metrics
+        let agents: [String: Metrics]
+    }
+    let analytics: Analytics?
     let counts: [String: Int]
     let items: [Item]
     let nextCursor: String?
@@ -16,6 +27,7 @@ struct ExecutionCenterPanel: View {
     @Environment(\.scenePhase) private var scenePhase
     let compact: Bool
     @State private var category = ""
+    @State private var days = 30
     @State private var cursor = ""
     @State private var generation = UUID()
     @State private var page: ExecutionPage?
@@ -46,6 +58,14 @@ struct ExecutionCenterPanel: View {
                 List {
                     if failed { Text("Execution history unavailable. Refresh to try again.") }
                     if let page {
+                        Section("Execution analytics") {
+                            Picker("Analytics period", selection: $days) {
+                                Text("7 days").tag(7)
+                                Text("30 days").tag(30)
+                                Text("90 days").tag(90)
+                            }
+                            if let analytics = page.analytics { analyticsPanel(analytics) }
+                        }
                         Picker("Show executions", selection: $category) {
                             Text("All (\(page.counts.values.reduce(0, +)))").tag("")
                             ForEach(keys, id: \.self) { key in
@@ -62,14 +82,14 @@ struct ExecutionCenterPanel: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
-        .task(id: [category, cursor, generation.uuidString, model.profile?.id ?? "", String(describing: scenePhase), String(presenting)]) {
+        .task(id: [category, cursor, generation.uuidString, model.profile?.id ?? "", String(describing: scenePhase), String(presenting), String(days)]) {
             let owner = model.profile?.id
             page = nil
             failed = false
             guard owner != nil, scenePhase == .active, !(compact && presenting) else { return }
             while !Task.isCancelled && model.profile?.id == owner {
                 do {
-                    let result = try await model.executionPage(category: category, cursor: cursor, compact: compact)
+                    let result = try await model.executionPage(category: category, cursor: cursor, compact: compact, analyticsDays: days)
                     guard !Task.isCancelled, model.profile?.id == owner else { return }
                     page = result; failed = false
                 } catch {
@@ -81,6 +101,34 @@ struct ExecutionCenterPanel: View {
         }
     }
 
+    @ViewBuilder private func analyticsPanel(_ analytics: ExecutionPage.Analytics) -> some View {
+        let m = analytics.totals
+        Text("Records created in the selected period · latest known status").font(.caption).foregroundStyle(.secondary)
+        if let updated = try? Date(analytics.asOf, strategy: .iso8601.time(includingFractionalSeconds: true)) {
+            Text("Updated \(updated.formatted())").font(.caption).foregroundStyle(.secondary)
+        }
+        LabeledContent("Execution records", value: String(m.total))
+        LabeledContent("Provider accepted", value: String(m.providerAccepted))
+        LabeledContent("Store-confirmed pickups", value: String(m.storeConfirmed))
+        LabeledContent("Ready for pickup", value: String(m.storeReady))
+        LabeledContent("Rejected submissions", value: String(m.rejected))
+        LabeledContent("Uncertain / unknown", value: String(m.uncertain))
+        if m.total == 0 { Text("No execution records in this period.") }
+        ForEach(keys, id: \.self) { key in
+            LabeledContent(labels[key] ?? key, value: String(m.counts[key, default: 0]))
+        }
+        Text("Agent breakdown").font(.headline)
+        ForEach(["email", "shopping"], id: \.self) { key in
+            if let value = analytics.agents[key] {
+                VStack(alignment: .leading) {
+                    Text(key == "email" ? "Email Execute" : "Shopping List Agent").font(.headline)
+                    Text("\(value.total) records · \(value.providerAccepted) accepted · \(value.rejected) rejected · \(value.uncertain) uncertain")
+                    if key == "shopping" { Text("\(value.storeConfirmed) confirmed · \(value.storeReady) ready") }
+                }
+            }
+        }
+        Text("Provider acceptance is not proof of delivery. Outcomes can overlap; this does not count every attempt or retry.").font(.caption).foregroundStyle(.secondary)
+    }
     private func row(_ item: ExecutionPage.Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(item.title).font(.headline)

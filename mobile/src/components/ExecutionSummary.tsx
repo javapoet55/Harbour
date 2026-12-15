@@ -14,6 +14,9 @@ export const filters = {
   cancelled: 'Cancelled',
 };
 export type Category = keyof typeof filters;
+export type AnalyticsDays = 7 | 30 | 90;
+type Metrics = { total: number; counts: Record<Category, number>; providerAccepted: number; storeConfirmed: number; storeReady: number; rejected: number; uncertain: number };
+export type ExecutionAnalytics = {days: AnalyticsDays; from: string; asOf: string; totals: Metrics; agents: {email: Metrics; shopping: Metrics}};
 type Page = {
   counts: Record<Category, number>;
   items: {
@@ -28,8 +31,9 @@ type Page = {
     reviewUrl: string | null;
   }[];
   nextCursor: string | null;
+  analytics?: ExecutionAnalytics;
 };
-export function useExecutions(category = '', cursor = '', limit = 25) {
+export function useExecutions(category = '', cursor = '', limit = 25, analyticsDays?: AnalyticsDays) {
   const owner = useSession((s) => s.profile?.id);
   const focused = useIsFocused();
   const [active, setActive] = useState(() => AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
@@ -39,10 +43,11 @@ export function useExecutions(category = '', cursor = '', limit = 25) {
   }, []);
   const visible = active && focused;
   const params = new URLSearchParams({ limit: String(limit) });
+  if (analyticsDays) params.set('analyticsDays', String(analyticsDays));
   if (category) params.set('category', category);
   if (cursor) params.set('cursor', cursor);
   return useQuery({
-    queryKey: ['executions', owner, category, cursor, limit],
+    queryKey: ['executions', owner, category, cursor, limit, ...(analyticsDays ? [analyticsDays] : [])],
     enabled: !!owner && visible,
     refetchInterval: visible ? 15000 : false,
     refetchIntervalInBackground: false,

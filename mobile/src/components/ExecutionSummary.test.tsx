@@ -77,6 +77,7 @@ it('routes to the task, filters, and pages without offering review for an ambigu
     '',
     'next',
     25,
+    30,
   ]);
   await fireEvent.press(screen.getByText('Needs attention (1)'));
   expect(mockQuery.mock.lastCall[0].queryKey).toEqual([
@@ -85,7 +86,13 @@ it('routes to the task, filters, and pages without offering review for an ambigu
     'attention',
     '',
     25,
+    30,
   ]);
+});
+it('changes analytics period and keys the request separately from the history filter', async () => {
+  await render(<ExecutionCenter />);
+  await fireEvent.press(screen.getByText('7 days'));
+  expect(mockQuery.mock.lastCall[0].queryKey).toEqual(['executions','owner','','',25,7]);
 });
 it('opens the occurrence-specific shopping review on the configured server', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);

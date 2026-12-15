@@ -7,6 +7,7 @@ import {
   type ExecutionPage,
 } from '@/lib/execution-center';
 import { z } from 'zod';
+import { analyticsStart, executionAnalytics, type AnalyticsGroup } from '@/lib/execution-analytics';
 
 const cursorShape = z.tuple([z.iso.datetime(), z.string().min(1).max(200)]);
 export const pageQuery = z.object({
@@ -14,6 +15,7 @@ export const pageQuery = z.object({
     .enum(Object.keys(categories) as [Category, ...Category[]])
     .optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  analyticsDays: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90)])).optional(),
   cursor: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,512}$/)
@@ -107,15 +109,20 @@ export async function executionPage(
         ]
       : []),
   ];
-  const [totals, rows] = await prisma.$transaction(
-    [
-      prisma.$queryRaw<
+  const {totals, rows, analyticsRows} = await prisma.$transaction(
+    async (tx) => {
+      const totals = await tx.$queryRaw<
         { category: Category; n: bigint }[]
-      >`${history} SELECT category, COUNT(*) AS n FROM history GROUP BY category`,
-      prisma.$queryRaw<Row[]>`${history} SELECT * FROM history
+      >`${history} SELECT category, COUNT(*) AS n FROM history GROUP BY category`;
+      const rows = await tx.$queryRaw<Row[]>`${history} SELECT * FROM history
       ${conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty}
-      ORDER BY "createdAt" DESC, id DESC LIMIT ${query.limit + 1}`,
-    ],
+      ORDER BY "createdAt" DESC, id DESC LIMIT ${query.limit + 1}`;
+      const analyticsRows = query.analyticsDays ? await tx.$queryRaw<AnalyticsGroup[]>`${history}
+        SELECT agent, category, state, submission, response, COUNT(*) AS n FROM history
+        WHERE "createdAt" >= ${analyticsStart(now, query.analyticsDays)} AND "createdAt" <= ${now}
+        GROUP BY agent, category, state, submission, response` : [];
+      return { totals, rows, analyticsRows };
+    },
     { isolationLevel: 'Serializable' },
   );
   const counts = {
@@ -165,5 +172,5 @@ export async function executionPage(
           'base64url',
         )
       : null;
-  return { counts, items, nextCursor };
+  return { counts, items, nextCursor, ...(query.analyticsDays ? {analytics: executionAnalytics(analyticsRows, query.analyticsDays, now)} : {}) };
 }

@@ -162,12 +162,36 @@ describe('owner execution history', () => {
       vi.unstubAllEnvs();
     }
   });
+  it('aggregates owner-only current outcomes in a rolling period independent of pagination and filters', async () => {
+    const a = await owner(), b = await owner();
+    const older = await email(a, 'ACCEPTED');
+    await prisma.executeEmailDraft.update({where: {id: older.id}, data: {createdAt: new Date(+now - 8 * 86400000)}});
+    await email(a, 'ACCEPTED');
+    await email(a, 'FAILED');
+    await email(a, 'UNCERTAIN');
+    await email(a, 'READY');
+    await email(b, 'ACCEPTED');
+    await trip(a, 'READY');
+    await trip(a, 'CONFIRMED');
+    await trip(a, 'READY', b);
+    const result = await executionPage(a, pageQuery.parse({ limit: 1, category: 'approval', analyticsDays: '7' }), now);
+    expect(result.items).toHaveLength(1);
+    expect(result.analytics?.totals).toMatchObject({total:6, providerAccepted:3, storeConfirmed:2, storeReady:1, rejected:1, uncertain:1,
+      counts:{approval:1,waiting:2,completed:1,attention:2,cancelled:0}});
+    expect(result.analytics?.agents.email).toMatchObject({total:4, providerAccepted:1, storeReady:0});
+    expect(result.analytics?.agents.shopping).toMatchObject({total:2, providerAccepted:2, storeReady:1});
+    expect(result.analytics?.from).toBe(new Date(+now - 7 * 86400000).toISOString());
+    expect((await executionPage(a, pageQuery.parse({analyticsDays:'30'}), now)).analytics?.totals.total).toBe(7);
+    expect((await executionPage(b, pageQuery.parse({analyticsDays:'7'}), now)).analytics?.totals.total).toBe(1);
+    expect((await executionPage(await owner(), pageQuery.parse({analyticsDays:'7'}), now)).analytics?.totals.total).toBe(0);
+  });
   it('rejects invalid filters, limits and cursors', () => {
     for (const input of [
       { limit: 0 },
       { limit: 101 },
       { category: 'phone' },
       { cursor: 'bad' },
+      { analyticsDays: 15 },
     ])
       expect(pageQuery.safeParse(input).success).toBe(false);
   });

@@ -5,18 +5,22 @@ import {
   categories,
   type ExecutionPage,
   type Category,
+  type AnalyticsDays,
+  type ExecutionAnalytics,
+  type ExecutionMetrics,
 } from '@/lib/execution-center';
 
 export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
   const [category, setCategory] = useState<Category | ''>('');
   const [cursor, setCursor] = useState('');
+  const [days, setDays] = useState<AnalyticsDays>(30);
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState<{
     key: string;
     data?: ExecutionPage;
     error?: boolean;
   }>();
-  const key = JSON.stringify([category, cursor, version, compact]);
+  const key = JSON.stringify([category, cursor, version, compact, days]);
   const refresh = () => {
     setCursor('');
     setVersion((v) => v + 1);
@@ -35,6 +39,7 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ limit: compact ? '1' : '25' });
+    if (!compact) params.set('analyticsDays', String(days));
     if (category) params.set('category', category);
     if (cursor) params.set('cursor', cursor);
     let timer: ReturnType<typeof setTimeout>;
@@ -56,7 +61,7 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [key, category, cursor, compact]);
+  }, [key, category, cursor, compact, days]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
   return (
@@ -87,6 +92,14 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
         </a>
       ) : (
         <>
+          <div className="grid gap-2">
+            <label>Analytics period{' '}
+              <select value={days} onChange={(e) => setDays(Number(e.target.value) as AnalyticsDays)}>
+                <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option>
+              </select>
+            </label>
+            {data.analytics && <AnalyticsPanel analytics={data.analytics} />}
+          </div>
           <label>
             Show executions{' '}
             <select
@@ -173,4 +186,27 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
       )}
     </section>
   );
+}
+
+function AnalyticsPanel({ analytics }: { analytics: ExecutionAnalytics }) {
+  const m = analytics.totals;
+  return <section aria-label="Execution analytics" className="grid gap-3 rounded-xl border border-[var(--line)] p-3">
+    <h2 className="text-lg font-semibold">Execution analytics</h2>
+    <small>Records created in the selected period · latest known status · updated {new Date(analytics.asOf).toLocaleString()}</small>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {([['Execution records', m.total], ['Provider accepted', m.providerAccepted], ['Store-confirmed pickups', m.storeConfirmed], ['Ready for pickup', m.storeReady], ['Rejected submissions', m.rejected], ['Uncertain / unknown', m.uncertain]] as const).map(([label, n]) => (
+        <div key={label} className="rounded-lg border border-[var(--line)] p-2"><strong className="block text-xl">{n}</strong><small>{label}</small></div>
+      ))}
+    </div>
+    {!m.total ? <p>No execution records in this period.</p> : <div className="grid gap-2">
+      {Object.entries(categories).map(([key, label]) => <div key={key}>
+        <div className="flex justify-between"><span>{label}</span><span>{m.counts[key as Category]}</span></div>
+        <progress className="w-full" aria-label={label} value={m.counts[key as Category]} max={m.total} />
+      </div>)}
+    </div>}
+    <h3 className="font-semibold">Agent breakdown</h3>
+    {([['Email Execute', analytics.agents.email], ['Shopping List Agent', analytics.agents.shopping]] as [string, ExecutionMetrics][]).map(([name, value]) =>
+      <div key={name} className="rounded-lg border border-[var(--line)] p-2"><strong>{name}</strong><p>{value.total} records · {value.providerAccepted} provider accepted · {value.rejected} rejected · {value.uncertain} uncertain</p>{name === 'Shopping List Agent' && <p>{value.storeConfirmed} confirmed · {value.storeReady} ready</p>}</div>)}
+    <small>Provider acceptance is not proof of delivery. Outcome metrics can overlap; this is a current snapshot, not a count of every attempt or retry.</small>
+  </section>;
 }
