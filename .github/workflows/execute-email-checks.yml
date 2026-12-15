@@ -6,6 +6,10 @@ on:
       - 'src/server/execute-email/**'
       - 'src/app/api/execute-email/**'
       - 'prisma/**'
+      - 'src/server/shopping-agent/**'
+      - 'src/app/api/shopping-agent/**'
+      - 'src/components/shopping-agent*'
+      - 'mobile/src/features/shopping/useShoppingTripLink*'
       - 'mobile/src/components/ExecuteEmailReview.tsx'
       - 'mobile/app/action/**'
       - 'mobile/src/actions/**'
@@ -38,7 +42,7 @@ jobs:
       - run: npm ci
       - run: npm run db:generate
       - run: npm run typecheck
-      - run: npm test -- src/server/execute-email/service.test.ts
+      - run: npm test -- src/server/execute-email/service.test.ts src/server/shopping-agent/service.test.ts
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -54,7 +58,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- --runInBand src/actions/notifications.test.ts src/lib/taskActionDetector.test.ts src/components/TaskActionCard.test.tsx
+      - run: npm test -- --runInBand src/actions/notifications.test.ts src/lib/taskActionDetector.test.ts src/components/TaskActionCard.test.tsx src/features/shopping/useShoppingTripLink.test.tsx
   ios:
     runs-on: macos-latest
     timeout-minutes: 35

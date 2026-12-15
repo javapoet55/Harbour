@@ -1,4 +1,5 @@
 'use client';
+import { shoppingTripLink } from '@/lib/shopping-trip-link';
 import {TaskAgentCard} from './task-agent-card';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 
@@ -176,6 +177,8 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
   const scheduledAt = task.startAt ?? task.dueAt;
   const localParts = scheduledAt ? Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(scheduledAt)).map((part) => [part.type, part.value])) : null;
   const [title, setTitle] = useState(task.title);
+  const tripURL = shoppingTripLink(task.id);
+  useEffect(()=>{ if(tripURL) location.assign(tripURL); },[tripURL]);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [priority, setPriority] = useState(task.priority);
   const [duration, setDuration] = useState(task.durationMin);
@@ -257,6 +260,7 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
                 ? <a key={index} href={part.href} target="_blank" rel="noopener noreferrer" className="text-[var(--brand)] underline underline-offset-2">{part.text}</a>
                 : <span key={index}>{part.text}</span>)}
             </h2>
+            {tripURL && <a className="nx-outline-button" href={tripURL}>Review shopping list</a>}
             {titleLinks.length === 1 && <a href={titleLinks[0]} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[var(--brand)] underline underline-offset-2" aria-label={`Open link: ${titleLinks[0]} (opens in a new tab)`}>
               <span aria-hidden="true">↗</span> Open link
             </a>}

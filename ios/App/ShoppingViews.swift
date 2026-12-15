@@ -76,6 +76,7 @@ private struct NewRecurringTask:View {
     }
 }
 struct ShoppingHome: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var store: ShoppingStore
     @State private var create = false
     @State private var created: GroceryList?
@@ -97,6 +98,9 @@ struct ShoppingHome: View {
                             }
                         }
                     }.buttonStyle(.plain).accessibilityIdentifier("shopping-create-list")
+                    if model.profile?.shoppingAgentEnabled == true {
+                        Link("Shopping List Agent", destination: AppEnvironment.web("/shopping/agent"))
+                    }
                     Text("Recent Lists").font(.title2.bold()).foregroundStyle(Color.nexdoInk)
                     if store.lists.isEmpty && store.error == nil {
                         ContentUnavailableView("Your next trip starts here", systemImage: "cart", description: Text("Create a list, then type or dictate what you need."))

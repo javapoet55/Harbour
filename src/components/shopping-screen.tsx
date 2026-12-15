@@ -22,7 +22,7 @@ function ListCard({ list, onOpen }: { list: GroceryList; onOpen: () => void }) {
 }
 
 /** The signed-in Shopping page: My Lists, newest first, and New List. */
-export function ShoppingScreen() {
+export function ShoppingScreen({agentEnabled = false}: {agentEnabled?: boolean}) {
   const router = useRouter();
   const shopping = useShopping();
   const { refresh } = shopping;
@@ -46,6 +46,7 @@ export function ShoppingScreen() {
   }
 
   return <main className="nx-tasks">
+    {agentEnabled && <a className="nx-outline-button" href="/shopping/agent">Shopping List Agent</a>}
     <div className="nx-header">
       <div><h1>Shopping</h1><p>Lists for your next trip.</p></div>
       <button type="button" className="nx-icon-button" aria-label="New list" onClick={() => { shopping.setError(null); setCreating(true); }}><Plus size={22} aria-hidden="true" /></button>

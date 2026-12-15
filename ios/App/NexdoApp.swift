@@ -8,6 +8,10 @@ enum AppEnvironment {
         do { return try APIEnvironment.baseURL(from: Bundle.main.infoDictionary ?? [:]) }
         catch { fatalError("Nexdo server address: \(error)") }
     }()
+    static func shoppingTrip(_ id: String) -> URL? {
+        guard id.range(of: #"^shopping-(task|event)-[a-f0-9]{64}$"#, options: .regularExpression) != nil else { return nil }
+        return web("/shopping/agent?list=" + String(id.suffix(64)))
+    }
     /// A page on the same server, e.g. `/notifications`.
     static func web(_ path: String) -> URL { APIEnvironment.webURL(path, base: apiBaseURL) }
 }

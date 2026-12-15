@@ -87,7 +87,7 @@ export async function confirmConnect(userId:string,ticket:string) {
   }, {isolationLevel:'Serializable'});
 }
 export type Submission = {status:'ACCEPTED'|'FAILED'|'UNCERTAIN';receipt?:string;message:string};
-export async function submitEmail(input:{userId:string;provider:MailProvider;connectionKey:string;recipient:string;subject:string;body:string;id:string}):Promise<Submission> {
+export async function submitEmail(input:{userId:string;provider:MailProvider;connectionKey:string;recipient:string;subject:string;body:string;id:string;shoppingReview?:string}):Promise<Submission> {
   const account=await prisma.executeEmailAccount.findUnique({where:{userId_provider:{userId:input.userId,provider:input.provider}}});
   if(!account||account.connectionKey!==input.connectionKey) return {status:'FAILED',message:'Sender connection changed. Review and approve again.'};
   let access:string;
@@ -98,7 +98,16 @@ export async function submitEmail(input:{userId:string;provider:MailProvider;con
     if(rotation.count!==1)return {status:'FAILED',message:'Sender disconnected. Nothing was submitted.'};
   } catch {return {status:'FAILED',message:'Could not authorize sender. Reconnect or try again.'};}
   try {
-    const claimed=await prisma.executeEmailDraft.findFirst({where:{id:input.id,status:'SENDING',connectionKey:input.connectionKey,task:{userId:input.userId,deletedAt:null,status:{notIn:['COMPLETED','CANCELLED']}}}});
+    const activeTask = {userId:input.userId,deletedAt:null,status:{notIn:['COMPLETED','CANCELLED']}};
+    const claimed = input.shoppingReview
+      ? await prisma.shoppingTrip.findFirst({
+          where:{listId:input.id,reviewHash:input.shoppingReview,submission:'SENDING',channel:input.provider,
+            recipient:input.recipient,list:{userId:input.userId,completedAt:null},task:activeTask,event:{deletedAt:null}},
+          select:{listId:true}
+        })
+      : await prisma.executeEmailDraft.findFirst({
+          where:{id:input.id,status:'SENDING',connectionKey:input.connectionKey,task:activeTask}
+        });
     if(!claimed)return {status:'FAILED',message:'Task or approval is no longer active. Nothing was submitted.'};
     const gmail=input.provider==='gmail';
     const encodedWords:string[]=[];let chunk='';for(const char of input.subject){if(Buffer.byteLength(chunk+char)>42){encodedWords.push('=?UTF-8?B?'+Buffer.from(chunk).toString('base64')+'?=');chunk='';}chunk+=char;}if(chunk)encodedWords.push('=?UTF-8?B?'+Buffer.from(chunk).toString('base64')+'?=');

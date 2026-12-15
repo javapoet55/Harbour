@@ -1,3 +1,4 @@
+import { useShoppingTripLink } from '../../src/features/shopping/useShoppingTripLink';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -145,6 +146,7 @@ export default function TaskDetail() {
   const profile = useSession((state) => state.profile);
   const queryClient = useQueryClient();
   const task = useTask(id);
+  const tripURL = useShoppingTripLink(id);
   const contactAction = useCoordinator((state) => state.actions.find((item) => item.taskId === id));
 
   const original = useMemo(() => (task ? draftFrom(task) : null), [task]);
@@ -315,6 +317,7 @@ export default function TaskDetail() {
             })}
           </Text>
           {/* Keep full phone numbers and URLs reachable even when the title is truncated. */}
+          {tripURL ? <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(tripURL).catch(()=>Alert.alert("Could not open shopping list"))}>Review shopping list</Text> : null}
           {titleLinkButton}
         </View>
         <Pressable

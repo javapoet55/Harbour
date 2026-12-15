@@ -17,6 +17,7 @@ function publicDraft<T extends {updatedAt:Date}>(draft:T|null) {
 async function taskFor(userId:string,taskId:string) {
   const task=await prisma.task.findFirst({where:{id:taskId,userId,deletedAt:null}});
   if(!task)throw new Error('NOT_FOUND');
+  if(task.id.startsWith('shopping-task-'))throw new ExecuteError('Review and approve this trip through Shopping List Agent.',409);
   return task;
 }
 export async function emailSnapshot(userId:string,taskId?:string) {

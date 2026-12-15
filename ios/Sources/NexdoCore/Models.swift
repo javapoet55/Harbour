@@ -15,6 +15,7 @@ public struct Profile: Decodable, Sendable {
     public let name: String
     public let email: String
     public let timeZone: String
+    public var shoppingAgentEnabled: Bool? = nil
     public var photo: String? = nil
     public var preference: ProfilePreferences? = nil
     public var nextAction: NextActionPreference? = nil
