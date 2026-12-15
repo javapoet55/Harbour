@@ -4,7 +4,7 @@ import { pushEventToExternal } from '@/server/calendar-sync';
 import { calendarPushMessage } from '@/lib/calendar-push';
 import { jsonError } from '@/lib/http';
 import { ExecuteError } from '@/server/execute-email/provider';
-import { approval, scheduleInput, selection } from '@/server/shopping-agent/domain';
+import { approval, scheduleInput, selection, simulationEnabled } from '@/server/shopping-agent/domain';
 import { applyPickup, preview, schedule, send, snapshot } from '@/server/shopping-agent/service';
 
 const command = z.discriminatedUnion('operation', [
@@ -54,6 +54,11 @@ export async function POST(req: Request) {
         const { ids, newEvents } = await schedule(user.id, cmd.input, cmd.allowScheduleConflict);
         if (!newEvents.length)
           return Response.json({ ids, message: 'Opened the existing shopping trip.' }, { headers });
+        if (simulationEnabled())
+          return Response.json(
+            { ids, message: 'Simulated trip saved on your NexDo staging calendar.' },
+            { headers },
+          );
         const pushed = await pushEventToExternal(user.id, newEvents, { skipPushed: true });
         return Response.json({ ids, message: calendarPushMessage(pushed) }, { headers });
       }
@@ -69,6 +74,8 @@ export async function POST(req: Request) {
           cmd.input.version,
           cmd.input.taskVersion,
         );
+        if (simulationEnabled())
+          return Response.json({ message: 'Staging pickup time updated.' }, { headers });
         return Response.json(
           { message: calendarPushMessage(await pushEventToExternal(user.id, eventId), 'updated') },
           { headers },

@@ -46,6 +46,38 @@ async function setup() {
   };
 }
 describe('Shopping List Agent', () => {
+  it('only simulates on Stage, uses the approved message and never calls a transport', async () => {
+    vi.stubEnv('RAILWAY_ENVIRONMENT_NAME', 'Stage');
+    vi.stubEnv('NEXDO_SHOPPING_SIMULATED_STORE', 'true');
+    try {
+      const {
+        ids: [listId],
+      } = await schedule(owner, plan);
+      const choice = {
+        listId,
+        store: 'Simulated Grocery Store',
+        provider: 'simulation' as const,
+        connectionKey: 'simulation',
+      };
+      await expect(preview(owner, { ...choice, provider: 'sms' })).rejects.toThrow();
+      const msg = await preview(owner, choice);
+      await send(owner, { ...choice, token: msg.token, hash: msg.hash, approved: true });
+      expect(await snapshot(owner, listId)).toMatchObject({
+        channel: 'simulation',
+        submission: 'ACCEPTED',
+        response: 'WAITING',
+      });
+      expect(mocks.sms).not.toHaveBeenCalled();
+      expect(mocks.mail).not.toHaveBeenCalled();
+      vi.stubEnv('RAILWAY_ENVIRONMENT_NAME', 'Production');
+      const {
+        ids: [other],
+      } = await schedule(owner, { ...plan, time: '10:30' });
+      await expect(preview(owner, { ...choice, listId: other })).rejects.toThrow();
+    } finally {
+      vi.stubEnv('NEXDO_SHOPPING_SIMULATED_STORE', 'false');
+    }
+  });
   it.each(['gmail', 'outlook'] as const)(
     'uses the authorized %s sender and treats provider acceptance as waiting',
     async (provider) => {

@@ -27,6 +27,7 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
     [repeat, setRepeat] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [storeLink, setStoreLink] = useState('');
   const listId = data?.listId;
   const [zone, setZone] = useState(initialZone);
   const [notice, setNotice] = useState('');
@@ -54,7 +55,7 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
   const choice = {
     listId,
     store,
-    provider: channel === 'sms' ? 'sms' : account?.provider,
+    provider: channel === 'simulation' ? 'simulation' : channel === 'sms' ? 'sms' : account?.provider,
     connectionKey: channel,
   };
   const when = (value: Date | string) =>
@@ -132,6 +133,12 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
               <li key={index}>{[i.quantity, i.size, i.brand, i.name].filter(Boolean).join(' ')}</li>
             ))}
           </ul>
+          {data.simulation && <p>Staging simulation. The store receives no email or SMS.</p>}
+          {storeLink && (
+            <a href={storeLink} target="_blank" rel="noreferrer">
+              Open simulated store to confirm pickup or mark ready
+            </a>
+          )}
           <Link href={'/shopping/' + listId}>Edit shopping list</Link>
           {data.storeName && (
             <details>
@@ -148,7 +155,9 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
               : data.response === 'CONFIRMED'
                 ? 'Store confirmed pickup.'
                 : data.submission === 'ACCEPTED'
-                  ? 'Provider accepted the request. Waiting for store confirmation.'
+                  ? data.channel === 'simulation'
+                    ? 'Simulator accepted the request. Waiting for store confirmation.'
+                    : 'Provider accepted the request. Waiting for store confirmation.'
                   : data.submission === 'SENDING' || data.submission === 'UNCERTAIN'
                     ? 'Submission is pending or unverified. Check with the store before taking further action.'
                     : data.submission === 'FAILED'
@@ -215,7 +224,9 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
                   }}
                 >
                   <option value="">Select sender</option>
-                  {contact?.email &&
+                  {data.simulation && contact && <option value="simulation">Staging store simulator</option>}
+                  {!data.simulation &&
+                    contact?.email &&
                     data.accounts.map((a) => (
                       <option key={a.connectionKey} value={a.connectionKey}>
                         {a.email} → {contact.email}
@@ -225,7 +236,7 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
                 </select>
               </label>
               {!data.contacts.length && <p>No verified store contacts have been configured.</p>}
-              {contact?.email && !data.accounts.length && (
+              {!data.simulation && contact?.email && !data.accounts.length && (
                 <p>Connect Gmail or Outlook in NexDo Execute on your mobile device to use email.</p>
               )}
               <button
@@ -254,6 +265,8 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
                           token: review.token,
                           approved: true,
                         });
+                        if (channel === 'simulation')
+                          setStoreLink('/api/shopping-agent/store#' + review.token);
                         setReview(null);
                         await refresh();
                       })

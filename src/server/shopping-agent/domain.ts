@@ -16,7 +16,14 @@ const contact = z.object({
   email: z.email().optional(),
   sms: phone.optional(),
 });
-export function contacts() {
+export const simulatedStore = 'Simulated Grocery Store';
+export function simulationEnabled() {
+  return (
+    process.env.RAILWAY_ENVIRONMENT_NAME === 'Stage' && process.env.NEXDO_SHOPPING_SIMULATED_STORE === 'true'
+  );
+}
+export function contacts(): z.infer<typeof contact>[] {
+  if (simulationEnabled()) return [{ store: simulatedStore, email: 'pickup@simulated.invalid' }];
   try {
     const directory = z
       .array(contact.refine((c) => !!(c.email || c.sms)))
@@ -56,7 +63,7 @@ export function occurrences(input: z.infer<typeof scheduleInput>) {
 export const selection = z.object({
   listId: z.string().max(100),
   store: z.string().max(100),
-  provider: z.enum(['gmail', 'outlook', 'sms']),
+  provider: z.enum(['gmail', 'outlook', 'sms', 'simulation']),
   connectionKey: z.string().max(100),
 });
 export const approval = selection.extend({

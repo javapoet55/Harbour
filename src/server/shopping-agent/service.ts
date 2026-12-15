@@ -23,6 +23,8 @@ import {
   scheduleInput,
   selection,
   smsAvailable,
+  simulatedStore,
+  simulationEnabled,
   title,
 } from './domain';
 
@@ -174,6 +176,7 @@ export async function snapshot(userId: string, listId: string) {
     sentItems: trip.sentItems,
     submittedAt: trip.submittedAt,
     pickupAt: trip.pickupAt,
+    simulation: simulationEnabled(),
     contacts: contacts(),
     accounts: accounts.filter((a) => configured(a.provider as MailProvider)),
     sms: smsAvailable(),
@@ -192,18 +195,29 @@ async function envelope(
     !['DRAFT', 'FAILED'].includes(trip.submission)
   )
     throw conflict('This trip is closed or has already been submitted. Refresh its status.');
+  const simulation = simulationEnabled();
+  if (
+    simulation !== (choice.provider === 'simulation') ||
+    (simulation && (choice.store !== simulatedStore || choice.connectionKey !== 'simulation'))
+  )
+    throw new ExecuteError('Choose an available store and channel.');
   const store = contacts().find((c) => c.store === choice.store);
   const sms = choice.provider === 'sms';
   const recipient = sms ? store?.sms : store?.email;
   if (!recipient) throw new ExecuteError('Choose a verified store contact.');
-  const account = sms
-    ? null
-    : await db.executeEmailAccount.findFirst({
-        where: { userId, provider: choice.provider, connectionKey: choice.connectionKey },
-      });
-  if (sms ? !smsAvailable() : !account || !configured(choice.provider as MailProvider))
+  const account =
+    sms || simulation
+      ? null
+      : await db.executeEmailAccount.findFirst({
+          where: { userId, provider: choice.provider, connectionKey: choice.connectionKey },
+        });
+  if (!simulation && (sms ? !smsAvailable() : !account || !configured(choice.provider as MailProvider)))
     throw conflict('The selected sender is unavailable.');
-  const sender = sms ? process.env.TWILIO_FROM_NUMBER! : account!.email;
+  const sender = simulation
+    ? 'NexDo staging simulator'
+    : sms
+      ? process.env.TWILIO_FROM_NUMBER!
+      : account!.email;
   const items = trip.list.items
     .filter((i) => !i.checked)
     .map((i) => [i.quantity, i.size, i.brand, i.name].filter(Boolean).join(' '));
@@ -291,7 +305,13 @@ export async function send(userId: string, input: z.infer<typeof approval>) {
     { isolationLevel: 'Serializable' },
   );
   let result: Submission;
-  if (input.provider === 'sms') {
+  if (input.provider === 'simulation') {
+    result = {
+      status: 'ACCEPTED',
+      receipt: 'simulation-' + input.hash,
+      message: 'Accepted by the staging simulator.',
+    };
+  } else if (input.provider === 'sms') {
     const sent = await smsProvider.send({ to: message.recipient, text: message.body });
     result = {
       status:
