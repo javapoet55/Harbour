@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { AppState, Pressable } from 'react-native';
 import { useEffect, useState } from 'react';
-import { useIsFocused } from '@react-navigation/native';
 import { getApi } from '../api';
 import { useSession } from '../store/session';
 import { Text } from './Text';

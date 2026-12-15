@@ -5,10 +5,11 @@ import { Linking } from 'react-native';
 
 const mockPush = jest.fn();
 const mockQuery = jest.fn();
+let mockFocused = true;
 jest.mock('expo-router', () => ({
   router: { push: (...args: unknown[]) => mockPush(...args) },
+  useIsFocused: () => mockFocused,
 }));
-jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('@tanstack/react-query', () => ({
   useQuery: (options: unknown) => mockQuery(options),
 }));
@@ -38,6 +39,7 @@ const item = {
 };
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFocused = true;
   mockQuery.mockReturnValue({
     data: { counts, items: [item], nextCursor: 'next' },
   });
@@ -54,6 +56,11 @@ it('opens the center from the owner summary', async () => {
     '',
     1,
   ]);
+});
+it('stops polling when the screen is not focused', async () => {
+  mockFocused = false;
+  await render(<ExecutionSummary />);
+  expect(mockQuery.mock.calls[0][0]).toMatchObject({enabled:false,refetchInterval:false});
 });
 it('routes to the task, filters, and pages without offering review for an ambiguous send', async () => {
   await render(<ExecutionCenter />);
