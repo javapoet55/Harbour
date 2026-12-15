@@ -31,6 +31,7 @@ struct TaskDetailsView: View {
     private var zone: TimeZone { TimeZone(identifier: model.profile?.timeZone ?? task.timeZone ?? TimeZone.current.identifier) ?? .current }
     private var blocked: Bool { working || model.busy }
     private var dirty: Bool { draft != original || !newStep.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var headerTitle: String { draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentTask.title : draft.title }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -131,7 +132,7 @@ struct TaskDetailsView: View {
                     .accessibilityLabel("Close task details")
             }.buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 14).disabled(blocked)
         } else {
-        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentTask.title : draft.title
+        let title = headerTitle
         let links = TaskTitleLink.detect(in: title)
         HStack {
             VStack(alignment: .leading, spacing: 5) {
@@ -147,33 +148,7 @@ struct TaskDetailsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .disabled(blocked)
-                // The two-line title may hide part or all of a URL. Keep every destination reachable.
-                if let first = links.first {
-                    if links.count == 1 {
-                        Link(destination: first.url) {
-                            Label("Open link", systemImage: "arrow.up.right.square")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityHint(first.url.absoluteString)
-                        .foregroundStyle(Color(uiColor: .link))
-                        .disabled(blocked)
-                    } else {
-                        Menu {
-                            ForEach(links, id: \.range.lowerBound) { link in
-                                Button(link.url.absoluteString) { openURL(link.url) }
-                            }
-                        } label: {
-                            Label("Open links", systemImage: "arrow.up.right.square")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .foregroundStyle(Color(uiColor: .link))
-                        .disabled(blocked)
-                    }
-                }
+                titleLinkActions(links)
             }
             Spacer()
             Button { closeTaskDetails() } label: {
@@ -185,6 +160,44 @@ struct TaskDetailsView: View {
             .overlay(alignment: .bottom) { Divider().overlay(Color.nexdoIndigo.opacity(0.10)) }
     }
 
+    }
+
+    // The two-line title may hide a number or URL; always offer the full destination.
+    @ViewBuilder private func titleLinkActions(_ links: [TaskTitleLink]) -> some View {
+        if let first = links.first {
+            let allPhones = links.allSatisfy { $0.isPhone }
+            let allWeb = links.allSatisfy { !$0.isPhone }
+            if links.count == 1 {
+                Link(destination: first.url) {
+                    Label(first.isPhone ? "Call number" : "Open link", systemImage: first.isPhone ? "phone" : "arrow.up.right.square")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint(first.displayDestination)
+                .foregroundStyle(Color(uiColor: .link))
+                .disabled(blocked)
+            } else {
+                Menu {
+                    ForEach(links, id: \.range.lowerBound) { link in
+                        Button {
+                            openURL(link.url)
+                        } label: {
+                            Label(link.isPhone ? "Call \(link.displayDestination)" : link.displayDestination,
+                                  systemImage: link.isPhone ? "phone" : "arrow.up.right.square")
+                        }
+                    }
+                } label: {
+                    Label(allPhones ? "Call numbers" : allWeb ? "Open links" : "Call or open link",
+                          systemImage: allPhones ? "phone" : "arrow.up.right.square")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(Color(uiColor: .link))
+                .disabled(blocked)
+            }
+        }
     }
 
     private var actions: some View {
@@ -227,6 +240,7 @@ struct TaskDetailsView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Task").font(.caption).foregroundStyle(Color.nexdoSecondary)
                         TextField("Task", text: $draft.title).focused($focus, equals: .title).submitLabel(.done).onSubmit { focus = nil }.modifier(DetailInput()).accessibilityLabel("Task title")
+                        titleLinkActions(TaskTitleLink.detect(in: headerTitle))
                     }
                 }
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
@@ -439,18 +453,38 @@ private struct TaskTitleLink {
     let range: Range<String.Index>
     let url: URL
 
+    var isPhone: Bool { url.scheme?.lowercased() == "tel" }
+    var displayDestination: String { isPhone ? String(url.absoluteString.dropFirst(4)) : url.absoluteString }
+
     static func detect(in title: String) -> [TaskTitleLink] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return []
-        }
+        let types = NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue
+        guard let detector = try? NSDataDetector(types: types) else { return [] }
         return detector.matches(in: title, range: NSRange(title.startIndex..<title.endIndex, in: title)).compactMap { match in
+            guard let range = Range(match.range, in: title) else { return nil }
+            if match.resultType == .phoneNumber || match.url?.scheme?.lowercased() == "tel" {
+                let raw = String(title[range])
+                let suffix = String(title[range.upperBound...])
+                // Never silently strip extensions or dial a partial number.
+                guard suffix.range(of: #"^(?:\s*(?:ext(?:ension)?\.?|x|#)\s*[:.=]?\s*\d|[,;]\d)"#, options: [.regularExpression, .caseInsensitive]) == nil,
+                      let url = phoneURL(raw) else { return nil }
+                return TaskTitleLink(range: range, url: url)
+            }
             guard let url = match.url,
                   let scheme = url.scheme?.lowercased(),
                   ["http", "https"].contains(scheme),
-                  let host = url.host, !host.isEmpty,
-                  let range = Range(match.range, in: title) else { return nil }
+                  let host = url.host, !host.isEmpty else { return nil }
             return TaskTitleLink(range: range, url: url)
         }
+    }
+
+    private static func phoneURL(_ raw: String) -> URL? {
+        let text = raw.lowercased().hasPrefix("tel:") ? String(raw.dropFirst(4)) : raw
+        guard text.range(of: #"^\+?[0-9()\s.-]+$"#, options: .regularExpression) != nil,
+              text.range(of: #"^(?:\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}[-.]\d{1,2}[-.]\d{4}|\d{1,3}(?:\.\d{1,3}){3})$"#, options: .regularExpression) == nil else { return nil }
+        let digits = text.filter { "0123456789".contains($0) }
+        guard (7...15).contains(digits.count),
+              digits.range(of: #"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$"#, options: .regularExpression) == nil else { return nil }
+        return URL(string: "tel:" + (text.hasPrefix("+") ? "+" : "") + digits)
     }
 
     static func attributedTitle(_ title: String, links: [TaskTitleLink]) -> AttributedString {
