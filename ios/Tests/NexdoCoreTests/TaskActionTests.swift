@@ -148,3 +148,22 @@ private func reconcile(_ previous: [TaskAction], _ tasks: [NexdoTask]) -> [TaskA
         #expect(!DeterministicTaskActionDetector.isPersonalName(name), "\(name)")
     }
 }
+
+@Test func executeRecognizesExplicitContactDestinations() throws {
+    let title = "Call the hospital at (925) 555-0100 tomorrow at 10 AM"
+    let detection = try #require(actionDetector.detect(title: title, now: actionNow, timeZone: actionZone))
+    #expect(detection.contactName == "the hospital")
+    #expect(detection.preferredAction == .call)
+    #expect(detection.scheduledAt == ServerDate.parse("2026-09-10T17:00:00Z"))
+    #expect(DeterministicTaskActionDetector.explicitTaskRecipient(title)?.phone == "(925) 555-0100")
+    #expect(actionDetector.detect(title: "Call 9255550100", now: actionNow, timeZone: actionZone)?.preferredAction == .call)
+    let emailTitle = "Send an email to John (john@example.com) about the appointment at 4 PM"
+    let email = try #require(actionDetector.detect(title: emailTitle, now: actionNow, timeZone: actionZone))
+    #expect(email.contactName == "John")
+    #expect(email.preferredAction == .email)
+    #expect(email.context == "the appointment")
+    #expect(DeterministicTaskActionDetector.explicitTaskRecipient(emailTitle)?.email == "john@example.com")
+    for unsafe in ["Buy groceries 9255550100", "Call John about order 9255550100", "Call John 9255550100 ext 123", "Call John 9255550100 or 9255550101", "Email John john@example.com or jane@example.com"] {
+        #expect(DeterministicTaskActionDetector.explicitTaskRecipient(unsafe) == nil)
+    }
+}

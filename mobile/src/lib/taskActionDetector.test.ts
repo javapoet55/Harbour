@@ -1,4 +1,4 @@
-import { contactSearchName, detectTaskAction, parseTime } from './taskActionDetector';
+import { contactSearchName, detectTaskAction, explicitTaskRecipient, parseTime } from './taskActionDetector';
 
 /**
  * The cases are Swift's own, from `ios/Tests/NexdoCoreTests/TaskActionTests.swift:9-47`, with the
@@ -153,5 +153,26 @@ describe('contact actions for people and services', () => {
     expect(contactSearchName('electrician')).toBe('electrician');
     expect(contactSearchName('Theo')).toBe('Theo');
     expect(contactSearchName('the')).toBe('the');
+  });
+});
+
+describe('NexDo Execute explicit destinations', () => {
+  it('recognizes the phone and preserves the scheduled reminder', () => {
+    const title = 'Call the hospital at (925) 555-0100 tomorrow at 10 AM';
+    expect(explicitTaskRecipient(title)).toEqual({ name: 'the hospital', phone: '(925) 555-0100', email: '' });
+    expect(detectTaskAction(title, NOW, ZONE)).toMatchObject({
+      contactName: 'the hospital', preferredAction: 'call', scheduledAt: Date.parse('2026-09-10T17:00:00Z'),
+    });
+    expect(detectTaskAction('Call 9255550100', NOW, ZONE)?.preferredAction).toBe('call');
+  });
+
+  it('recognizes an explicit email and preserves the draft context', () => {
+    const title = 'Send an email to John (john@example.com) about the appointment at 4 PM';
+    expect(explicitTaskRecipient(title)).toEqual({ name: 'John', phone: '', email: 'john@example.com' });
+    expect(detectTaskAction(title, NOW, ZONE)).toMatchObject({ contactName: 'John', preferredAction: 'email', context: 'the appointment' });
+  });
+
+  it.each(['Buy groceries 9255550100', 'Call John about order 9255550100', 'Call John 9255550100 ext 123', 'Call John 9255550100 or 9255550101', 'Email John john@example.com or jane@example.com'])('does not infer a destination from %s', title => {
+    expect(explicitTaskRecipient(title)).toBeNull();
   });
 });
