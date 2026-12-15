@@ -180,6 +180,10 @@ export type Palette = {
 
 export type ColorScheme = 'light' | 'dark';
 
+export function readableIndigo(scheme: ColorScheme, light: string = brand.nexdoIndigo): string {
+  return scheme === 'dark' ? '#B8ADFF' : light;
+}
+
 export const palettes: Record<ColorScheme, Palette> = {
   light: {
     ink: '#080F2E', // RootView.swift:885 light: UIColor(red: 0.03, green: 0.06, blue: 0.18)

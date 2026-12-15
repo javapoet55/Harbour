@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { tickReminders } from '@/server/reminders';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { prisma } from '@/server/db';
 import { approval, occurrences, scheduleInput } from './domain';
 import { applyPickup, preview, schedule, send, snapshot, storeReply } from './service';
 import { GET as storePage } from '@/app/api/shopping-agent/store/route';
-const mocks = vi.hoisted(() => ({ sms: vi.fn(), availability: vi.fn(), mail: vi.fn() }));
+const mocks = vi.hoisted(() => ({ push: vi.fn(), sms: vi.fn(), availability: vi.fn(), mail: vi.fn() }));
 vi.mock('@/server/availability', () => ({ checkOccurrenceAvailability: mocks.availability }));
-vi.mock('@/server/health/telemetry', () => ({ observedFetch: mocks.mail }));
-vi.mock('@/providers', () => ({ smsProvider: { send: mocks.sms } }));
+vi.mock('@/server/health/telemetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/health/telemetry')>()),
+  observedFetch: mocks.mail,
+}));
+vi.mock('@/providers', () => ({ pushProvider: { send: mocks.push }, smsProvider: { send: mocks.sms } }));
 const plan = {
   date: '2098-03-01',
   time: '09:30',
@@ -66,6 +70,27 @@ describe('Shopping List Agent', () => {
         channel: 'simulation',
         submission: 'ACCEPTED',
         response: 'WAITING',
+      });
+      await prisma.userPreference.create({
+        data: { userId: owner, pushEnabled: true, emailEnabled: false, smsEnabled: false },
+      });
+      mocks.push.mockReset().mockResolvedValue({ status: 'SENT', id: 'simulated-push-receipt' });
+      await storeReply({
+        token: msg.token,
+        action: 'confirm',
+        pickupAt: new Date(Date.now() + 3600000).toISOString(),
+      });
+      await tickReminders(new Date(), { userId: owner });
+      expect(mocks.push).not.toHaveBeenCalled();
+      await storeReply({ token: msg.token, action: 'ready' });
+      await tickReminders(new Date(), { userId: owner });
+      await tickReminders(new Date(), { userId: owner });
+      expect(mocks.push).toHaveBeenCalledTimes(1);
+      expect(mocks.push).toHaveBeenCalledWith({
+        userId: owner,
+        title: 'Weekly Grocery Shopping',
+        body: 'Your store confirmed your groceries are ready for pickup.',
+        url: '/shopping/agent?list=' + listId,
       });
       expect(mocks.sms).not.toHaveBeenCalled();
       expect(mocks.mail).not.toHaveBeenCalled();
