@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useCoordinator } from '../../src/actions/coordinator';
@@ -313,6 +313,12 @@ export default function TaskAction() {
       option === 'message'
         ? await composeMessage({ recipient: address.value, body: body ?? messageBody({ name: person.name, context }) })
         : await composeEmail(emailDraft({ recipient: address.value, name: person.name, context, body }));
+    // Expo MailComposer reports SENT on Android even when the user cancels. Keep the action
+    // unverified, just like opening Phone, and let the user record the outcome explicitly.
+    if (option === 'email' && Platform.OS === 'android' && result === 'submitted') {
+      setReceipt('Opened the email draft. NexDo can’t verify whether you sent it. Record the outcome when you’re done.');
+      return;
+    }
     finishCompose(result);
   };
 

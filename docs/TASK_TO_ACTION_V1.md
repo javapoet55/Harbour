@@ -6,7 +6,7 @@ Task Details now offers **Do it for me** when the saved task is classified as ac
 
 The destination parser recognizes a single explicit phone or email in the recipient portion of commands such as `Call the hospital at (925) 555-0100 tomorrow at 10 AM` or `Send an email to John (john@example.com) about the appointment at 4 PM`. It refuses ambiguous numbers, extensions and addresses in task context. The existing device-local scheduling and reminder system is reused. Named recipients are resolved using existing contact/business selection; the user must resolve ambiguity rather than NexDo guessing.
 
-Call confirmation shows the exact number; email is an editable native draft using the task context or previously prepared content. The user presses Send in their email application. No background calling, automated sending, server-side email delivery or Skydive integration is implemented. Notification taps remain review-only, and opening a composer or phone app does not prove a real call or delivery. Web execution is outside this mobile pilot.
+Call confirmation shows the exact number; email is an editable native draft using the task context or previously prepared content. The user presses Send in their email application. No background calling, automated sending, server-side email delivery or Skydive integration is implemented. Notification taps remain review-only, and opening a composer or phone app does not prove a real call or delivery. Android MailComposer reports SENT without a verifiable send result, so NexDo leaves the action unconfirmed and asks the user to record the outcome. Web execution is outside this mobile pilot.
 
 ## What ships
 
