@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const m=vi.hoisted(()=>({requireUser:vi.fn(),findFirst:vi.fn(),count:vi.fn(),create:vi.fn(),quota:vi.fn(),refund:vi.fn(),allowance:vi.fn(),fetchArticle:vi.fn(),plan:vi.fn()}));
+const m=vi.hoisted(()=>({requireUser:vi.fn(),findFirst:vi.fn(),count:vi.fn(),create:vi.fn(),deleteMany:vi.fn(),transaction:vi.fn(),quota:vi.fn(),refund:vi.fn(),allowance:vi.fn(),fetchArticle:vi.fn(),plan:vi.fn()}));
 vi.mock('@/server/auth',()=>({requireUser:m.requireUser}));
-vi.mock('@/server/db',()=>({prisma:{listenEpisode:{findFirst:m.findFirst,count:m.count,create:m.create}}}));
+vi.mock('@/server/db',()=>({prisma:{listenEpisode:{findFirst:m.findFirst,count:m.count,create:m.create,deleteMany:m.deleteMany},$transaction:m.transaction}}));
 vi.mock('@/server/health/telemetry',()=>({healthRoute:(_operation:string,handler:unknown)=>handler}));
 vi.mock('@/server/ai-quota',()=>({takeAiQuota:m.quota,refundAiQuota:m.refund}));
 vi.mock('@/server/voice/usage',()=>({voiceAllowanceResponse:m.allowance,recordVoiceUsage:vi.fn()}));
@@ -23,6 +23,8 @@ beforeEach(()=>{
   vi.stubEnv('OPENAI_API_KEY','test-key');
   m.requireUser.mockResolvedValue({id:'owner',timeZone:'UTC',preference:{voiceEnabled:true}});
   m.findFirst.mockResolvedValue(null);m.count.mockResolvedValue(0);
+  m.transaction.mockImplementation(async callback => callback({listenEpisode:{findFirst:m.findFirst,count:m.count,create:m.create}}));
+  m.deleteMany.mockResolvedValue({count:1});
   m.fetchArticle.mockResolvedValue(article);
   m.plan.mockResolvedValue({title:'Episode',parts:[{speaker:'A',words:'Test',page:1,sequence:0}]});
   m.create.mockImplementation(async ({data})=>({id:'episode',...data}));
@@ -54,4 +56,29 @@ it('refunds the quota and does not create an episode when article retrieval fail
   m.fetchArticle.mockRejectedValueOnce(new ArticleError('Could not retrieve this public webpage.'));
   const response=await POST(req('url'));
   expect(response.status).toBe(422); expect(m.refund).toHaveBeenCalledTimes(1); expect(m.create).not.toHaveBeenCalled();
+});
+
+it('enforces full libraries before generation and rechecks inside serializable save',async()=>{
+  m.count.mockResolvedValueOnce(20);
+  expect((await POST(req('url'))).status).toBe(409);
+  expect(m.fetchArticle).not.toHaveBeenCalled();
+  m.count.mockResolvedValueOnce(19).mockResolvedValueOnce(20);
+  expect((await POST(req('url'))).status).toBe(409);
+  expect(m.transaction).toHaveBeenCalledWith(expect.any(Function),{isolationLevel:'Serializable'});
+  expect(m.create).not.toHaveBeenCalled();
+  expect(m.refund).toHaveBeenCalledTimes(1);
+});
+it('retries transaction conflicts without regenerating the model script',async()=>{
+  m.transaction.mockRejectedValueOnce(Object.assign(new Error('conflict'),{code:'P2034'}));
+  expect((await POST(req('url'))).status).toBe(200);
+  expect(m.transaction).toHaveBeenCalledTimes(2);
+  expect(m.plan).toHaveBeenCalledTimes(1);
+});
+it('hard-deletes only the requested owned episode even if generation is disabled',async()=>{
+  vi.stubEnv('OPENAI_API_KEY','');
+  const remove=()=>new Request('https://nexdo.example/api/listen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',id:'episode'})});
+  expect((await POST(remove())).status).toBe(200);
+  expect(m.deleteMany).toHaveBeenCalledWith({where:{userId:'owner',id:'episode'}});
+  m.deleteMany.mockResolvedValueOnce({count:0});
+  expect((await POST(remove())).status).toBe(404);
 });

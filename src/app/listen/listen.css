@@ -432,3 +432,6 @@
 .nl-link-input input { flex: 1; min-width: 0; width: 100%; background: white; color: #201d42; border: 1px solid #b9ade8; border-radius: 12px; padding: 10px; }
 .nl-link-input button { flex: none; padding: 10px 15px; border-radius: 12px; background: #6035e8; color: white; font-weight: 650; }
 .nl .nl-link-source small { color: #646081; font-size: 12px; letter-spacing: normal; font-weight: 500; }
+
+.nl article .nl-delete { color: #b4233b; background: #fff1f2; border-radius: 12px; width: 42px; min-height: 42px; flex: none; }
+@media (max-width: 480px) { .nl-row { flex-wrap: wrap; } .nl-info { min-width: 100px; } }
