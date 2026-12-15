@@ -7,6 +7,7 @@ import {
   type ExecutionPage,
 } from '@/lib/execution-center';
 import { z } from 'zod';
+import { ownerAiUsage } from '@/server/ai-api-costs';
 import { analyticsStart, executionAnalytics, type AnalyticsGroup } from '@/lib/execution-analytics';
 
 const cursorShape = z.tuple([z.iso.datetime(), z.string().min(1).max(200)]);
@@ -172,5 +173,7 @@ export async function executionPage(
           'base64url',
         )
       : null;
-  return { counts, items, nextCursor, ...(query.analyticsDays ? {analytics: executionAnalytics(analyticsRows, query.analyticsDays, now)} : {}) };
+  // Usage telemetry is optional: its failure must not block pending approvals.
+  const aiUsage = query.analyticsDays ? await ownerAiUsage(owner, analyticsStart(now, query.analyticsDays), now).catch(() => null) : undefined;
+  return { counts, items, nextCursor, ...(query.analyticsDays ? {analytics: executionAnalytics(analyticsRows, query.analyticsDays, now), aiUsage} : {}) };
 }

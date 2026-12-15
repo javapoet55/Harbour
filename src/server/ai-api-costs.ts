@@ -1,5 +1,6 @@
 import { prisma } from './db';
 import { inc } from '@/lib/metrics';
+import { summarizeAiUsage } from '@/lib/ai-usage-summary';
 
 // Standard USD rates verified 2026-10-10 against the official model pages.
 // https://developers.openai.com/api/docs/models/gpt-5.4-mini
@@ -104,4 +105,16 @@ export async function apiCostReport(from: Date, to: Date) {
   const emails = new Map(users.map(u=>[u.id,u.email]));
   return groups.map(r => ({ user: r.userId ? emails.get(r.userId) ?? 'Deleted account' : 'System / anonymous', userId: r.userId, operation: r.operation, feature: r.feature, model: r.model ?? 'Unknown', requests: r._count._all, pricedRequests: r._count.costUsd,
     tokenRequests: r._count.inputTokens, costUsd: r._sum.costUsd, inputTokens: r._sum.inputTokens, outputTokens: r._sum.outputTokens }));
+}
+
+/** Only the authenticated owner's receipts, without user identifiers, prompts or pricing configuration. */
+export async function ownerAiUsage(userId: string, from: Date, now: Date) {
+  if (!userId) throw new Error('Owner required');
+  const rows = await prisma.aiApiReceipt.groupBy({
+    by: ['feature','operation','model','status'],
+    where: { userId, createdAt: { gte: from, lte: now } },
+    _count: { _all: true, costUsd: true },
+    _sum: { costUsd: true, inputTokens: true, outputTokens: true },
+  });
+  return summarizeAiUsage(rows, from, now);
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import type { AiUsageSummary } from '@/lib/ai-usage-summary';
 import {
   categories,
   type ExecutionPage,
@@ -99,6 +100,7 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
               </select>
             </label>
             {data.analytics && <AnalyticsPanel analytics={data.analytics} />}
+            {data.aiUsage ? <AiUsagePanel usage={data.aiUsage}/> : <p>AI usage and cost data unavailable.</p>}
           </div>
           <label>
             Show executions{' '}
@@ -208,5 +210,25 @@ function AnalyticsPanel({ analytics }: { analytics: ExecutionAnalytics }) {
     {([['Email Execute', analytics.agents.email], ['Shopping List Agent', analytics.agents.shopping]] as [string, ExecutionMetrics][]).map(([name, value]) =>
       <div key={name} className="rounded-lg border border-[var(--line)] p-2"><strong>{name}</strong><p>{value.total} records · {value.providerAccepted} provider accepted · {value.rejected} rejected · {value.uncertain} uncertain</p>{name === 'Shopping List Agent' && <p>{value.storeConfirmed} confirmed · {value.storeReady} ready</p>}</div>)}
     <small>Provider acceptance is not proof of delivery. Outcome metrics can overlap; this is a current snapshot, not a count of every attempt or retry.</small>
+  </section>;
+}
+
+const usageUsd = (value: number | null) => value === null ? 'Unavailable' : '$' + value.toFixed(6);
+const usageNumber = (value: number | null) => value === null ? 'Unavailable' : value.toLocaleString();
+function AiUsagePanel({usage}: {usage: AiUsageSummary}) {
+  const m=usage.totals;
+  return <section aria-label="AI usage and cost tracking" className="grid gap-3 rounded-xl border border-[var(--line)] p-3">
+    <h2 className="text-lg font-semibold">AI Usage & Cost</h2>
+    <small>Recorded OpenAI server API usage in the selected period</small>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {([['API requests',usageNumber(m.requests)],['Estimated USD (priced only)',usageUsd(m.estimatedCostUsd)],['Reported input tokens',usageNumber(m.inputTokens)],['Reported output tokens',usageNumber(m.outputTokens)],['Priced requests',m.pricedRequests+'/'+m.requests],['Non-2xx or no response',usageNumber(m.nonSuccessfulRequests)]] as const).map(([label,value]) =>
+        <div key={label} className="rounded-lg border border-[var(--line)] p-2"><strong className="block text-lg break-all">{value}</strong><small>{label}</small></div>)}
+    </div>
+    {!m.requests ? <p>No attributed API receipts in this period.</p> : <details><summary>Usage by feature and model</summary><ul className="grid gap-2">
+      {usage.groups.map(g=><li key={JSON.stringify([g.feature,g.operation,g.model])} className="border-t border-[var(--line)] pt-2">
+        <strong>{g.feature}</strong><p>{g.model} · {g.operation}</p><p>{g.requests} requests · {g.pricedRequests} priced · {usageUsd(g.estimatedCostUsd)} estimated</p><small>{usageNumber(g.inputTokens)} input / {usageNumber(g.outputTokens)} output tokens reported</small>
+      </li>)}
+    </ul></details>}
+    <small>Estimates are not customer charges or provider invoices. Unpriced requests, unrecorded activity, Realtime voice, external service fees, discounts and taxes are excluded.</small>
   </section>;
 }

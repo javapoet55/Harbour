@@ -185,6 +185,17 @@ describe('owner execution history', () => {
     expect((await executionPage(b, pageQuery.parse({analyticsDays:'7'}), now)).analytics?.totals.total).toBe(1);
     expect((await executionPage(await owner(), pageQuery.parse({analyticsDays:'7'}), now)).analytics?.totals.total).toBe(0);
   });
+  it('returns owner-only AI usage independent of history pagination and only when requested', async () => {
+    const a = await owner(), b = await owner();
+    await prisma.aiApiReceipt.createMany({data:[
+      {userId:a,createdAt:now,feature:'Email Execute',operation:'General AI',model:'test',status:200,costUsd:0.002,inputTokens:10},
+      {userId:b,createdAt:now,feature:'Email Execute',operation:'General AI',model:'test',status:200,costUsd:99},
+    ]});
+    const result = await executionPage(a,pageQuery.parse({limit:1,category:'approval',analyticsDays:'7'}),now);
+    expect(result.aiUsage?.totals).toMatchObject({requests:1,pricedRequests:1,estimatedCostUsd:0.002,inputTokens:10});
+    expect((await executionPage(a,{limit:1},now)).aiUsage).toBeUndefined();
+    expect(JSON.stringify(result.aiUsage)).not.toContain(a);
+  });
   it('rejects invalid filters, limits and cursors', () => {
     for (const input of [
       { limit: 0 },

@@ -1,3 +1,5 @@
+import type { AiUsageSummary } from './ai-usage-summary';
+
 export const categories = {
   approval: 'Awaiting approval',
   waiting: 'In progress / waiting',
@@ -42,4 +44,5 @@ export type ExecutionPage = {
   items: Execution[];
   nextCursor: string | null;
   analytics?: ExecutionAnalytics;
+  aiUsage?: AiUsageSummary | null;
 };

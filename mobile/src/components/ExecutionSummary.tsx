@@ -17,6 +17,8 @@ export type Category = keyof typeof filters;
 export type AnalyticsDays = 7 | 30 | 90;
 type Metrics = { total: number; counts: Record<Category, number>; providerAccepted: number; storeConfirmed: number; storeReady: number; rejected: number; uncertain: number };
 export type ExecutionAnalytics = {days: AnalyticsDays; from: string; asOf: string; totals: Metrics; agents: {email: Metrics; shopping: Metrics}};
+type UsageMetrics = {requests:number;pricedRequests:number;nonSuccessfulRequests:number;inputTokens:number|null;outputTokens:number|null;estimatedCostUsd:number|null};
+export type AiUsageSummary = {from:string;asOf:string;totals:UsageMetrics;groups:(UsageMetrics & {feature:string;operation:string;model:string})[]};
 type Page = {
   counts: Record<Category, number>;
   items: {
@@ -32,6 +34,7 @@ type Page = {
   }[];
   nextCursor: string | null;
   analytics?: ExecutionAnalytics;
+  aiUsage?: AiUsageSummary | null;
 };
 export function useExecutions(category = '', cursor = '', limit = 25, analyticsDays?: AnalyticsDays) {
   const owner = useSession((s) => s.profile?.id);

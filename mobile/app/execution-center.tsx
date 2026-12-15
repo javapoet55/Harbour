@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { Text } from '../src/components/Text';
-import { filters, useExecutions, type AnalyticsDays, type ExecutionAnalytics } from '../src/components/ExecutionSummary';
+import { filters, useExecutions, type AnalyticsDays, type ExecutionAnalytics, type AiUsageSummary } from '../src/components/ExecutionSummary';
 import { getApiUrl } from '../src/config';
 import { useTheme } from '../src/theme';
 
@@ -40,6 +40,7 @@ export default function ExecutionCenter() {
             {([7,30,90] as const).map(d => <Button key={d} title={d + ' days'} disabled={days === d} onPress={() => setDays(d)} />)}
           </View>
           {data.analytics && <AnalyticsPanel analytics={data.analytics}/>}
+          {data.aiUsage ? <AiUsagePanel usage={data.aiUsage}/> : <Text>AI usage and cost data unavailable.</Text>}
           <Button
             title={
               'All (' +
@@ -130,4 +131,20 @@ function AnalyticsPanel({analytics}: {analytics: ExecutionAnalytics}) {
     </View>)}
     <Text>Provider acceptance does not prove delivery. Outcome metrics can overlap. This snapshot does not count every attempt or retry.</Text>
   </View>;
+}
+
+function AiUsagePanel({usage}:{usage:AiUsageSummary}) {
+ const theme=useTheme();
+ const [expanded,setExpanded]=useState(false);
+ const m=usage.totals;
+ const usd=(n:number|null)=>n===null?'Unavailable':'$'+n.toFixed(6);
+ const num=(n:number|null)=>n===null?'Unavailable':n.toLocaleString();
+ const tiles=[['API requests',num(m.requests)],['Estimated USD (priced only)',usd(m.estimatedCostUsd)],['Reported input tokens',num(m.inputTokens)],['Reported output tokens',num(m.outputTokens)],['Priced requests',m.pricedRequests+'/'+m.requests],['Non-2xx or no response',num(m.nonSuccessfulRequests)] as const;
+ return <View style={{gap:10,padding:12,borderWidth:1,borderColor:theme.colors.fieldBorder,borderRadius:12}}>
+   <Text variant="title">AI Usage & Cost</Text><Text>Recorded OpenAI server API usage in the selected period</Text>
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{tiles.map(([label,value])=><View key={label} style={{width:'47%',minWidth:100,padding:8,borderRadius:8,backgroundColor:theme.colors.fieldSurface}}><Text variant="title">{value}</Text><Text>{label}</Text></View>)}</View>
+   {!m.requests ? <Text>No attributed API receipts in this period.</Text> : <Button title={expanded?'Hide feature and model breakdown':'Usage by feature and model'} onPress={()=>setExpanded(!expanded)}/>}
+   {expanded && usage.groups.map(g=><View key={JSON.stringify([g.feature,g.operation,g.model])} style={{gap:4}}><Text>{g.feature} · {g.model} · {g.operation}</Text><Text>{g.requests} requests · {g.pricedRequests} priced · {usd(g.estimatedCostUsd)} estimated</Text><Text>{num(g.inputTokens)} input / {num(g.outputTokens)} output tokens reported</Text></View>)}
+   <Text>Estimates are not customer charges or provider invoices. Unpriced requests, unrecorded activity, Realtime voice, external service fees, discounts and taxes are excluded.</Text>
+ </View>;
 }

@@ -16,6 +16,22 @@ struct ExecutionPage: Decodable, Sendable {
         let totals: Metrics
         let agents: [String: Metrics]
     }
+    struct AIUsage: Decodable, Sendable {
+        struct Metrics: Decodable, Sendable {
+            let requests, pricedRequests, nonSuccessfulRequests: Int
+            let inputTokens, outputTokens: Int?
+            let estimatedCostUsd: Double?
+        }
+        struct Group: Decodable, Sendable {
+            let feature, operation, model: String
+            let requests, pricedRequests, nonSuccessfulRequests: Int
+            let inputTokens, outputTokens: Int?
+            let estimatedCostUsd: Double?
+        }
+        let totals: Metrics
+        let groups: [Group]
+    }
+    let aiUsage: AIUsage?
     let analytics: Analytics?
     let counts: [String: Int]
     let items: [Item]
@@ -65,6 +81,10 @@ struct ExecutionCenterPanel: View {
                                 Text("90 days").tag(90)
                             }
                             if let analytics = page.analytics { analyticsPanel(analytics) }
+                        }
+                        Section("AI Usage & Cost") {
+                            if let usage = page.aiUsage { usagePanel(usage) }
+                            else { Text("AI usage and cost data unavailable.") }
                         }
                         Picker("Show executions", selection: $category) {
                             Text("All (\(page.counts.values.reduce(0, +)))").tag("")
@@ -128,6 +148,36 @@ struct ExecutionCenterPanel: View {
             }
         }
         Text("Provider acceptance is not proof of delivery. Outcomes can overlap; this does not count every attempt or retry.").font(.caption).foregroundStyle(.secondary)
+    }
+    private func usageUSD(_ value: Double?) -> String {
+        guard let value else { return "Unavailable" }
+        return "$" + String(format: "%.6f", value)
+    }
+    private func usageNumber(_ value: Int?) -> String { value?.formatted() ?? "Unavailable" }
+    @ViewBuilder private func usagePanel(_ usage: ExecutionPage.AIUsage) -> some View {
+        let m = usage.totals
+        Text("Recorded OpenAI server API usage in the selected period").font(.caption).foregroundStyle(.secondary)
+        LabeledContent("API requests", value: m.requests.formatted())
+        LabeledContent("Estimated USD (priced only)", value: usageUSD(m.estimatedCostUsd))
+        LabeledContent("Reported input tokens", value: usageNumber(m.inputTokens))
+        LabeledContent("Reported output tokens", value: usageNumber(m.outputTokens))
+        LabeledContent("Priced requests", value: "\(m.pricedRequests)/\(m.requests)")
+        LabeledContent("Non-2xx or no response", value: m.nonSuccessfulRequests.formatted())
+        if m.requests == 0 { Text("No attributed API receipts in this period.") }
+        else {
+            DisclosureGroup("Usage by feature and model") {
+                ForEach(Array(usage.groups.enumerated()), id: \.offset) { entry in
+                    let g = entry.element
+                    VStack(alignment: .leading) {
+                        Text(g.feature).font(.headline)
+                        Text("\(g.model) · \(g.operation)")
+                        Text("\(g.requests) requests · \(g.pricedRequests) priced · \(usageUSD(g.estimatedCostUsd)) estimated")
+                        Text("\(usageNumber(g.inputTokens)) input / \(usageNumber(g.outputTokens)) output tokens reported")
+                    }
+                }
+            }
+        }
+        Text("Estimates are not customer charges or provider invoices. Unpriced requests, unrecorded activity, Realtime voice, external service fees, discounts and taxes are excluded.").font(.caption).foregroundStyle(.secondary)
     }
     private func row(_ item: ExecutionPage.Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
