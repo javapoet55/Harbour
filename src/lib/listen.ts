@@ -4,6 +4,7 @@ export const pdfLimit = 4 * 1024 * 1024;
 export type Episode = {
   id: string;
   title: string;
+  sourceUrl?: string | null;
   language: string;
   format: string;
   minutes: number;

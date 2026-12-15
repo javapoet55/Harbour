@@ -11,6 +11,7 @@ import {
   Download,
   FileText,
   Headphones,
+  Link2,
   Pause,
   Play,
   RotateCcw,
@@ -235,6 +236,8 @@ export default function Listen() {
     paused = useRef(false);
   const [library, setLibrary] = useState<Episode[]>([]),
     [file, setFile] = useState<File>(),
+    [webAddress, setWebAddress] = useState(''),
+    [article, setArticle] = useState(''),
     [format, setFormat] = useState<(typeof formats)[number]>(formats[0]),
     [language, setLanguage] = useState<(typeof languages)[number]>('English'),
     [minutes, setMinutes] = useState(5),
@@ -268,13 +271,27 @@ export default function Listen() {
     }
     setError('');
     setFile(pdf);
+    setArticle('');
     request.current = crypto.randomUUID();
     modal.current?.showModal();
+  }
+  function chooseArticle() {
+    if (busy || loading) return;
+    try {
+      const value = new URL(webAddress.trim());
+      if (!['http:', 'https:'].includes(value.protocol) || !value.hostname || value.username || value.password || webAddress.length > 2048) throw new Error();
+      value.hash = '';
+      setError('');
+      setFile(undefined);
+      setArticle(value.href);
+      request.current = crypto.randomUUID();
+      modal.current?.showModal();
+    } catch { setError('Enter a valid public webpage URL, including https://.'); }
   }
   async function generate(source: FormData | Episode) {
     paused.current = false;
     setError('');
-    setBusy('Reading your PDF and writing the script…');
+    setBusy(source instanceof FormData && source.has('url') ? 'Reading your article and writing the script…' : 'Preparing your podcast…');
     try {
       let episode = source instanceof FormData ? await api<Episode>(source) : source;
       for (;;) {
@@ -333,7 +350,7 @@ export default function Listen() {
               <br />
               Listen to it.
             </h2>
-            <p>Turn a PDF into a conversation in your language.</p>
+            <p>Turn a PDF or webpage into a conversation in your language.</p>
           </div>
           <input
             hidden
@@ -345,6 +362,7 @@ export default function Listen() {
               e.target.value = '';
             }}
           />
+          <div className="nl-sources">
           <button
             className="nl-drop"
             disabled={!!busy || loading}
@@ -360,6 +378,15 @@ export default function Listen() {
             <span>Up to 4 MB</span>
             <b>+ Upload document</b>
           </button>
+          <form className="nl-link-source" onSubmit={(e) => { e.preventDefault(); chooseArticle(); }}>
+            <label htmlFor="listen-web-url"><Link2 size={20}/> Add a webpage or article</label>
+            <div className="nl-link-input">
+              <input id="listen-web-url" type="url" inputMode="url" autoCapitalize="none" autoComplete="url" placeholder="https://example.com/article" maxLength={2048} value={webAddress} onChange={e => setWebAddress(e.target.value)} disabled={!!busy || loading} required />
+              <button disabled={!!busy || loading || !webAddress.trim()} type="submit">Continue</button>
+            </div>
+            <small>Public articles only. No sign-in or paywall.</small>
+          </form>
+          </div>
         </div>
         {busy && (
           <div role="status" className="nl-status">
@@ -434,11 +461,11 @@ export default function Listen() {
             </div>
             <details>
               <summary>Transcript &amp; sources</summary>
-              <p>AI-generated. Verify page references against the PDF.</p>
+              {e.sourceUrl ? <p>AI-generated from this webpage. <a href={e.sourceUrl} target="_blank" rel="noreferrer noopener">Open original article <Link2 size={15}/></a></p> : <p>AI-generated. Verify page references against the PDF.</p>}
               {e.parts.map((p, i) => (
                 <p key={i}>
                   <b>
-                    {e.format === formats[0] ? 'Host ' + p.speaker : 'Narrator'} · p. {p.page}
+                    {e.format === formats[0] ? 'Host ' + p.speaker : 'Narrator'}{e.sourceUrl ? ' · Article' : ' · p. ' + p.page}
                   </b>{' '}
                   {p.words}
                 </p>
@@ -462,10 +489,11 @@ export default function Listen() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!file || busy) return;
+              if ((!file && !article) || busy) return;
               const data = new FormData(e.currentTarget);
               data.set('requestId', request.current);
-              data.set('pdf', file);
+              if (file) data.set('pdf', file);
+              else data.set('url', article);
               data.set('language', language);
               data.set('format', format);
               data.set('minutes', String(minutes));
@@ -480,7 +508,7 @@ export default function Listen() {
               </button>
             </div>
             <p>
-              <FileText size={16} /> {file?.name}
+              {article ? <Link2 size={16}/> : <FileText size={16}/>} {article || file?.name}
             </p>
             <fieldset>
               <legend>Listening language</legend>
@@ -531,8 +559,7 @@ export default function Listen() {
               <textarea name="focus" maxLength={300} placeholder="Key takeaways, business opportunities…" />
             </label>
             <p>
-              OpenAI processes your PDF and generates AI voices. NexDo saves the transcript and MP3. The PDF is
-              discarded after processing. Up to 3 episodes daily. Uses your voice minutes.
+              {article ? 'NexDo fetches this public webpage and sends extracted text to OpenAI. NexDo saves the source URL, transcript and MP3, not the downloaded page.' : 'OpenAI processes your PDF and generates AI voices. NexDo saves the transcript and MP3. The PDF is discarded after processing.'} Up to 3 episodes daily. Uses your voice minutes.
             </p>
             <button className="nl-submit" disabled={!!busy}>
               <Sparkles size={18} /> Generate podcast

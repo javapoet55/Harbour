@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
@@ -10,6 +10,7 @@ import { useMe } from '../src/query/useMe';
 type Episode = {
   id: string;
   title: string;
+  sourceUrl?: string | null;
   language: string;
   format: string;
   position: number;
@@ -23,9 +24,10 @@ function cacheRows(key: string, rows: Episode[]) {
   return Storage.setItem(
     key,
     JSON.stringify(
-      rows.map(({ id, title, language, format, position, parts }) => ({
+      rows.map(({ id, title, sourceUrl, language, format, position, parts }) => ({
         id,
         title,
+        sourceUrl,
         language,
         format,
         position,
@@ -170,6 +172,7 @@ function Library({ owner }: { owner: string }) {
     [current, setCurrent] = useState<Episode>(),
     [busy, setBusy] = useState(''),
     [pdf, setPdf] = useState<File>(),
+    [articleUrl, setArticleUrl] = useState(''),
     [language, setLanguage] = useState('English'),
     [format, setFormat] = useState('Two-host podcast'),
     [minutes, setMinutes] = useState('5'),
@@ -207,17 +210,23 @@ function Library({ owner }: { owner: string }) {
       if (picked.result.size > 4194304) throw Error('Choose a PDF up to 4 MB.');
       request.current = randomUUID();
       setPdf(picked.result);
+      setArticleUrl('');
     } catch (err) {
       show(err);
     }
   }
   async function run(episode?: Episode) {
     try {
-      setBusy('Reading your PDF…');
+      setBusy(episode ? 'Preparing podcast…' : pdf ? 'Reading your PDF…' : 'Reading your article…');
       let e = episode;
-      if (!e && pdf) {
+      if (!e && (pdf || articleUrl.trim())) {
         const data = new FormData();
-        data.append('pdf', { uri: pdf.uri, name: 'source.pdf', type: 'application/pdf' } as unknown as Blob);
+        if (pdf) data.append('pdf', { uri: pdf.uri, name: 'source.pdf', type: 'application/pdf' } as unknown as Blob);
+        else {
+          const input = articleUrl.trim();
+          if (!/^https?:\/\/[^\s]+$/i.test(input)) throw Error('Enter a public webpage URL beginning with https://.');
+          data.append('url', input);
+        }
         for (const [k, v] of Object.entries({
           requestId: request.current,
           language,
@@ -229,6 +238,7 @@ function Library({ owner }: { owner: string }) {
           data.append(k, v);
         e = await getApi().post<Episode>(path, data, { timeoutMs: 125000 });
         setPdf(undefined);
+        setArticleUrl('');
       }
       while (e && alive.current) {
         const item = e;
@@ -290,7 +300,9 @@ function Library({ owner }: { owner: string }) {
         <Pressable disabled={!!busy} onPress={choose} style={styles.button}>
           <Text style={styles.white}>{pdf?.name ?? '+ Upload PDF · Up to 4 MB'}</Text>
         </Pressable>
-        {pdf && (
+        <Text style={styles.ink}>Or add a webpage or article</Text>
+        <TextInput accessibilityLabel="Webpage URL" placeholder="https://example.com/article" placeholderTextColor="#675985" style={[styles.choice, styles.ink]} value={articleUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={2048} editable={!busy} onChangeText={value => {setArticleUrl(value);setPdf(undefined);request.current=randomUUID();}} />
+        {!!(pdf || articleUrl.trim()) && (
           <>
             <Choice items={['English', 'Spanish', 'Tamil', 'Hindi']} value={language} set={setLanguage} />
             <Choice
@@ -311,8 +323,7 @@ function Library({ owner }: { owner: string }) {
               onChangeText={setFocus}
             />
             <Text style={styles.ink}>
-              OpenAI processes your PDF and creates AI voices. NexDo stores the script and audio. Uses voice
-              minutes. Up to 3 episodes daily.
+              {pdf ? 'OpenAI processes your PDF and creates AI voices.' : 'NexDo retrieves the public webpage and sends extracted text to OpenAI. The source URL is saved with the episode.'} NexDo stores the script and audio. Uses voice minutes. Up to 3 episodes daily.
             </Text>
             <Pressable disabled={!!busy} style={styles.button} onPress={() => run()}>
               <Text style={styles.white}>Generate podcast</Text>
@@ -332,6 +343,7 @@ function Library({ owner }: { owner: string }) {
           <Text style={styles.ink}>
             {e.language} · {e.format}
           </Text>
+          {e.sourceUrl && /^https?:\/\//i.test(e.sourceUrl) && <Pressable accessibilityRole="link" onPress={() => {void Linking.openURL(e.sourceUrl!).catch(show);}}><Text style={styles.ink}>Open original article</Text></Pressable>}
           <Pressable disabled={!!busy} onPress={() => run(e)} style={styles.button}>
             <Text style={styles.white}>
               {audio(owner, e.id).exists

@@ -1,0 +1,44 @@
+name: NexDo Listen checks
+on:
+  pull_request:
+    paths:
+      - 'src/**/listen*'
+      - 'src/app/api/listen/**'
+      - 'src/app/listen/**'
+      - 'mobile/app/listen.tsx'
+      - 'prisma/**'
+      - '.github/workflows/listen-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HARBOR_DATABASE_URL: postgresql://test:test@localhost:5432/test
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test -- src/server/listen-article.test.ts src/server/listen.test.ts src/app/api/listen/route.test.ts
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck

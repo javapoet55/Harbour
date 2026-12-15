@@ -8,6 +8,7 @@ import { voiceAllowanceResponse, recordVoiceUsage } from '@/server/voice/usage';
 import { jsonError } from '@/lib/http';
 import { pdfLimit } from '@/lib/listen';
 import { settings, plan, speak } from '@/server/listen';
+import { ArticleError, articleUrl, fetchArticle } from '@/server/listen-article';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -16,6 +17,7 @@ const fail = (error: string, status = 400) => Response.json({ error }, { status,
 const select = {
   id: true,
   title: true,
+  sourceUrl: true,
   language: true,
   minutes: true,
   format: true,
@@ -115,12 +117,22 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
     if (upload) {
       const form = await body.formData().catch(() => null);
       const pdf = form?.get('pdf');
+      const rawUrl = form?.get('url');
       const opts = settings.safeParse(form && Object.fromEntries(form)).data;
-      if (!opts || !(pdf instanceof File) || pdf.size > pdfLimit || !pdf.name.toLowerCase().endsWith('.pdf'))
-        return fail('Choose a valid PDF up to 4 MB.');
-      const data = Buffer.from(await pdf.arrayBuffer());
-      if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-2048).includes('%%EOF'))
-        return fail('Invalid or incomplete PDF.');
+      if (!opts || (pdf !== null && rawUrl !== null) || (pdf === null && rawUrl === null))
+        return fail('Choose exactly one source: a PDF or a public webpage URL.');
+      let sourceUrl: string | null = null;
+      let data: Buffer | null = null;
+      if (typeof rawUrl === 'string') {
+        try { sourceUrl = articleUrl(rawUrl).href; }
+        catch (error) { return fail(error instanceof ArticleError ? error.message : 'Invalid webpage URL.'); }
+      } else {
+        if (!(pdf instanceof File) || pdf.size > pdfLimit || !pdf.name.toLowerCase().endsWith('.pdf'))
+          return fail('Choose a valid PDF up to 4 MB.');
+        data = Buffer.from(await pdf.arrayBuffer());
+        if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-2048).includes('%%EOF'))
+          return fail('Invalid or incomplete PDF.');
+      }
       const { language, format, minutes, requestId } = opts;
       const prior = await prisma.listenEpisode.findFirst({ where: { userId, requestId }, select });
       if (prior) return Response.json(prior, { headers });
@@ -130,15 +142,20 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       if (blocked) return blocked;
       await takeAiQuota(user, 'listen');
       try {
-        const { title, parts } = await plan(data, opts);
+        const source = sourceUrl ? await fetchArticle(sourceUrl) : data!;
+        const { title, parts } = await plan(source, opts);
         const episode = await prisma.listenEpisode.create({
-          data: { userId, title, language, format, minutes, requestId, parts: { create: parts } },
+          data: { userId, title, sourceUrl, language, format, minutes, requestId, parts: { create: parts } },
           select,
         });
         return Response.json(episode, { headers });
-      } catch {
+      } catch (error) {
         await refundAiQuota(user, 'listen');
-        return fail('Could not create the script. Try a shorter, readable, unlocked PDF or retry later.', 502);
+        // A repeated request may have completed concurrently; return the saved episode instead.
+        const saved = await prisma.listenEpisode.findFirst({ where: { userId, requestId }, select });
+        if (saved) return Response.json(saved, { headers });
+        if (error instanceof ArticleError) return fail(error.message, 422);
+        return fail(sourceUrl ? 'Could not create the article podcast. Try another readable webpage or retry later.' : 'Could not create the script. Try a shorter, readable, unlocked PDF or retry later.', 502);
       }
     }
     if (!parsed) return fail('Missing episode.');
