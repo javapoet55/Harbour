@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoLogoMark, TaskSymbol, Text } from '../../src/components';
 import type { ScrollTarget } from '../../src/components/keyboard';
 import { useCoordinator } from '../../src/actions/coordinator';
+import { telUrl } from '../../src/actions/composers';
 import type { TasksResponse } from '../../src/api/types';
 import { ClarifyTaskActionCard } from '../../src/components/ClarifyTaskActionCard';
 import { TaskActionCard } from '../../src/components/TaskActionCard';
@@ -65,7 +66,7 @@ const SAVE_GRADIENT = [brand.nexdoBlue, brand.nexdoIndigo, brand.nexdoMagenta] a
 type TaskTitlePart = { text: string; href?: string };
 
 // Keep link destinations independent of the two-line visual title clamp.
-function taskTitleParts(title: string): TaskTitlePart[] {
+function taskTitleWebParts(title: string): TaskTitlePart[] {
   const parts: TaskTitlePart[] = [];
   let cursor = 0;
   for (const match of title.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
@@ -95,6 +96,38 @@ function taskTitleParts(title: string): TaskTitlePart[] {
   if (cursor < title.length) parts.push({ text: title.slice(cursor) });
   return parts;
 }
+
+function taskTitlePhoneParts(text: string): TaskTitlePart[] {
+  const parts: TaskTitlePart[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(/(?:\+?[0-9]|\([0-9]{2,4}\))[0-9 ().\u00a0-]*[0-9]/g)) {
+    const start = match.index!;
+    const raw = match[0];
+    const end = start + raw.length;
+    // Avoid numbers embedded in IDs, paths, dates, and extensions/pause sequences.
+    if ((start > 0 && /[\w/@.#+\\]/.test(text[start - 1])) ||
+        /^[\w/@\\]|^\.[a-z]|^(?:\s*(?:ext(?:ension)?\.?|x|#)\s*[:.=]?\s*\d|[,;]\d)/i.test(text.slice(end))) continue;
+    const normalized = raw.replace(/\u00a0/g, ' ');
+    if (/^(?:\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}[-.]\d{1,2}[-.]\d{4}|\d{1,3}(?:\.\d{1,3}){3})$/.test(normalized)) continue;
+    const digits = normalized.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15 || /^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(digits)) continue;
+    const href = telUrl(normalized);
+    if (!href) continue;
+    if (start > cursor) parts.push({ text: text.slice(cursor, start) });
+    parts.push({ text: raw, href });
+    cursor = end;
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor) });
+  return parts;
+}
+
+function taskTitleParts(title: string): TaskTitlePart[] {
+  // Detect web URLs first so phone-like strings inside URL paths/query strings never become calls.
+  return taskTitleWebParts(title).flatMap((part) => part.href ? [part] : taskTitlePhoneParts(part.text));
+}
+
+const isTitlePhone = (href: string) => href.startsWith('tel:');
+const titleDestination = (href: string) => isTitlePhone(href) ? href.slice(4) : href;
 
 export default function TaskDetail() {
   const theme = useTheme();
@@ -168,11 +201,34 @@ export default function TaskDetail() {
   const headerTitle = current.title.trim().length === 0 ? task.title : current.title;
   const titleParts = taskTitleParts(headerTitle);
   const titleLinks = [...new Set(titleParts.flatMap((part) => part.href ? [part.href] : []))];
+  const allPhones = titleLinks.every(isTitlePhone);
+  const allWeb = titleLinks.every((href) => !isTitlePhone(href));
+  const titleActionLabel = titleLinks.length === 1
+    ? (allPhones ? 'Call number' : 'Open link')
+    : allPhones ? 'Call numbers' : allWeb ? 'Open links' : 'Call or open link';
   const openTitleLink = (href: string) => {
     if (blocked) return;
     setTitleLinksOpen(false);
-    void Linking.openURL(href).catch(() => Alert.alert('Unable to open link', 'Please check the URL or try again.'));
+    void Linking.openURL(href).catch(() => Alert.alert(
+      isTitlePhone(href) ? 'Unable to open phone dialer' : 'Unable to open link',
+      'Please check the destination or try again.',
+    ));
   };
+  const titleLinkButton = titleLinks.length > 0 ? (
+    <Pressable
+      accessibilityRole={titleLinks.length === 1 ? 'link' : 'button'}
+      accessibilityLabel={titleActionLabel}
+      accessibilityHint={titleLinks.length === 1 ? titleDestination(titleLinks[0]) : 'Choose a destination'}
+      accessibilityState={{ disabled: blocked }}
+      disabled={blocked}
+      onPress={() => titleLinks.length === 1 ? openTitleLink(titleLinks[0]) : setTitleLinksOpen(true)}
+      testID="detail-open-title-link"
+      style={[styles.titleLinkButton, blocked && styles.dimmed]}
+    >
+      <Ionicons name={allPhones ? 'call-outline' : 'open-outline'} size={17} color={theme.colors.link} />
+      <Text style={[styles.titleLinkLabel, { color: theme.colors.link }]}>{titleActionLabel}</Text>
+    </Pressable>
+  ) : null;
 
   /** `addStep` (TaskDetailsView.swift:236-241). */
   const addStep = (from: TaskDraft = current): TaskDraft => {
@@ -254,24 +310,8 @@ export default function TaskDetail() {
               ) : part.text;
             })}
           </Text>
-          {/* Keep full URLs reachable even when the two-line title is truncated. */}
-          {titleLinks.length > 0 ? (
-            <Pressable
-              accessibilityRole={titleLinks.length === 1 ? 'link' : 'button'}
-              accessibilityLabel={titleLinks.length === 1 ? 'Open link' : 'Open links'}
-              accessibilityHint={titleLinks.length === 1 ? titleLinks[0] : 'Choose a link to open'}
-              accessibilityState={{ disabled: blocked }}
-              disabled={blocked}
-              onPress={() => titleLinks.length === 1 ? openTitleLink(titleLinks[0]) : setTitleLinksOpen(true)}
-              testID="detail-open-title-link"
-              style={[styles.titleLinkButton, blocked && styles.dimmed]}
-            >
-              <Ionicons name="open-outline" size={17} color={theme.colors.link} />
-              <Text style={[styles.titleLinkLabel, { color: theme.colors.link }]}>
-                {titleLinks.length === 1 ? 'Open link' : `Open links (${titleLinks.length})`}
-              </Text>
-            </Pressable>
-          ) : null}
+          {/* Keep full phone numbers and URLs reachable even when the title is truncated. */}
+          {titleLinkButton}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -440,6 +480,7 @@ export default function TaskDetail() {
                     onBlur={() => blurFrom('title')}
                     testID="detail-title"
                   />
+                  {titleLinkButton}
                 </View>
               </View>
               <View style={styles.informationPair}>
@@ -752,13 +793,13 @@ export default function TaskDetail() {
       </View>
       ) : null}
 
-      {/* A scrollable link picker keeps every URL reachable on Android, not just the first two. */}
+      {/* A scrollable picker keeps every phone number and URL reachable. */}
       {titleLinks.length > 1 ? (
         <Modal visible={titleLinksOpen} animationType="slide" transparent onRequestClose={() => setTitleLinksOpen(false)}>
           <View style={styles.sheetBackdrop}>
             <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 20 + insets.bottom }]}>
               <View style={styles.sheetBar}>
-                <Text accessibilityRole="header" style={[styles.sheetTitle, { color: theme.colors.ink }]}>Open links</Text>
+                <Text accessibilityRole="header" style={[styles.sheetTitle, { color: theme.colors.ink }]}>{titleActionLabel}</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => setTitleLinksOpen(false)} style={styles.sheetDone}>
                   <Text style={[theme.typography.body, { color: theme.colors.link }]}>Cancel</Text>
                 </Pressable>
@@ -768,15 +809,15 @@ export default function TaskDetail() {
                   <Pressable
                     key={href}
                     accessibilityRole="link"
-                    accessibilityLabel={href}
+                    accessibilityLabel={isTitlePhone(href) ? `Call ${titleDestination(href)}` : href}
                     accessibilityState={{ disabled: blocked }}
                     disabled={blocked}
                     onPress={() => openTitleLink(href)}
                     testID={`detail-title-link-${index}`}
                     style={[styles.titleLinkRow, { borderBottomColor: theme.colors.separator }]}
                   >
-                    <Text style={[styles.inlineLink, styles.grow, { color: theme.colors.link }]}>{href}</Text>
-                    <Ionicons name="open-outline" size={17} color={theme.colors.link} />
+                    <Text style={[styles.inlineLink, styles.grow, { color: theme.colors.link }]}>{isTitlePhone(href) ? `Call ${titleDestination(href)}` : href}</Text>
+                    <Ionicons name={isTitlePhone(href) ? 'call-outline' : 'open-outline'} size={17} color={theme.colors.link} />
                   </Pressable>
                 ))}
               </ScrollView>
