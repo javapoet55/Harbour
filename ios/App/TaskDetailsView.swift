@@ -1,8 +1,10 @@
+import Foundation
 import SwiftUI
 
 struct TaskDetailsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let task: NexdoTask
@@ -129,6 +131,8 @@ struct TaskDetailsView: View {
                     .accessibilityLabel("Close task details")
             }.buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 14).disabled(blocked)
         } else {
+        let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentTask.title : draft.title
+        let links = TaskTitleLink.detect(in: title)
         HStack {
             VStack(alignment: .leading, spacing: 5) {
                 Text("TASK DETAILS").font(.caption.weight(.bold)).tracking(1.7).foregroundStyle(Color.nexdoIndigo)
@@ -137,11 +141,39 @@ struct TaskDetailsView: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoMagenta)
                         .accessibilityLabel("Smart reminder: \(lifeReminderLabel)")
                 }
-                Text(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentTask.title : draft.title)
+                Text(TaskTitleLink.attributedTitle(title, links: links))
                     .font(.title3.weight(.semibold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                    .disabled(blocked)
+                // The two-line title may hide part or all of a URL. Keep every destination reachable.
+                if let first = links.first {
+                    if links.count == 1 {
+                        Link(destination: first.url) {
+                            Label("Open link", systemImage: "arrow.up.right.square")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityHint(first.url.absoluteString)
+                        .foregroundStyle(Color(uiColor: .link))
+                        .disabled(blocked)
+                    } else {
+                        Menu {
+                            ForEach(links, id: \.range.lowerBound) { link in
+                                Button(link.url.absoluteString) { openURL(link.url) }
+                            }
+                        } label: {
+                            Label("Open links", systemImage: "arrow.up.right.square")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(Color(uiColor: .link))
+                        .disabled(blocked)
+                    }
+                }
             }
             Spacer()
             Button { closeTaskDetails() } label: {
@@ -399,6 +431,41 @@ struct TaskDetailsView: View {
     private func menuLabel(_ title: String) -> some View {
         HStack { Text(title); Spacer(minLength: 8); Image(systemName: "chevron.down").font(.caption) }
             .modifier(DetailInput())
+    }
+}
+
+/// Detect links in the original title rather than its truncated on-screen representation.
+private struct TaskTitleLink {
+    let range: Range<String.Index>
+    let url: URL
+
+    static func detect(in title: String) -> [TaskTitleLink] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return []
+        }
+        return detector.matches(in: title, range: NSRange(title.startIndex..<title.endIndex, in: title)).compactMap { match in
+            guard let url = match.url,
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme),
+                  let host = url.host, !host.isEmpty,
+                  let range = Range(match.range, in: title) else { return nil }
+            return TaskTitleLink(range: range, url: url)
+        }
+    }
+
+    static func attributedTitle(_ title: String, links: [TaskTitleLink]) -> AttributedString {
+        var result = AttributedString()
+        var cursor = title.startIndex
+        for link in links {
+            result += AttributedString(String(title[cursor..<link.range.lowerBound]))
+            var linkedText = AttributedString(String(title[link.range]))
+            linkedText.link = link.url
+            linkedText.foregroundColor = Color(uiColor: .link)
+            result += linkedText
+            cursor = link.range.upperBound
+        }
+        result += AttributedString(String(title[cursor...]))
+        return result
     }
 }
 
