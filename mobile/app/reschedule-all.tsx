@@ -14,7 +14,7 @@ import { isConflictCancelled, useTasks, useUpdateTask, type ScheduleConflict } f
 import { useAttentionSheet } from '../src/store/attention';
 import { GlassCapsule } from '../src/components/PushedHeader';
 import { useSheetSurface } from '../src/components/SheetSurface';
-import { useTheme } from '../src/theme';
+import { readableIndigo, useTheme } from '../src/theme';
 
 /**
  * Port of the "Reschedule all" form (ios/App/TodayAttentionSheet.swift:87-98) and `rescheduleAll()`
@@ -110,7 +110,7 @@ export default function RescheduleAll() {
             testID="reschedule-cancel"
           >
             <GlassCapsule>
-              <Text style={[styles.barButton, { color: theme.colors.link, opacity: saving ? 0.35 : 1 }]}>Cancel</Text>
+              <Text style={[styles.barButton, { color: readableIndigo(theme.scheme, theme.colors.link), opacity: saving ? 0.35 : 1 }]}>Cancel</Text>
             </GlassCapsule>
           </Pressable>
         </View>
@@ -154,7 +154,7 @@ export default function RescheduleAll() {
             style={[styles.row, separator]}
             testID="reschedule-submit"
           >
-            <Text style={[styles.body, { color: enabled ? theme.colors.link : theme.colors.secondary }]}>
+            <Text style={[styles.body, { color: enabled ? readableIndigo(theme.scheme, theme.colors.link) : theme.colors.secondary }]}>
               {rescheduleButtonTitle(saving, overdue.length)}
             </Text>
           </Pressable>
@@ -176,7 +176,7 @@ function Capsule({ label, selected, onPress, testID }: { label: string; selected
       style={[styles.capsule, { backgroundColor: withAlpha('#767680', 0.24) }]}
       testID={testID}
     >
-      <Text style={[styles.body, { color: selected ? theme.colors.link : theme.colors.label }]}>{label}</Text>
+      <Text style={[styles.body, { color: selected ? readableIndigo(theme.scheme, theme.colors.link) : theme.colors.label }]}>{label}</Text>
     </Pressable>
   );
 }

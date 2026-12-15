@@ -1121,6 +1121,12 @@ extension Color {
     /// Readable foreground for actions on light and dark surfaces.
     static let nexdoActionForeground = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white : UIColor(red: 0.24, green: 0.16, blue: 0.94, alpha: 1) })
     static let nexdoIndigo = Color(red: 0.24, green: 0.16, blue: 0.94)
+    /// Branded foreground for text and icons on dark surfaces; leave gradient colors unchanged.
+    static let nexdoReadableIndigo = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 184.0 / 255, green: 173.0 / 255, blue: 1, alpha: 1)
+            : UIColor(red: 0.24, green: 0.16, blue: 0.94, alpha: 1)
+    })
     static let nexdoPurple = Color(red: 0.52, green: 0.08, blue: 0.96)
     static let nexdoMagenta = Color(red: 0.94, green: 0.08, blue: 0.78)
 }
@@ -1337,7 +1343,7 @@ private struct TodayView: View {
                         if range == .today {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
-                                    Label("Focus next", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoIndigo)
+                                    Label("Focus next", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                                     Spacer()
                                     Menu {
                                         Button("Other options") { showingDoNow = true }
@@ -1512,7 +1518,7 @@ struct TodayTopBar: View {
                 VStack(alignment: .leading, spacing: -2) {
                     HStack(spacing: 3) {
                         Text("Nexdo").font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(Color.nexdoInk)
-                        Image(systemName: "sparkles").font(.system(size: 17.28)).foregroundStyle(Color.nexdoIndigo)
+                        Image(systemName: "sparkles").font(.system(size: 17.28)).foregroundStyle(Color.nexdoReadableIndigo)
                     }
                     Text("GET MORE DONE WITH AI").font(.system(size: 8, weight: .bold)).tracking(0.35).foregroundStyle(Color.nexdoSecondary)
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -1619,7 +1625,7 @@ private struct TodayIntelligenceCard: View {
             if showsSummary {
             VStack(alignment: .leading, spacing: 12) {
                 Label(range == .today ? "Your day, in focus" : "Your next \(range.rawValue) days", systemImage: "sparkles")
-                    .font(.subheadline.bold()).foregroundStyle(Color.nexdoIndigo)
+                    .font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                 Text("\(commitmentCount) commitment\(commitmentCount == 1 ? "" : "s") \(range == .today ? "today" : "ahead")")
                     .font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(Color.nexdoInk)
                     .accessibilityHeading(.h2)
@@ -1743,7 +1749,7 @@ private struct TodayIntelligenceCard: View {
     }
     private var emptySchedule: some View {
         VStack(spacing: 9) {
-            Image(systemName: "calendar.badge.checkmark").font(.title2).foregroundStyle(Color.nexdoIndigo)
+            Image(systemName: "calendar.badge.checkmark").font(.title2).foregroundStyle(Color.nexdoReadableIndigo)
             Text(searching ? "No matching tasks" : "Your schedule is clear").font(.headline).foregroundStyle(Color.nexdoInk)
             Text(searching ? "Try different keywords or select a wider date range." : "Add a task or enjoy the open space.").font(.subheadline).foregroundStyle(Color.nexdoSecondary)
         }
@@ -1763,7 +1769,7 @@ private struct TodayScheduleRow: View {
                 .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoScheduleBlue)
                 .frame(width: 64, alignment: .leading).lineLimit(2).minimumScaleFactor(0.8)
             Image(systemName: item.task == nil ? "calendar" : "checkmark.square.fill")
-                .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoIndigo : Color.green)
+                .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoReadableIndigo : Color.green)
                 .frame(width: 28, height: 28)
                 .background((item.task == nil ? Color.nexdoIndigo : Color.green).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
