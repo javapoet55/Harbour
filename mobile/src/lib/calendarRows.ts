@@ -75,7 +75,10 @@ export function calendarRows({
       at: allDay ? midnight : start,
       time: allDay ? 'All day' : serverTime(new Date(start).toISOString(), timeZone),
       // A Moment projection (MomentSchedule, bb57e09) reads its notes: "Birthday · Moment".
-      detail: event.source === 'moment' ? (event.notes ?? 'Moment') : allDay ? 'Calendar event' : `${Math.max(0, Math.round((end - start) / 60_000))} min · Event`,
+      detail: [
+        event.source === 'moment' ? (event.notes ?? 'Moment') : allDay ? 'Calendar event' : `${Math.max(0, Math.round((end - start) / 60_000))} min · Event`,
+        event.location?.trim(),
+      ].filter(Boolean).join(' · '),
       task: null,
       event,
       deadline: false,

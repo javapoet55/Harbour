@@ -72,7 +72,7 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
     const event = await prisma.calendarEvent.upsert({ where: { syncKey }, update: {}, create: {
       userId, title: String(args.title), notes: String(args.notes ?? ''), startAt, endAt,
       location: String(args.location ?? ''), timeZone: user.timeZone, source: 'harbor', syncKey,
-    }, select: { id: true, title: true, startAt: true, endAt: true, timeZone: true } });
+    }, select: { id: true, title: true, notes: true, location: true, startAt: true, endAt: true, timeZone: true, allDay: true, source: true, connectionId: true, completedAt: true } });
     // The event is saved; a calendar write failure is reported, never allowed to undo or repeat the save.
     const calendarPush = await pushEventToExternal(userId, event.id);
     const warning = calendarPushWarning(calendarPush);

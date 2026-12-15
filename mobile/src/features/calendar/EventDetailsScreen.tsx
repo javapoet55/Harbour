@@ -252,7 +252,7 @@ export function EventDetailsScreen({ id, fallbackTimeZone }: { id: string; fallb
             {detail('End', eventDateText(event.endAt, zone, event.allDay), 'clock', 'event-details-end')}
             {detail('Time Zone', zone, 'mappin.and.ellipse', 'event-details-zone')}
             {detail('Calendar', calendarName, 'list.bullet', 'event-details-calendar')}
-            {event.location ? detail('Location', event.location, 'location', 'event-details-location') : null}
+            {detail('Location', event.location?.trim() || 'No location added', 'location', 'event-details-location')}
           </View>
         </View>
 

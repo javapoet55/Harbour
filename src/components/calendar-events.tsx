@@ -8,7 +8,7 @@ import { instant, localParts, Sheet } from './quick-add-sheets';
 import './tasks-screen.css';
 import './tasks-dashboard.css';
 
-type Fallback = { title: string; startAt: string; endAt: string; allDay?: boolean };
+type Fallback = { title: string; startAt: string; endAt: string; allDay?: boolean; location?: string | null; notes?: string | null };
 
 async function problem(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null);
@@ -124,7 +124,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
 
   if (editing && event) return <EventEditSheet event={event} timeZone={timeZone} onClose={() => setEditing(false)} onSaved={(message) => onChanged(message || 'Event updated.')} />;
 
-  const shown = event ?? { ...fallback, notes: '', location: '' };
+  const shown = event ?? fallback;
   const startMs = Date.parse(shown.startAt);
   const endMs = Date.parse(shown.endAt);
   const editable = event !== null && isEditable(event);
@@ -141,7 +141,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
           <h3 style={{ fontSize: 20, fontWeight: 700, overflowWrap: 'anywhere' }}>{shown.title}</h3>
           <p><Clock size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{describe(startMs, timeZone)} – {describe(endMs, timeZone)}</p>
           <p className="nx-hint">{timeZone}{fallback.allDay ? ' · All-day / continuing appointment' : ''}</p>
-          {shown.location && <p><MapPin size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{shown.location}</p>}
+          <p style={{ overflowWrap: 'anywhere' }}><MapPin size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} /><span className="sr-only">Location: </span>{shown.location?.trim() || (!event && fallback.location === undefined ? 'Location unavailable' : 'No location added')}</p>
           {shown.notes && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown.notes}</p>}
           {!event && !loadFailed && <p className="nx-hint" role="status">Loading details…</p>}
           {loadFailed && <p className="nx-hint">Showing what the calendar has. Details could not be loaded.</p>}

@@ -56,18 +56,25 @@ it('uses a real signed login session for persisted task and calendar operations'
   expect((await bulkTasks(request('tasks/bulk', 'PATCH', { ids: [task.id], status: 'CANCELLED' }))).status).toBe(200);
   expect((await (await tasks(request('tasks'))).json()).tasks).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: task.id })]));
 
-  const body = { requestId: crypto.randomUUID(), title: 'Local workflow event', notes: '', location: '',
+  const body = { requestId: crypto.randomUUID(), title: 'Local workflow event', notes: 'Bring documents', location: '123 Test Avenue, San Ramon, CA',
     startAt: '2099-01-05T18:00:00Z', endAt: '2099-01-05T18:30:00Z', allowScheduleConflict: true };
-  expect((await createEvent(request('calendar/events', 'POST', body))).status).toBe(200);
+  const createdEvent = await createEvent(request('calendar/events', 'POST', body));
+  expect(createdEvent.status).toBe(200);
+  expect((await createdEvent.json()).event).toMatchObject({ title: body.title, location: body.location, notes: body.notes });
   expect((await createEvent(request('calendar/events', 'POST', body))).status).toBe(200);
   const rows = await prisma.calendarEvent.findMany({ where: { userId, title: body.title } });
   expect(rows).toHaveLength(1);
+  expect(rows[0].location).toBe(body.location);
   const id = rows[0].id;
-  expect((await event(request(`calendar/events/${id}`), context(id))).status).toBe(200);
+  const loadedEvent = await event(request(`calendar/events/${id}`), context(id));
+  expect(loadedEvent.status).toBe(200);
+  expect((await loadedEvent.json()).event.location).toBe(body.location);
   expect((await editEvent(request(`calendar/events/${id}`, 'PATCH', {
     title: 'Rescheduled workflow event', startAt: '2099-01-05T11:00:00-08:00', endAt: '2099-01-05T11:30:00-08:00',
   }), context(id))).status).toBe(200);
-  expect((await prisma.calendarEvent.findUniqueOrThrow({ where: { id } })).startAt.toISOString()).toBe('2099-01-05T19:00:00.000Z');
+  const rescheduled = await prisma.calendarEvent.findUniqueOrThrow({ where: { id } });
+  expect(rescheduled.startAt.toISOString()).toBe('2099-01-05T19:00:00.000Z');
+  expect(rescheduled.location).toBe(body.location);
   expect((await deleteEvent(request(`calendar/events/${id}`, 'DELETE'), context(id))).status).toBe(200);
   expect((await event(request(`calendar/events/${id}`), context(id))).status).toBe(404);
   jar.set('harbor_session', 'invalid-session');
