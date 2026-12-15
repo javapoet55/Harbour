@@ -1,0 +1,426 @@
+.nl {
+  --violet: #6343eb;
+  --ink: #201d42;
+  --sub: #646081;
+  --line-nl: #e3dff3;
+  color: var(--ink);
+  max-width: 1080px;
+  margin: auto;
+  padding: 12px 0 36px;
+  font-size: 15px;
+}
+.nl :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 42px;
+  transition:
+    filter 0.15s,
+    background 0.15s;
+}
+.nl button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.nl :is(button, a):hover {
+  filter: brightness(0.9);
+}
+.nl :focus-visible {
+  outline: 3px solid #438bf5;
+  outline-offset: 3px;
+}
+.nl h1,
+.nl h2,
+.nl h3,
+.nl p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.nl h1 {
+  font-weight: 770;
+  font-size: 27px;
+  letter-spacing: -0.04em;
+}
+.nl h2 {
+  font-size: 21px;
+  font-weight: 720;
+  letter-spacing: -0.035em;
+}
+.nl h3 {
+  font-size: 17px;
+  font-weight: 680;
+}
+.nl p {
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.nl header,
+.nl-row,
+.nl-between,
+.nl-heading,
+.nl-controls,
+.nl-status,
+.nl-player,
+.nl-speeds {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.nl-between,
+.nl-heading,
+.nl-player {
+  justify-content: space-between;
+}
+.nl-logo,
+.nl-play,
+.nl-drop b,
+.nl-submit {
+  background: linear-gradient(115deg, #5139ec, #864ae9);
+  color: white;
+  border-radius: 99px;
+  box-shadow: 0 5px 15px #5339e623;
+}
+.nl-logo {
+  display: grid;
+  place-items: center;
+  width: 51px;
+  height: 51px;
+  border-radius: 17px;
+}
+.nl-hero {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 28px;
+  align-items: center;
+  background:
+    radial-gradient(circle at 77% 20%, #d3caff, transparent 55%), linear-gradient(120deg, #f3efff, #e4eaff);
+  border: 1px solid #ded6ff;
+  border-radius: 28px;
+  margin-top: 24px;
+  padding: clamp(22px, 4vw, 48px);
+  color: #24134b;
+}
+.nl-wave {
+  position: absolute;
+  top: 0;
+  right: 4%;
+  width: 60%;
+  height: 100%;
+  z-index: -1;
+  opacity: 0.55;
+  mask-image: linear-gradient(90deg, transparent, #000 60%);
+}
+.nl-hero small,
+.nl-player small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+  font-size: 11px;
+  color: #6941ce;
+}
+.nl-hero h2 {
+  font-size: clamp(34px, 4vw, 56px);
+  letter-spacing: -0.055em;
+  line-height: 1.07;
+  margin: 18px 0;
+}
+.nl-hero p {
+  color: #5c5181;
+  max-width: 290px;
+  font-size: 16px;
+}
+.nl .nl-drop {
+  flex-direction: column;
+  background: #ffffffed;
+  outline: 1.5px dashed #b9ade8;
+  outline-offset: -9px;
+  border-radius: 21px;
+  padding: 30px 10px;
+  color: #382c66;
+}
+.nl-drop svg,
+.nl article a,
+.nl article button:not(.nl-play) {
+  color: var(--violet);
+}
+.nl-drop span,
+.nl-heading span {
+  font-size: 13px;
+  color: var(--sub);
+}
+.nl-drop b {
+  padding: 12px 22px;
+  margin-top: 6px;
+}
+.nl-heading {
+  margin: 30px 0 14px;
+}
+.nl article,
+.nl-empty,
+.nl-status {
+  border-radius: 20px;
+  background: white;
+  border: 1px solid var(--line-nl);
+  margin-bottom: 12px;
+  padding: 18px;
+  box-shadow: 0 5px 16px #20144c06;
+  color: #201d42;
+}
+.nl article.nl-selected {
+  border-color: #ab98fe;
+}
+.nl-status {
+  margin-top: 14px;
+  color: #5a3bdd;
+}
+.nl-status button {
+  margin-left: auto;
+}
+.nl .nl-error {
+  padding: 14px;
+  background: #fee2e2;
+  color: #92183b;
+  border-radius: 15px;
+}
+.nl-empty {
+  text-align: center;
+  padding: 34px 12px;
+}
+.nl-empty svg {
+  margin: 0 auto 12px;
+  color: var(--violet);
+}
+.nl-info {
+  flex: 1;
+  min-width: 0;
+}
+.nl-cover {
+  width: 66px;
+  height: 66px;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 20% 80%, #6324a1, transparent 70%),
+    linear-gradient(135deg, #101849, #551da9, #133c65);
+}
+.nl article:nth-of-type(2n) .nl-cover {
+  filter: hue-rotate(55deg);
+}
+.nl summary {
+  cursor: pointer;
+  color: #67539a;
+  font-size: 13px;
+  padding-top: 10px;
+}
+.nl details p {
+  margin: 12px 0;
+}
+.nl-play {
+  width: 46px;
+  height: 46px;
+  flex: none;
+}
+.nl-player {
+  position: sticky;
+  bottom: 20px;
+  z-index: 20;
+  background: #191432;
+  color: white;
+  border-radius: 22px;
+  padding: 15px 22px;
+  box-shadow: 0 12px 35px #21164c33;
+  flex-wrap: wrap;
+}
+.nl-player small {
+  color: #bfaaff;
+}
+.nl .nl-expand {
+  min-width: 0;
+  flex: 1;
+  justify-content: start;
+  text-align: left;
+  gap: 14px;
+}
+.nl-expand span {
+  min-width: 0;
+}
+.nl-expand strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nl-controls button:not(.nl-play) {
+  font-size: 12px;
+  gap: 3px;
+}
+.nl dialog {
+  position: fixed;
+  margin: auto;
+  max-height: 92dvh;
+  width: min(94vw, 530px);
+  padding: clamp(16px, 3vw, 30px);
+  border: none;
+  border-radius: 26px;
+  color: #201d42;
+  background: #fff;
+  overflow: auto;
+}
+.nl dialog::backdrop {
+  background: #130b32aa;
+  backdrop-filter: blur(7px);
+}
+.nl-create form {
+  display: grid;
+  gap: 16px;
+}
+.nl-create p svg {
+  display: inline;
+}
+.nl-create :is(legend, label) {
+  font-weight: 650;
+  font-size: 14px;
+}
+.nl-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.nl-grid,
+.nl-speeds {
+  margin-top: 7px;
+}
+.nl-grid button,
+.nl-speeds button,
+.nl-create textarea,
+.nl-create select {
+  border: 1px solid #dfdced;
+  border-radius: 12px;
+  padding: 11px;
+  font-size: 14px;
+}
+.nl-grid button {
+  justify-content: start;
+  flex-wrap: wrap;
+}
+.nl-grid span {
+  font-size: 12px;
+}
+.nl-speeds {
+  gap: 6px;
+}
+.nl-speeds button {
+  flex: 1;
+}
+.nl-create [aria-pressed='true'] {
+  color: #5b34ce;
+  background: #f4f0ff;
+  box-shadow: inset 0 0 0 1.5px #7953f1;
+}
+.nl-create textarea,
+.nl-create select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 400;
+  background: white;
+  color: #211a3e;
+}
+.nl-submit {
+  padding: 14px;
+  font-weight: 650;
+}
+.nl dialog.nl-dark {
+  background: linear-gradient(#211745, #100f21);
+  color: white;
+  max-width: 425px;
+  text-align: center;
+}
+.nl-dark small {
+  letter-spacing: 0.2em;
+}
+.nl-dark .nl-cover {
+  width: min(85%, 32vh);
+  height: auto;
+  aspect-ratio: 1;
+  margin: 16px auto 22px;
+  border-radius: 24px;
+}
+.nl-player p,
+.nl-dark .nl-between {
+  color: #cfc5ec;
+  font-size: 13px;
+}
+.nl-dark input {
+  width: 100%;
+  margin-top: 18px;
+  accent-color: #ab87ff;
+}
+.nl-dark .nl-controls {
+  justify-content: space-evenly;
+  margin: 14px auto 24px;
+}
+.nl-dark .nl-play {
+  width: 76px;
+  height: 76px;
+}
+.nl-dark .nl-speeds {
+  margin-bottom: 18px;
+}
+.nl-dark .nl-speeds button {
+  border: none;
+  background: #ffffff10;
+  padding: 8px 2px;
+}
+.nl-dark .nl-speeds button[aria-pressed='true'] {
+  background: #6444dd;
+}
+@media (max-width: 767px) {
+  .nl-hero {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .nl-wave {
+    width: 100%;
+    right: -23%;
+  }
+  .nl-player {
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    gap: 8px;
+    padding: 12px;
+  }
+  .nl-controls {
+    gap: 8px;
+  }
+  .nl-expand svg {
+    display: none;
+  }
+  .nl-player small {
+    font-size: 9px;
+    letter-spacing: 0.05em;
+  }
+  .nl-row {
+    gap: 9px;
+  }
+  .nl article {
+    padding: 13px;
+  }
+  .nl-row .nl-cover {
+    width: 42px;
+    height: 48px;
+  }
+  .nl-grid button {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .nl h3 {
+    font-size: 15px;
+  }
+}
