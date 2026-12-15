@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoLogoMark, TaskSymbol, Text } from '../../src/components';
@@ -62,6 +62,40 @@ import { androidBar, brand, isAndroid, useTheme, type Theme } from '../../src/th
 /** `NexdoTheme.saveGradient`: blue → indigo → magenta (RootView.swift:2119). */
 const SAVE_GRADIENT = [brand.nexdoBlue, brand.nexdoIndigo, brand.nexdoMagenta] as const;
 
+type TaskTitlePart = { text: string; href?: string };
+
+// Keep link destinations independent of the two-line visual title clamp.
+function taskTitleParts(title: string): TaskTitlePart[] {
+  const parts: TaskTitlePart[] = [];
+  let cursor = 0;
+  for (const match of title.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
+    const start = match.index!;
+    if (start > 0 && title[start - 1] === '@') continue;
+    let text = match[0];
+    // Strip sentence punctuation and unmatched closing delimiters, not balanced URL parentheses.
+    while (text) {
+      const last = text[text.length - 1];
+      const opening = ({ ')': '(', ']': '[', '}': '{' } as Record<string, string>)[last];
+      if (/[.,!?;:’”]/.test(last) || (opening && text.split(last).length > text.split(opening).length)) {
+        text = text.slice(0, -1);
+      } else break;
+    }
+    try {
+      const candidate = /^www\./i.test(text) ? 'https://' + text : text;
+      // Validate the authority without relying on optional native URL credential getters.
+      const authority = /^https?:\/\/([^/?#\\]+)/i.exec(candidate)?.[1];
+      if (!authority || authority.includes('@') || candidate.includes('\\')) continue;
+      const url = new URL(candidate);
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) continue;
+      if (start > cursor) parts.push({ text: title.slice(cursor, start) });
+      parts.push({ text, href: url.href });
+      cursor = start + text.length;
+    } catch { /* Invalid URLs remain plain title text. */ }
+  }
+  if (cursor < title.length) parts.push({ text: title.slice(cursor) });
+  return parts;
+}
+
 export default function TaskDetail() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -87,6 +121,7 @@ export default function TaskDetail() {
   // `showMoreDetails` (`:15`); an `initialSection` turns it on (`:81-82`).
   const [showMoreDetails, setShowMoreDetails] = useState(section === 'notes' || section === 'schedule');
   const [detailsMenuOpen, setDetailsMenuOpen] = useState(false);
+  const [titleLinksOpen, setTitleLinksOpen] = useState(false);
   // `@FocusState focus` (`:18`): the footer hides while any of these fields has focus (`:95-97`).
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const focusOn = useCallback((field: string) => setFocusedField(field), []);
@@ -130,6 +165,14 @@ export default function TaskDetail() {
   // `dirty` (TaskDetailsView.swift:26)
   const dirty = !draftsEqual(current, original) || newStep.trim().length > 0;
   const valid = isDraftValid(current);
+  const headerTitle = current.title.trim().length === 0 ? task.title : current.title;
+  const titleParts = taskTitleParts(headerTitle);
+  const titleLinks = [...new Set(titleParts.flatMap((part) => part.href ? [part.href] : []))];
+  const openTitleLink = (href: string) => {
+    if (blocked) return;
+    setTitleLinksOpen(false);
+    void Linking.openURL(href).catch(() => Alert.alert('Unable to open link', 'Please check the URL or try again.'));
+  };
 
   /** `addStep` (TaskDetailsView.swift:236-241). */
   const addStep = (from: TaskDraft = current): TaskDraft => {
@@ -198,8 +241,37 @@ export default function TaskDetail() {
             </View>
           ) : null}
           <Text accessibilityRole="header" numberOfLines={2} style={[styles.headerTitle, { color: theme.colors.ink }]}>
-            {current.title.trim().length === 0 ? task.title : current.title}
+            {titleLinks.length === 0 ? headerTitle : titleParts.map((part, index) => {
+              const href = part.href;
+              return href ? (
+                <NativeText
+                  key={index}
+                  accessibilityRole="link"
+                  accessibilityState={{ disabled: blocked }}
+                  onPress={blocked ? undefined : () => openTitleLink(href)}
+                  style={[styles.inlineLink, { color: theme.colors.link }]}
+                >{part.text}</NativeText>
+              ) : part.text;
+            })}
           </Text>
+          {/* Keep full URLs reachable even when the two-line title is truncated. */}
+          {titleLinks.length > 0 ? (
+            <Pressable
+              accessibilityRole={titleLinks.length === 1 ? 'link' : 'button'}
+              accessibilityLabel={titleLinks.length === 1 ? 'Open link' : 'Open links'}
+              accessibilityHint={titleLinks.length === 1 ? titleLinks[0] : 'Choose a link to open'}
+              accessibilityState={{ disabled: blocked }}
+              disabled={blocked}
+              onPress={() => titleLinks.length === 1 ? openTitleLink(titleLinks[0]) : setTitleLinksOpen(true)}
+              testID="detail-open-title-link"
+              style={[styles.titleLinkButton, blocked && styles.dimmed]}
+            >
+              <Ionicons name="open-outline" size={17} color={theme.colors.link} />
+              <Text style={[styles.titleLinkLabel, { color: theme.colors.link }]}>
+                {titleLinks.length === 1 ? 'Open link' : `Open links (${titleLinks.length})`}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -680,6 +752,39 @@ export default function TaskDetail() {
       </View>
       ) : null}
 
+      {/* A scrollable link picker keeps every URL reachable on Android, not just the first two. */}
+      {titleLinks.length > 1 ? (
+        <Modal visible={titleLinksOpen} animationType="slide" transparent onRequestClose={() => setTitleLinksOpen(false)}>
+          <View style={styles.sheetBackdrop}>
+            <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 20 + insets.bottom }]}>
+              <View style={styles.sheetBar}>
+                <Text accessibilityRole="header" style={[styles.sheetTitle, { color: theme.colors.ink }]}>Open links</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => setTitleLinksOpen(false)} style={styles.sheetDone}>
+                  <Text style={[theme.typography.body, { color: theme.colors.link }]}>Cancel</Text>
+                </Pressable>
+              </View>
+              <ScrollView style={styles.timeGrid} keyboardShouldPersistTaps="handled">
+                {titleLinks.map((href, index) => (
+                  <Pressable
+                    key={href}
+                    accessibilityRole="link"
+                    accessibilityLabel={href}
+                    accessibilityState={{ disabled: blocked }}
+                    disabled={blocked}
+                    onPress={() => openTitleLink(href)}
+                    testID={`detail-title-link-${index}`}
+                    style={[styles.titleLinkRow, { borderBottomColor: theme.colors.separator }]}
+                  >
+                    <Text style={[styles.inlineLink, styles.grow, { color: theme.colors.link }]}>{href}</Text>
+                    <Ionicons name="open-outline" size={17} color={theme.colors.link} />
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
       {/* The two `.datePickerStyle(.compact)` pickers (TaskDetailsView.swift:156-163). */}
       <Modal visible={picking !== null} animationType="slide" transparent onRequestClose={() => setPicking(null)}>
         <View style={styles.sheetBackdrop}>
@@ -818,6 +923,10 @@ const styles = StyleSheet.create({
   reminderText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
   // `.font(.title3.weight(.semibold))`
   headerTitle: { fontSize: 20, lineHeight: 25, fontWeight: '600' },
+  inlineLink: { textDecorationLine: 'underline' },
+  titleLinkButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6 },
+  titleLinkLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  titleLinkRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   // `.padding(20)` with `VStack(spacing: 24)`.
   scroll: { padding: 20, gap: 24 },
