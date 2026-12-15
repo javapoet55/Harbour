@@ -6,11 +6,13 @@ public struct DeterministicTaskActionDetector: TaskActionDetector {
     public func detect(title: String, now: Date = Date(), timeZone: TimeZone = .current) -> DetectedTaskAction? {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"^(?:(?:I need to|I have to|I want to|please|remind me to)\s+)"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"^send (?:an? )?email to\s+"#, with: "email ", options: [.regularExpression, .caseInsensitive])
         guard let regex = try? NSRegularExpression(pattern: #"^(contact|call|email|message|text|follow\s+up\s+with)\s+(.+)$"#, options: .caseInsensitive),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let verbRange = Range(match.range(at: 1), in: text), let tailRange = Range(match.range(at: 2), in: text) else { return nil }
         let verb = text[verbRange].lowercased()
-        let tail = String(text[tailRange])
+        let explicit = Self.explicitDestination(text)
+        let tail = explicit.map { $0.recipient.name + $0.suffix } ?? String(text[tailRange])
         guard tail.range(of: #"^(?:at|about|regarding|today|tomorrow|tonight|on)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
         // A name also ends at "to", "for", "by", "before" or "after", so "Call electrician to fix the wiring" names the electrician.
         let separators = #"\s+(?:to\b|for\b|by\b|before\b|after\b|at\b|about\b|regarding\b|on\b|today\b|tomorrow\b|tonight\b|this\b|next\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b)"#
@@ -32,6 +34,44 @@ public struct DeterministicTaskActionDetector: TaskActionDetector {
         }
         return DetectedTaskAction(intent: intent, contactName: name, preferredAction: channel,
                                   scheduledAt: parseTime(suffix, now: now, timeZone: timeZone), context: context)
+    }
+
+
+    /// A single explicit address in the recipient portion, never a number from the task context.
+    private static func explicitDestination(_ title: String) -> (recipient: TaskActionRecipient, suffix: String)? {
+        let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"^(?:(?:I need to|I have to|I want to|please|remind me to)\s+)"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"^send (?:an? )?email to\s+"#, with: "email ", options: [.regularExpression, .caseInsensitive])
+        guard let verb = text.range(of: #"^(?:call|email)\s+"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let email = text[verb].lowercased().hasPrefix("email")
+        let tail = String(text[verb.upperBound...])
+        let end = tail.range(of: #"\s+(?:about\b|regarding\b|to\b|for\b|at\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|today\b|tomorrow\b|tonight\b|on\b|this\b|next\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b)"#, options: [.regularExpression, .caseInsensitive])?.lowerBound ?? tail.endIndex
+        let destination = String(tail[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"[.,;]+$"#, with: "", options: .regularExpression)
+        let pattern = email
+            ? #"(?:^|[\s(<])([A-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+)[)>]?$"#
+            : #"(?:^|\s|\()(\+?(?:\(\d{3}\)|\d)[\d ().-]*\d)\)?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = regex.firstMatch(in: destination, range: NSRange(destination.startIndex..., in: destination)),
+              let address = Range(match.range(at: 1), in: destination),
+              let full = Range(match.range, in: destination) else { return nil }
+        let value = String(destination[address])
+        let namePart = String(destination[..<full.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"[(:,\s-]+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+(?:at|with)(?:\s+(?:phone(?: number)?|number|email(?: address)?|address))?$"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard namePart.range(of: #"[\d@]|\b(?:or|and|ext|extension)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        if !email {
+            let digits = value.filter(\.isNumber)
+            let valid = value.hasPrefix("+") ? (8...15).contains(digits.count) : (digits.count == 7 || digits.count == 10 || (digits.count == 11 && digits.hasPrefix("1")))
+            guard valid else { return nil }
+        }
+        let name = namePart.isEmpty ? (email ? "there" : "Phone number") : namePart
+        return (TaskActionRecipient(name: name, phone: email ? "" : value, email: email ? value : ""), String(tail[end...]))
+    }
+
+    public static func explicitTaskRecipient(_ title: String) -> TaskActionRecipient? {
+        explicitDestination(title)?.recipient
     }
 
     /// The name to look up in Contacts: a leading "the", "a", "an", "my", "our" or "your" is dropped, so "the plumber"

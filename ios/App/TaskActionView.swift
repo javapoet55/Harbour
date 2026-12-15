@@ -9,9 +9,10 @@ struct TaskActionCard: View {
     @EnvironmentObject private var model: AppModel
     var body: some View {
         if let action = coordinator.action(for: task.id), !task.isDone, task.status != "CANCELLED" {
+            let canExecute = action.status != .completed && action.status != .executing
             Button { showing = true } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Nexdo Action", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoIndigo)
+                    Label("NexDo Execute", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                     Text("Contact \(action.contactName)").font(.headline).foregroundStyle(Color.nexdoInk)
                     Text("Call • Message • Email").font(.subheadline).foregroundStyle(Color.nexdoSecondary)
                     if action.status == .cancelled {
@@ -24,15 +25,19 @@ struct TaskActionCard: View {
                         Text("Set a schedule to receive an action reminder.").font(.caption).foregroundStyle(Color.nexdoSecondary)
                     }
                     if let notice = coordinator.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+                    Label(canExecute ? "Do it for me" : "Review outcome", systemImage: canExecute ? "sparkles" : "checkmark.circle")
+                        .font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.nexdoReadableIndigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.nexdoIndigo.opacity(0.18)))
             }
-            .buttonStyle(.plain).accessibilityLabel("Nexdo Action: contact \(action.contactName)")
+            .buttonStyle(.plain).accessibilityLabel("\(canExecute ? "Do it for me" : "Review outcome"): \(action.contactName)")
             .accessibilityIdentifier("taskAction.card")
             .sheet(isPresented: $showing) {
-                TaskActionView(actionID: action.id, preferred: action.preferredAction)
+                TaskActionView(actionID: action.id, preferred: action.preferredAction, startSelectedAction: canExecute && action.preferredAction != nil)
             }
         } else if task.isDone, let detection = DeterministicTaskActionDetector().detect(title: task.title) {
             Button("Follow-up preparation and outcome history") { showingHistory = true }
@@ -250,9 +255,9 @@ struct TaskActionView: View {
                     }
                 }.padding(20)
             }
-            .navigationTitle("Nexdo Action").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("NexDo Execute").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { closeAction() } } }
-            .foregroundStyle(Color.nexdoInk).tint(Color.nexdoIndigo)
+            .foregroundStyle(Color.nexdoInk).tint(Color.nexdoReadableIndigo)
             .confirmationDialog("Call \(contact?.name ?? action?.contactName ?? "this contact")?", isPresented: $confirmCall, titleVisibility: .visible) {
                 Button("Call") { placeCall() }
                 Button("Cancel", role: .cancel) {}
@@ -321,12 +326,16 @@ struct TaskActionView: View {
             await model.refreshTasks()
             // Closed while tasks were refreshing: leave the action on its schedule.
             guard usable, !Task.isCancelled else { return }
-            coordinator.update(actionID) { $0.transition(to: .awaitingApproval) }
+            if action?.status != .executing && action?.status != .completed {
+                coordinator.update(actionID) { $0.transition(to: .awaitingApproval) }
+            }
             if let action, let envelope = try? await model.loadFollowUp(action.taskId), let preparation = envelope.preparation {
                 coordinator.update(actionID) { $0.preparation = preparation }
             }
             await loadDestination()
-            if startSelectedAction, let preferred, !Task.isCancelled, contact != nil { resolve(preferred) }
+            if startSelectedAction, let preferred, !Task.isCancelled {
+                if contact != nil { resolve(preferred) } else { channel = preferred }
+            }
         }
     }
 
@@ -345,6 +354,11 @@ struct TaskActionView: View {
         guard let action, usable else { checking = false; return }
         checking = true; checkFailed = false; error = nil; contact = nil; businessDraft = nil; contacts = []; addresses = []
         defer { checking = false }
+        // An explicit destination in the current title takes precedence over an old saved contact.
+        if let recipient = DeterministicTaskActionDetector.explicitTaskRecipient(action.sourceTitle) {
+            businessFlow = false; contact = .manual(recipient); businessDraft = action.preparation?.draft
+            return
+        }
         if let preparation = action.preparation {
             businessDraft = preparation.draft
             if TaskActionRecipient.isValid(name: preparation.company, phone: preparation.phone, email: preparation.email) {
@@ -397,13 +411,16 @@ struct TaskActionView: View {
     /// only picks the address; the Contacts search it used to start when there was none could not be reached.
     private func resolve(_ option: TaskActionChannel) {
         guard usable, !busy else { return }
+        if action?.status == .completed || action?.status == .executing {
+            coordinator.update(actionID) { $0.transition(to: .awaitingApproval) }
+        }
         channel = option; contacts = []; addresses = []; error = nil; receipt = nil
         if let contact { choose(contact) }
     }
     private func choose(_ value: ActionContact) {
         guard usable else { return }
         contact = value; contacts = []; error = nil; selectedAddress = nil
-        if !businessFlow && action?.manualRecipient == nil {
+        if !businessFlow && value.id != "manual" && action?.manualRecipient == nil {
             coordinator.remember(value)
             coordinator.update(actionID) { $0.contactIdentifier = value.id }
         }
@@ -421,7 +438,12 @@ struct TaskActionView: View {
         }
         // Approval is to open an editable composer, never to send automatically.
         guard coordinator.approveExecution(actionID) else { return }
-        composer = Composer(channel: channel, recipient: address.value, name: contact.name, context: action.preparation?.purpose.isEmpty == false ? action.preparation?.purpose : action.context, body: action.preparation?.draft ?? businessDraft)
+        // If the title supplies a destination, do not reuse a draft prepared for a different address.
+        let explicit = DeterministicTaskActionDetector.explicitTaskRecipient(action.sourceTitle)
+        let matchingPreparation = explicit == nil || (channel == .email && action.preparation?.email.caseInsensitiveCompare(address.value) == .orderedSame)
+        let purpose = matchingPreparation ? action.preparation?.purpose : nil
+        let body = matchingPreparation ? (action.preparation?.draft ?? businessDraft) : nil
+        composer = Composer(channel: channel, recipient: address.value, name: contact.name, context: purpose?.isEmpty == false ? purpose : action.context, body: body)
     }
     private func placeCall() {
         guard usable, let address = selectedAddress else { return }

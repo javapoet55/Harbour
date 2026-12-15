@@ -1,5 +1,13 @@
 # Nexdo Task → Action V1
 
+## NexDo Execute — mobile pilot
+
+Task Details now offers **Do it for me** when the saved task is classified as actionable. Completed or in-progress actions offer outcome review instead; unsupported tasks do not offer execution. Explicit call/email tasks open the requested channel's review flow, not a real call or send without confirmation. General contact/follow-up tasks still allow channel choice.
+
+The destination parser recognizes a single explicit phone or email in the recipient portion of commands such as `Call the hospital at (925) 555-0100 tomorrow at 10 AM` or `Send an email to John (john@example.com) about the appointment at 4 PM`. It refuses ambiguous numbers, extensions and addresses in task context. The existing device-local scheduling and reminder system is reused. Named recipients are resolved using existing contact/business selection; the user must resolve ambiguity rather than NexDo guessing.
+
+Call confirmation shows the exact number; email is an editable native draft using the task context or previously prepared content. The user presses Send in their email application. No background calling, automated sending, server-side email delivery or Skydive integration is implemented. Notification taps remain review-only, and opening a composer or phone app does not prove a real call or delivery. Web execution is outside this mobile pilot.
+
 ## What ships
 
 Normal contact-oriented tasks gain one compact **Nexdo Action** card in Task Details. The task creation form recognizes phrases such as “Contact Damien at 10 AM,” previews the resulting schedule, and saves that date through the existing task API. Choosing a date explicitly overrides the detected date. Editing an existing task's saved schedule always overrides older time wording in its title.

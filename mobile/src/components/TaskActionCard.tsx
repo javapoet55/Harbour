@@ -7,7 +7,7 @@ import type { NexdoTask } from '../api/types';
 import { notificationDate } from '../lib/taskAction';
 import { isDone } from '../lib/taskQuery';
 import { detectTaskAction } from '../lib/taskActionDetector';
-import { androidCard, brand, useTheme } from '../theme';
+import { androidCard, brand, readableIndigo, useTheme } from '../theme';
 import { withAlpha } from './SignInBackdrop';
 import { TaskSymbol } from './TaskSymbol';
 import { Text } from './Text';
@@ -46,6 +46,15 @@ export function TaskActionCard({ task, onOpen, now }: { task: NexdoTask; onOpen:
   if (!action || isDone(task) || task.status === 'CANCELLED') return null;
 
   const at = notificationDate(action);
+  const canExecute = action.status !== 'completed' && action.status !== 'executing';
+  const accent = readableIndigo(theme.scheme, theme.colors.link);
+  const execute = () => {
+    if (canExecute && action.preferredAction) {
+      router.push({ pathname: '/action/[id]', params: { id: action.id, preferred: action.preferredAction, start: '1' } });
+    } else if (!canExecute) {
+      router.push({ pathname: '/action/[id]', params: { id: action.id } });
+    } else onOpen(action.id);
+  };
 
   /** The four mutually exclusive status lines (`:17-24`), in Swift's order. */
   const detail =
@@ -59,16 +68,16 @@ export function TaskActionCard({ task, onOpen, now }: { task: NexdoTask; onOpen:
 
   return (
     <Pressable
-      accessibilityLabel={`Nexdo Action: contact ${action.contactName}`}
+      accessibilityLabel={`${canExecute ? 'Do it for me' : 'Review outcome'}: ${action.contactName}`}
       accessibilityRole="button"
-      onPress={() => onOpen(action.id)}
+      onPress={execute}
       // Android: the shared card hairline and surface (docs/android-polish.md §2).
       style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: withAlpha(brand.nexdoIndigo, 0.18) }, androidCard(theme)]}
       testID="task-action-card"
     >
       <View style={styles.row}>
-        <TaskSymbol color={theme.colors.link} name="sparkles" size={15} />
-        <Text style={[styles.subheadline, styles.bold, { color: theme.colors.link }]}>Nexdo Action</Text>
+        <TaskSymbol color={accent} name="sparkles" size={15} />
+        <Text style={[styles.subheadline, styles.bold, { color: accent }]}>NexDo Execute</Text>
       </View>
       <Text style={[styles.headline, { color: theme.colors.ink }]}>{`Contact ${action.contactName}`}</Text>
       <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>Call • Message • Email</Text>
@@ -80,6 +89,10 @@ export function TaskActionCard({ task, onOpen, now }: { task: NexdoTask; onOpen:
           {notice}
         </Text>
       ) : null}
+      <View style={[styles.execute, { backgroundColor: withAlpha(accent, 0.10) }]}>
+        <TaskSymbol color={accent} name={canExecute ? 'sparkles' : 'checkmark.circle'} size={17} />
+        <Text style={[styles.subheadline, styles.bold, { color: accent }]}>{canExecute ? 'Do it for me' : 'Review outcome'}</Text>
+      </View>
     </Pressable>
   );
 }
@@ -107,4 +120,5 @@ const styles = StyleSheet.create({
   // `.padding(16)` with corner radius 18.
   card: { gap: 6, padding: 16, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  execute: { minHeight: 44, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
 });
