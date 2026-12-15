@@ -9,6 +9,8 @@ import { AuthAlert, AuthButton, AuthField, AuthPassword, AuthShell } from '@/com
 
 function LoginForm() {
   const router = useRouter();
+  const agent = useSearchParams().get('shoppingAgent') === '1';
+  const trip = useSearchParams().get('list') || '';
   const passwordWasReset = useSearchParams().get('reset') === 'complete';
   const [email, setEmail] = useState(process.env.NODE_ENV === 'production' ? '' : 'alex@harbor.app');
   const [password, setPassword] = useState(process.env.NODE_ENV === 'production' ? '' : 'harbor-demo');
@@ -36,7 +38,7 @@ function LoginForm() {
         setError('Those credentials were not accepted.');
         return;
       }
-      router.push('/');
+      router.push(/^[a-f0-9]{64}$/.test(trip) ? '/shopping/agent?list='+trip : agent ? '/shopping/agent' : '/');
       router.refresh();
     } catch {
       setError('Could not connect. Please check your connection and try again.');

@@ -1,9 +1,10 @@
+import { useShoppingTripLink } from '../../src/features/shopping/useShoppingTripLink';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoLogoMark, TaskSymbol, Text } from '../../src/components';
@@ -74,6 +75,7 @@ export default function TaskDetail() {
   const profile = useSession((state) => state.profile);
   const queryClient = useQueryClient();
   const task = useTask(id);
+  const tripURL = useShoppingTripLink(id);
   const contactAction = useCoordinator((state) => state.actions.find((item) => item.taskId === id));
 
   const original = useMemo(() => (task ? draftFrom(task) : null), [task]);
@@ -200,6 +202,7 @@ export default function TaskDetail() {
           <Text accessibilityRole="header" numberOfLines={2} style={[styles.headerTitle, { color: theme.colors.ink }]}>
             {current.title.trim().length === 0 ? task.title : current.title}
           </Text>
+          {tripURL ? <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(tripURL).catch(()=>Alert.alert("Could not open shopping list"))}>Review shopping list</Text> : null}
         </View>
         <Pressable
           accessibilityRole="button"

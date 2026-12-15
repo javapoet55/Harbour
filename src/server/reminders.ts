@@ -101,7 +101,7 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
     const escalation: EscalationPrefs = {
       // The reminder's own choices (pop-up, email) narrow the account-wide settings; they never widen them.
       pushEnabled: prefs.pushEnabled && (reminder.task?.notifyPush ?? true),
-      emailEnabled: prefs.emailEnabled && (reminder.task?.notifyEmail ?? true),
+      emailEnabled: !/^shopping-(ready|wait):/.test(reminder.idempotencyKey) && prefs.emailEnabled && (reminder.task?.notifyEmail ?? true),
       smsEnabled: prefs.smsEnabled,
       escalateToEmailMinutes: prefs.escalateToEmailMinutes,
       escalateToSmsMinutes: prefs.escalateToSmsMinutes,
@@ -134,7 +134,10 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       const title = reminder.task?.title ?? 'Harbor reminder';
       const body = reminder.offsetLabel;
       let result: { id: string; status: 'SENT' | 'FAILED'; reason?: string } = { id: '', status: 'FAILED', reason: 'unknown' };
-      if (channel === 'push') result = await pushProvider.send({ userId: reminder.userId, title, body });
+      if (channel === 'push') {
+        const shopping = /^shopping-(?:ready|wait):([a-f0-9]{64})$/.exec(reminder.idempotencyKey);
+        result = await pushProvider.send({ userId: reminder.userId, title, body, ...(shopping ? {url:'/shopping/agent?list='+shopping[1]} : {}) });
+      }
       if (channel === 'email') result = await emailProvider.send({ to: reminder.user.email, ...reminderMessage(title, body, reminderDueLabel(reminder.task, reminder.user.timeZone, now)) });
       if (channel === 'sms') result = prefs.phoneNumber
         ? await smsProvider.send({ to: prefs.phoneNumber, text: `${title}: ${body}` })

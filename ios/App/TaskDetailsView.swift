@@ -8,6 +8,7 @@ struct TaskDetailsView: View {
     let task: NexdoTask
     enum InitialSection { case notes, schedule }
     private let initialSection: InitialSection?
+    @State private var openedTrip = false
     @State private var draft: TaskDraft
     @State private var original: TaskDraft
     @State private var newStep = ""
@@ -36,6 +37,7 @@ struct TaskDetailsView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
+                        if let url = AppEnvironment.shoppingTrip(task.id) { Link("Review shopping list", destination: url) }
                         TaskAgentCard(taskID: task.id, focusedField: $focus) { hasBusinessResearch = $0 }
                         if !hasBusinessResearch {
                             TaskActionCard(task: currentTask)
@@ -78,6 +80,10 @@ struct TaskDetailsView: View {
                     .disabled(blocked)
                 }
                 .onAppear {
+                    if !openedTrip, let url = AppEnvironment.shoppingTrip(task.id) {
+                        openedTrip = true
+                        openURL(url)
+                    }
                     if let initialSection {
                         showMoreDetails = true
                         if initialSection == .notes { focus = .notes; proxy.scrollTo(Field.notes, anchor: .center) }

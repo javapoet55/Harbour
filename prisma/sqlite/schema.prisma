@@ -176,6 +176,7 @@ model Tag {
 }
 
 model Task {
+  shoppingTrip ShoppingTrip?
   intentCategory String?
   intentScore Float?
   intentReason String?
@@ -341,6 +342,7 @@ model UserMemory {
 }
 
 model CalendarEvent {
+  shoppingTrip ShoppingTrip?
   id            String    @id @default(cuid())
   userId        String
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -551,6 +553,7 @@ model MomentEmailAccount {
 }
 
 model ShoppingList {
+  shoppingTrip ShoppingTrip?
   storeLogoData String?
   storePlaceId String?
   storeWebsite String?
@@ -1094,4 +1097,27 @@ model ExecuteEmailDraft {
   sentAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model ShoppingTrip {
+  storeName String?
+  recipient String?
+  sender String?
+  channel String?
+  sentItems String?
+  scheduleHash String
+  listId String @id
+  list ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  taskId String @unique
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  eventId String @unique
+  event CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  submission String @default("DRAFT")
+  response String @default("WAITING")
+  tokenHash String? @unique
+  expiresAt DateTime?
+  submittedAt DateTime?
+  pickupAt DateTime?
+  reviewHash String?
+  providerReceipt String?
 }

@@ -1,4 +1,5 @@
 'use client';
+import { shoppingTripLink } from '@/lib/shopping-trip-link';
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { AlignLeft, CalendarDays, Clock, MapPin, Trash2 } from 'lucide-react';
@@ -81,6 +82,8 @@ function EventEditSheet({ event, timeZone, onClose, onSaved }: { event: Calendar
  * Outlook) are shown as they are and are changed in their own calendar.
  */
 export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChanged }: { eventId: string; fallback: Fallback; timeZone: string; onClose: () => void; onChanged: (message: string) => void }) {
+  const tripURL = shoppingTripLink(eventId);
+  useEffect(()=>{ if(tripURL) location.assign(tripURL); },[tripURL]);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [event, setEvent] = useState<CalendarEventRecord | null>(null);
@@ -142,6 +145,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
           <p><Clock size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{describe(startMs, timeZone)} – {describe(endMs, timeZone)}</p>
           <p className="nx-hint">{timeZone}{fallback.allDay ? ' · All-day / continuing appointment' : ''}</p>
           {shown.location && <p><MapPin size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{shown.location}</p>}
+          {tripURL && <a className="nx-outline-button" href={tripURL}>Review shopping list</a>}
           {shown.notes && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown.notes}</p>}
           {!event && !loadFailed && <p className="nx-hint" role="status">Loading details…</p>}
           {loadFailed && <p className="nx-hint">Showing what the calendar has. Details could not be loaded.</p>}

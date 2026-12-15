@@ -1,4 +1,5 @@
 'use client';
+import { shoppingTripLink } from '@/lib/shopping-trip-link';
 import {TaskAgentCard} from './task-agent-card';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 
@@ -146,6 +147,8 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
   const scheduledAt = task.startAt ?? task.dueAt;
   const localParts = scheduledAt ? Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(scheduledAt)).map((part) => [part.type, part.value])) : null;
   const [title, setTitle] = useState(task.title);
+  const tripURL = shoppingTripLink(task.id);
+  useEffect(()=>{ if(tripURL) location.assign(tripURL); },[tripURL]);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [priority, setPriority] = useState(task.priority);
   const [duration, setDuration] = useState(task.durationMin);
@@ -219,6 +222,7 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--line)] bg-[#fffdf8]/95 px-5 py-4 backdrop-blur sm:px-7">
           <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--brand)]">Task details</p>{reminderLabel && <p className="mt-1 text-xs font-semibold text-[#c2109f]"><span aria-hidden="true">✦ </span><span className="sr-only">Smart reminder: </span>{reminderLabel}</p>}<h2 id="task-detail-title" className="line-clamp-2 text-xl font-semibold [overflow-wrap:anywhere]">{title.trim() || task.title}</h2></div>
           <button type="button" onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--brand-soft)] text-xl text-[var(--brand)]" aria-label="Close task details">×</button>
+            {tripURL && <a className="nx-outline-button" href={tripURL}>Review shopping list</a>}
         </header>
         <div className="space-y-6 p-5 sm:p-7">
           {focusControl ?? <FocusSessionControl taskId={task.id} title={task.title} />}

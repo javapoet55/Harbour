@@ -39,6 +39,7 @@ export type NextActionPreference = {
 
 /** GET /api/me → `user`. No web type exists; the shape comes from src/app/api/me/route.ts. */
 export type Profile = {
+  shoppingAgentEnabled?: boolean;
   id: string;
   name: string;
   email: string;

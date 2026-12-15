@@ -49,6 +49,7 @@ export function middleware(req: NextRequest) {
   if (!session && !PUBLIC.includes(pathname)) {
     const url = req.nextUrl.clone();
     url.pathname = '/login';
+    if (pathname === '/shopping/agent') url.searchParams.set('shoppingAgent','1');
     return NextResponse.redirect(url);
   }
   return page(req);

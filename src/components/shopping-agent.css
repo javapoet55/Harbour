@@ -1,0 +1,41 @@
+.shopping-agent {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+}
+.shopping-agent h1 {
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+.shopping-agent h2 {
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+.shopping-agent .agent-fields,
+.shopping-agent section {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+.shopping-agent label {
+  display: grid;
+  gap: 0.3rem;
+}
+.shopping-agent a {
+  text-decoration: underline;
+}
+@media (prefers-color-scheme: dark) {
+  .nx-tasks.shopping-agent {
+    color-scheme: dark;
+    background: #172033;
+    color: #f2f5ff;
+  }
+  .shopping-agent :is(.nx-field, .nx-outline-button, pre) {
+    color: #f2f5ff;
+    background: #26334c;
+    border-color: #93a5c5;
+  }
+  .shopping-agent a {
+    color: #b8d8ff;
+  }
+}

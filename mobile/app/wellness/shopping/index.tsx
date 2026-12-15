@@ -1,7 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useSession } from "../../../src/store/session";
+import { getApiUrl } from "../../../src/config";
+import { Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Text } from '../../../src/components/Text';
 import { TodayBackdrop } from '../../../src/components/TodayShell';
@@ -30,6 +32,7 @@ function shortDay(day: string, zone: string): string {
  */
 export default function MyListsScreen() {
   const theme = useTheme();
+  const agentEnabled = useSession(s => s.profile?.shoppingAgentEnabled);
   const lists = useShopping((state) => state.lists);
   const error = useShopping((state) => state.error);
   const [create, setCreate] = useState(false);
@@ -51,6 +54,7 @@ export default function MyListsScreen() {
         <Text accessibilityRole="header" style={[textStyles.largeTitle, styles.bold, styles.largeTitle, { color: theme.colors.ink }]}>
           My Lists
         </Text>
+        {agentEnabled && <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(new URL("/shopping/agent",getApiUrl()).href).catch(()=>Alert.alert("Could not open Shopping List Agent"))}>Shopping List Agent</Text>}
         <Pressable accessibilityRole="button" onPress={() => setCreate(true)} testID="shopping-create-list">
           <MomentCard>
             <View style={styles.row}>
