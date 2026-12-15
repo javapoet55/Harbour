@@ -37,6 +37,8 @@ model User {
 
   moments ImportantMoment[]
   momentEmailAccount MomentEmailAccount?
+  executeEmailAccounts ExecuteEmailAccount[]
+  executeEmailOAuth ExecuteEmailOAuth[]
   preference         UserPreference?
   lists              TaskList[]
   projects           Project[]
@@ -217,6 +219,7 @@ model Task {
   intentScore Float?
   intentReason String?
   agentRun TaskAgentRun?
+  executeEmailDraft ExecuteEmailDraft?
   id                   String    @id @default(cuid())
   userId               String
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1051,4 +1054,46 @@ model AiDailyUsage {
 
   @@id([userId, feature, day])
   @@index([day])
+}
+
+
+model ExecuteEmailAccount {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider String
+  email String
+  refreshToken String
+  connectionKey String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([userId, provider])
+}
+model ExecuteEmailOAuth {
+  id String @id
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider String
+  verifier String
+  expiresAt DateTime
+  state String @default("PENDING")
+  @@index([userId, expiresAt])
+}
+model ExecuteEmailDraft {
+  id String @id @default(cuid())
+  taskId String @unique
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  taskVersion String
+  recipient String
+  recipientName String
+  subject String
+  body String
+  status String @default("READY")
+  provider String?
+  sender String?
+  connectionKey String?
+  providerReceipt String?
+  sentAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

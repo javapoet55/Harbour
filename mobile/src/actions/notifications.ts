@@ -159,8 +159,8 @@ export async function replaceScheduledNotifications({
     await Notifications.scheduleNotificationAsync({
       identifier: notification.id,
       content: {
-        title: `Time to contact ${action.contactName}`,
-        body: 'Choose Call, Message, Email, or remind me later.',
+        title: action.preferredAction === 'email' ? `Review email for ${action.contactName}` : `Time to contact ${action.contactName}`,
+        body: action.preferredAction === 'email' ? 'Open NexDo to prepare or approve your email. Nothing is sent automatically.' : 'Choose Call, Message, Email, or remind me later.',
         categoryIdentifier: ACTION_CATEGORY,
         // `true` is the system default sound on both platforms, and on iOS is exactly what the old
         // `'default'` mapped to (`UNNotificationSound.default`). Android takes its sound from the

@@ -10,7 +10,7 @@ import { AI_FEATURE_LABELS, aiQuotaBody } from '@/lib/ai-quota-message';
 export const AI_FEATURES = {
   assistant: 1, voice_tasks: 1, live_transcription: 1, dictation: 1, spoken_replies: 1,
   shopping_photo: 1, shopping_image: 1, shopping_suggestions: 1, shopping_alternatives: 1,
-  greeting_wish: 1, greeting_art: 1, checkin_call: 1, support_ticket: 1,
+  greeting_wish: 1, greeting_art: 1, checkin_call: 1, support_ticket: 1, execute_email: 1,
 } as const;
 export type AiFeature = keyof typeof AI_FEATURES;
 

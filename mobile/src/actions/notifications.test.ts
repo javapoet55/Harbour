@@ -267,3 +267,11 @@ describe('reminder scheduling log (dev only)', () => {
     }
   });
 });
+
+it('email reminders request review rather than promise or perform a send', async () => {
+  const email=action({ preferredAction:'email',type:'email',contactName:'John',sourceTitle:'Email John tomorrow' });
+  await replaceScheduledNotifications({notifications:desiredNotifications([email],Date.now()),actions:[email],owner:'owner-1'});
+  expect(mocked.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({content:expect.objectContaining({
+    title:'Review email for John',body:'Open NexDo to prepare or approve your email. Nothing is sent automatically.',
+  })}));
+});
