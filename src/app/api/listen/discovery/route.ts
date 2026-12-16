@@ -51,7 +51,7 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
       const followed:string[]=prefs?JSON.parse(prefs.interests):['ai','india','business','tech'];
       if(!followed.includes(a.category))return reply({error:'Choose a followed topic.'},400);
-      // Same atomic day/topic claim as the worker. Repeated refreshes never repeat a paid search.
+      // Same atomic six-hour topic claim as the worker. Repeated refreshes never repeat a paid search.
       return reply(await refreshDiscovery(a.category));
     }
     if(a.action==='preferences'){

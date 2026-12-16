@@ -35,7 +35,9 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
     if(checking||busy)return;
     setChecking(true);setChecked(false);setError('');
     try{
-      if(!library&&current&&filter!=='Saved'&&feed?.day!==new Date().toISOString().slice(0,10)){
+      const now=new Date();
+      const stale=feed?.day!==now.toISOString().slice(0,10)||feed?.windowHour!==Math.floor(now.getUTCHours()/6)*6;
+      if(!library&&current&&filter!=='Saved'&&stale){
         await post({action:'refresh',category:current.id}).catch(()=>setError('Could not check for a new edition. Showing available picks.'));
       }
       const next=await load();
@@ -44,6 +46,9 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
     }catch{setError('Could not refresh picks. Please retry.');}
     finally{setChecking(false);}
   }
+  const edition=feed?.updatedAt?'Updated '+new Date(feed.updatedAt).toLocaleString(undefined,{
+    month:'short',day:'numeric',hour:'numeric',minute:'2-digit'
+  }):feed?.day?'Edition · '+feed.day+' UTC':'';
   const labels=(item:DiscoveryItem)=>pickLabels(item,trending);
   const status=checking?'Checking for new picks…':checked&&!error?'Checked for updates.':'';
   const fallbackNote=fallback?'No trends yet. Showing recent picks for '+current?.label+'.':'';
@@ -52,7 +57,7 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
     feed?.items.length?'No matches. Try another language in Interests.':'No recent picks yet. Try another topic or come back later.';
   const saved=(item:DiscoveryItem)=>!!data?.saved.some(i=>i.id===item.id);
   return {filter,setFilter,labels,empty,data,error,busy:busy||checking,editing,edit,select,followed,current,feed,items,language,setLanguage,interests,saved,
-    reload,status,fallbackNote,
+    reload,status,fallbackNote,edition,
     toggle:(id:string)=>setInterests(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]),
     apply:()=>change({action:'preferences',interests,language},s=>{
       return {...s,interests,language,feeds:s.feeds.map(f=>({...f,views:undefined}))};

@@ -74,6 +74,7 @@ export function meetingMatches(events: { title: string }[], items: DiscoveryItem
 export async function history() {
   const rows = await prisma.listenDiscoveryRun.findMany({
     where: { day: { in: [dayKey(), previousDay(1)] }, status: 'SUCCESS' },
+    orderBy: [{day:'desc'}, {windowHour:'desc'}],
     select: { items: true, day: true },
   });
   return rows.flatMap((r) =>
