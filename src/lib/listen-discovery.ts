@@ -18,7 +18,7 @@ export type DiscoveryItem = {id:string;category:string;title:string;publisher:st
   durationMinutes?:number; official?:boolean; significant?:boolean; quality?:number; editorPick?:boolean;
 };
 export type DiscoveryFeed = {category:string;day:string|null;status:string;items:DiscoveryItem[]};
-export type DiscoveryData = {trending?:string[];interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
+export type DiscoveryData = {owner?:string;trending?:string[];interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
 export type ListenTab = 'Discover'|'My Library'|'Create';
 export const listenTabs: ListenTab[] = ['Discover','My Library','Create'];
 export const openLabel = (item:DiscoveryItem) => item.kind==='audio'?'Open podcast':item.kind==='video'?'Open video':'Read article';

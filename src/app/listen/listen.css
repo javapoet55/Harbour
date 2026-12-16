@@ -480,3 +480,51 @@
 .nr-soon{border-radius:18px;background:#f1e7ff;color:#462676;padding:4px 12px}
 .nl .nr-disclosure{margin:10px 0 16px}
 @media(prefers-color-scheme:dark){.nl .nr-disclosure{background:#25213c;color:#e6e1fa;padding:10px;border-radius:12px}}
+
+/* My AI Radio */
+.nl .air{border-radius:26px;overflow:hidden;background:#fff;color:#211942;box-shadow:0 9px 36px #37196e12;border:1px solid #dfdaf2;min-width:0}
+.air-hero{background:radial-gradient(circle at 78% 34%,#714cea,transparent 45%),linear-gradient(115deg,#130e38,#3f2397 78%,#322094);position:relative;isolation:isolate;overflow:hidden;color:#fff;padding:clamp(22px,4vw,38px)}
+.nl .air-hero h2{font-size:clamp(31px,5vw,48px);letter-spacing:-.05em;line-height:1.08;margin:15px 0 10px}
+.nl .air-hero p{color:#e8e3ff;max-width:68%}
+.nl .air-hero small,.nl .air-player small{display:inline-flex;gap:8px;align-items:center;color:#abf7ea;font-size:12px;font-weight:760;letter-spacing:.13em}
+.air-art{position:absolute;z-index:-1;width:clamp(200px,31%,340px);aspect-ratio:1;top:50%;right:3%;transform:translateY(-50%);border-radius:50%;background:repeating-radial-gradient(circle,#b6f8ff44 0 1px,transparent 2px 10px);display:grid;place-items:center;mask-image:radial-gradient(circle,black 53%,transparent 71%)}
+.air-art div{width:84%;height:50%;display:flex;align-items:center;justify-content:space-around}
+.air-art i{width:2%;border-radius:20px;background:linear-gradient(#b1fff0,#91cbff 60%,#ffadee);box-shadow:0 0 16px #54ecff88}
+.air-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.air-row strong,.air-player .air-row small{margin-right:auto}
+.air-hero .air-row{margin-top:23px}
+.nl .air .air-main,.nl .air .air-tune{border-radius:30px;min-height:52px;padding:0 20px;font-size:16px}
+.nl .air .air-main,.nl .air-player .air-pause{background:#a5f8df;color:#142e39;font-weight:750}
+.nl .air .air-tune{background:#ffffff1c;color:white;border:1px solid #ffffff55}
+.air-body{padding:20px;display:grid;gap:13px}
+.nl .air-body p,.nl .air-track small{color:#665f81;font-size:13px;line-height:1.45}
+.nl .air-body .air-row button{min-width:45px;padding:0 12px}
+.nl .air .air-line,.nl .air .air-track{padding:0;background:none;justify-content:space-between;text-align:left;min-width:0;border-radius:0}
+.nl .air .air-line{border-top:1px solid #ded9ec;padding-top:10px;color:#5942b6;font-size:13px}
+.nl .air .air-track{gap:14px;color:#211942;overflow-wrap:anywhere;line-height:1.4}
+.air-track span:first-child{background:#eeeaff;min-width:39px;min-height:39px;border-radius:13px;display:grid;place-items:center;color:#6246c4}
+.air-track span+span{flex:1}
+.nl .air-track small{display:block;font-weight:500}
+.air-track svg{flex-shrink:0}
+.nl .air-player{padding:clamp(18px,4vw,34px);background:radial-gradient(ellipse at top right,#5133ae,transparent 65%),#191336;scroll-margin-top:70px}
+.nl .air-player h2{font-size:clamp(22px,3vw,32px);line-height:1.2}
+.air-dots{display:flex;gap:5px}
+.air-dots i{flex:1;background:#ffffff33;height:4px;border-radius:3px}
+.air-dots .lit{background:#9af6df}
+.nl .air-player .air-row button{min-height:50px;background:#ffffff21;color:white}
+.nl .air-player .air-pause{min-height:62px;min-width:100px;font-size:19px}
+.nl .air-player .air-jump{justify-content:flex-start;width:100%;text-align:left;margin-top:8px;overflow-wrap:anywhere}
+.nl .air-player progress{width:100%;accent-color:#96ffed}
+@media(max-width:560px){
+.air-art{right:-60px;top:32%;opacity:.65}
+.nl .air .air-main,.nl .air .air-tune{padding:0 13px;font-size:14px}
+.air-body{padding:14px}
+.nl .air-body .air-row button{font-size:13px;padding:0 9px}
+.nl .air-player .nr-actions button{padding:8px 11px}
+.nl .air-player .air-pause{min-width:76px}
+}
+.nl .air-player summary{color:#f5f0ff;min-height:42px;padding:10px 0}
+.nl .air-player .air-transport{display:flex;gap:clamp(14px,5vw,34px);align-items:center;justify-content:center;margin:12px 0}
+.nl .air-player .air-transport button{border-radius:50%;background:#ffffff20;color:white;min-width:54px;width:54px;height:54px;padding:0}
+.nl .air-player .air-transport .air-pause{width:86px;height:86px;background:#9df8e0;color:#132c38;box-shadow:0 0 32px #7cf4ee33}
+.nl .air-player .air-next{color:#c8bfed;font-size:14px;line-height:1.45}

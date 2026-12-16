@@ -8,8 +8,8 @@ import { dayKey } from '@/server/listen-discovery-policy';
 import { topics, discoveryLanguages } from '@/lib/listen-discovery';
 
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
-export const GET=healthRoute('GET /api/listen/discovery',async (_req:Request)=>{
-  try{return reply(await discoveryData((await requireUser()).id,true));}catch(e){return jsonError(e);}
+export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
+  try{const {id}=await requireUser();return reply({...await discoveryData(id,true),owner:id});}catch(e){return jsonError(e);}
 });
 const action=z.union([
   z.object({action:z.literal('preferences'),interests:z.array(z.string().refine(v=>topics.some(t=>t.id===v))).min(1).max(topics.length),language:z.enum(discoveryLanguages)}),

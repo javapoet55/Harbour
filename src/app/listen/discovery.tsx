@@ -1,4 +1,5 @@
 'use client';
+import { RadioCard } from './radio';
 import type { Reader } from '@/lib/use-reader';
 import { Bookmark, ExternalLink, SlidersHorizontal, RefreshCw } from 'lucide-react';
 import { discoveryFilters, browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from '@/lib/listen-discovery';
@@ -15,6 +16,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
   const s=useDiscovery(load,request);
   const rows=library?s.data?.saved??[]:s.items;
   return <section className="nd">
+    {!library&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
     <div className="nd-top">
       <div><h2>{library?'Saved for later':'Your daily picks'}</h2>
         <p>{library?'Original links': 'Up to 10 per topic · Opens on the publisher’s site'}</p></div>
@@ -36,6 +38,8 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       {s.filter!=='Saved'&&<><div className="nd-options">{s.followed.map(t=><button key={t.id} aria-pressed={t===s.current} onClick={()=>s.select(t.id)}>{t.label}</button>)}</div>
       <p>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</p></>}
     </>}
+    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
+    {!library&&<div className="nr-note"><span><strong>Premium AI Podcast</strong> · GPT script + AI voices</span><strong className="nr-soon">Coming soon</strong></div>}
     {s.data&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.empty}</p>}
     {!library&&s.filter!=='Saved'&&s.filter!=='Trending'&&s.current&&s.data&&!rows.length&&<div className="nd-options">
       {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}
