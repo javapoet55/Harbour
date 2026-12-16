@@ -454,3 +454,14 @@
 .nl .nd p,.nl .nd-card p{color:#ccc6e5}
 .nl .nd{background:#18152c;padding:16px;border-radius:20px}
 }
+
+.nd-filters,.nd-labels{display:flex;flex-wrap:wrap;gap:6px}
+.nd-filters{border-bottom:1px solid #988db755;padding-bottom:8px}
+.nl .nd .nd-filters button{background:transparent;color:inherit;border-radius:0;border-bottom:3px solid transparent;padding:0 10px}
+.nl .nd .nd-filters button[aria-pressed=true]{border-color:#7653ff;color:#5032b2}
+.nd-labels{margin:8px 0 10px}
+.nd-labels span{font-size:13px;font-weight:650;line-height:1.4;background:#eeeaff;color:#37216e;border-radius:20px;padding:4px 10px}
+@media(prefers-color-scheme:dark){
+  .nl .nd .nd-filters button[aria-pressed=true]{color:#d8ceff;border-color:#b4a3ff}
+  .nd-labels span{background:#443974;color:#faf8ff}
+}

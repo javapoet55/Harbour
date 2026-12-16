@@ -13,9 +13,11 @@ export const topics = [
   {id:'startups',label:'Entrepreneurship',icon:'🚀',domains:['techcrunch.com','inc.com','hbr.org','youtube.com','podcasts.apple.com','open.spotify.com']},
 ] as const;
 export const discoveryLanguages = ['Any language','English','Spanish','Tamil','Hindi'] as const;
-export type DiscoveryItem = {id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string};
+export type DiscoveryItem = {id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string;
+  durationMinutes?:number; official?:boolean; significant?:boolean; quality?:number; editorPick?:boolean;
+};
 export type DiscoveryFeed = {category:string;day:string|null;status:string;items:DiscoveryItem[]};
-export type DiscoveryData = {interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
+export type DiscoveryData = {trending?:string[];interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
 export type ListenTab = 'Discover'|'My Library'|'Create';
 export const listenTabs: ListenTab[] = ['Discover','My Library','Create'];
 export const openLabel = (item:DiscoveryItem) => item.kind==='audio'?'Open podcast':item.kind==='video'?'Open video':'Read article';
@@ -24,4 +26,31 @@ export function browseSources(topic:string,language:string){
   const query=encodeURIComponent(topic+' news podcast'+(language==='Any language'?'':' '+language));
   return [{name:'Search Spotify',url:'https://open.spotify.com/search/'+query},
     {name:'Search YouTube',url:'https://www.youtube.com/results?search_query='+query}];
+}
+
+export const discoveryFilters = ['For You','Trending','Latest','Listen Only','Saved'] as const;
+export type DiscoveryFilter = typeof discoveryFilters[number];
+
+export function filterPicks(filter:DiscoveryFilter, items:DiscoveryItem[], saved:DiscoveryItem[], trending:string[]) {
+  switch(filter) {
+    case 'Saved': return saved;
+    case 'Listen Only': return items.filter(i=>i.kind!=='article');
+    case 'Latest': return [...items].sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt));
+    case 'Trending': {
+      const rank = new Map(trending.map((id,index)=>[id,index]));
+      return items.filter(i=>rank.has(i.id)).sort((a,b)=>rank.get(a.id)!-rank.get(b.id)!);
+    }
+    default: return items;
+  }
+}
+
+export function pickLabels(item:DiscoveryItem, trending:string[], today=new Date().toISOString().slice(0,10)) {
+  const labels:string[]=[];
+  if(trending.includes(item.id)) labels.push('🔥 Trending');
+  if(item.significant && item.publishedAt===today) labels.push('⚡ Breaking');
+  if(item.kind==='audio') labels.push('🎧 Audio');
+  if(item.official) labels.push('✓ Official');
+  if(item.editorPick) labels.push('⭐ Editor’s Pick');
+  if(item.kind!=='article' && item.durationMinutes) labels.push('🕒 '+item.durationMinutes+' min');
+  return labels;
 }

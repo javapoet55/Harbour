@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
 export const dayKey = (date = new Date()) => date.toISOString().slice(0,10);
+  const best=edition.filter(i=>(i.quality??0)>=4)
+    .sort((a,b)=>b.quality!-a.quality!||b.publishedAt.localeCompare(a.publishedAt))[0];
+  if(best) best.editorPick=true;
+  return edition;
 export const previousDay = (days:number, now = new Date()) => dayKey(new Date(now.getTime()-days*86400000));
 export function canonicalUrl(raw:string, domains:readonly string[]) {
   try {
@@ -11,7 +15,13 @@ export function canonicalUrl(raw:string, domains:readonly string[]) {
     return url.href;
   } catch { return null; }
 }
-const input = z.object({title:z.string().trim().min(1).max(240),publisher:z.string().trim().min(1).max(100),url:z.string(),language:z.enum(['English','Spanish','Tamil','Hindi','Other']),publishedAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)});
+// Missing or malformed enrichment should never discard a valid link.
+const input = z.object({
+  durationMinutes:z.number().int().min(1).max(1440).optional().catch(undefined),
+  quality:z.number().int().min(1).max(5).optional().catch(undefined),
+  significant:z.boolean().optional().catch(undefined),
+  official:z.boolean().optional().catch(undefined),
+  title:z.string().trim().min(1).max(240),publisher:z.string().trim().min(1).max(100),url:z.string(),language:z.enum(['English','Spanish','Tamil','Hindi','Other']),publishedAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)});
 export function curate(raw:unknown, sources:string[], topic:typeof topics[number], now=new Date()):DiscoveryItem[] {
   if(!Array.isArray(raw)) return [];
   const allowed = new Set(sources.map(url=>canonicalUrl(url,topic.domains)));
@@ -27,8 +37,28 @@ export function curate(raw:unknown, sources:string[], topic:typeof topics[number
     else if(u.hostname==='youtube.com'||u.hostname.endsWith('.youtube.com')) {if(u.pathname!=='/watch'||!u.searchParams.get('v')) continue;kind='video';}
     else if(/\/(audio|podcasts?|episodes)\//i.test(u.pathname)) kind='audio';
     else if(u.pathname==='/' || u.pathname.split('/').filter(Boolean).length<2) continue;
+    if(kind==='article') delete item.durationMinutes;
+    // Platform pages and third-party reporting cannot confirm first-party authorship.
+    item.official=!!item.official && /^(www\.)?(openai\.com|nasa\.gov|nih\.gov|who\.int)$/.test(u.hostname);
     seen.add(url);result.push({...item,url,kind,category:topic.id,id:createHash('sha256').update(url).digest('hex')});
   }
-  return result.sort((a,b)=>Number(a.kind==='article')-Number(b.kind==='article')||b.publishedAt.localeCompare(a.publishedAt)).slice(0,10);
+  const edition=result.sort((a,b)=>Number(a.kind==='article')-Number(b.kind==='article')||b.publishedAt.localeCompare(a.publishedAt)).slice(0,10);
 }
 export const isConflict=(e:unknown,code:string)=>typeof e==='object'&&e!==null&&'code' in e&&e.code===code;
+
+// Compare distinct visitors in adjacent six-hour windows. Never send identities or counts to clients.
+export function risingLinks(rows:{itemId:string;userId:string;createdAt:Date}[],now:number){
+  const windows=new Map<string,{recent:Set<string>;prior:Set<string>}>();
+  const period=6*3600000;
+  for(const row of rows){
+    const age=now-row.createdAt.getTime();
+    if(age<0||age>=2*period) continue;
+    const group=windows.get(row.itemId)??{recent:new Set<string>(),prior:new Set<string>()};
+    (age<period?group.recent:group.prior).add(row.userId);
+    windows.set(row.itemId,group);
+  }
+  return Array.from(windows,([id,w])=>({id,count:w.recent.size,growth:w.recent.size-w.prior.size}))
+    .filter(r=>r.count>=3&&r.growth>=2)
+    .sort((a,b)=>b.growth-a.growth||b.count-a.count||a.id.localeCompare(b.id))
+    .map(row=>row.id);
+}

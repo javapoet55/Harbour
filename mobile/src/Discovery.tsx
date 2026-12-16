@@ -1,6 +1,6 @@
 import { Alert, Linking, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { getApi } from './api';
-import { browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
+import { discoveryFilters, browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
 import { useDiscovery } from './use-discovery';
 
 const path='/api/listen/discovery';
@@ -32,17 +32,22 @@ export function Discovery({library=false}:{library?:boolean}){
       <Chip label="Save interests" active disabled={s.busy||!s.interests.length} press={s.apply}/>
     </>}
     {!library&&s.data&&<>
-      <View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
-      <Text style={{color}}>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text>
+      <View style={styles.row}>{discoveryFilters.map(filter=><Chip key={filter} label={filter} active={s.filter===filter} press={()=>s.setFilter(filter)}/>)}</View>
+      {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
+      <Text style={{color}}>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text></>}
     </>}
-    {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.feed?.items.length?'No matches. Change language in Interests.':'No recent picks yet. Try another topic or come back later.'}</Text>}
-    {!library&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
+    {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.empty}</Text>}
+    {!library&&s.filter!=='Saved'&&s.filter!=='Trending'&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
       {browseSources(s.current.label,s.data.language).map(source=><Chip key={source.name} label={source.name+' ↗'} press={()=>{void Linking.openURL(source.url).catch(()=>Alert.alert('Unable to open publisher'));}}/>)}
     </View>}
     {rows.map((item,i)=>{
       const hero=i===0&&!library;
       return <View key={item.id} style={[styles.panel,{backgroundColor:hero?'#32216d':dark?'#292342':'#f3efff'}]}>
         <Text style={{color:hero?'#e3deff':color}}>{item.publisher} · {item.publishedAt} · {item.language}</Text>
+        {!!s.labels(item).length&&<View style={styles.row}>{s.labels(item).map(label=>
+          <View key={label} style={{backgroundColor:'#ede9ff',paddingHorizontal:10,paddingVertical:5,borderRadius:16}}>
+            <Text style={{color:'#37216e',fontWeight:'600',fontSize:13}}>{label}</Text>
+          </View>)}</View>}
         <Text style={{fontSize:hero?22:18,fontWeight:'700',color:hero?'white':color}}>{item.title}</Text>
         <View style={styles.row}>
           <Chip label={openLabel(item)+' ↗'} press={()=>{

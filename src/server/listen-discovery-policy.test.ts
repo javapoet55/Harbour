@@ -1,6 +1,6 @@
 import { expect,it } from 'vitest';
-import { curate,canonicalUrl } from './listen-discovery-policy';
-import { topics } from '@/lib/listen-discovery';
+import { risingLinks,curate,canonicalUrl } from './listen-discovery-policy';
+import { filterPicks,pickLabels,topics } from '@/lib/listen-discovery';
 const url='https://open.spotify.com/episode/abcdef';
 const item={url,title:'AI news',publisher:'Example',language:'English',publishedAt:'2026-12-15'};
 const now=new Date('2026-12-15T05:00Z');
@@ -57,4 +57,31 @@ it('stores source-backed picks and caps provider calls',async()=>{
   expect(await refreshDiscovery()).toEqual({status:'SUCCESS',count:1});
   expect(fixtures.fetch).toHaveBeenCalledTimes(1);
   expect(fixtures.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({searchCalls:1,inputTokens:200,outputTokens:30})}));
+});
+
+it('compares unique opens, excludes old activity and ranks growth',()=>{
+  const rows=(itemId:string,hours:number,users:string)=>users.split('').map(userId=>({
+    itemId,userId,createdAt:new Date(now.getTime()-hours*3600000)
+  }));
+  expect(risingLinks([...rows('a',1,'abc'),...rows('a',8,'ab'),...rows('b',2,'aaa'),
+    ...rows('c',4,'abc'),...rows('d',1,'abcd'),...rows('d',14,'abc')],now.getTime())).toEqual(['d','c']);
+});
+it('keeps saved links across topics and does not reorder the original feed',()=>{
+  const audio=curate([item],[url],topics[0],now)[0];
+  const article={...audio,id:'article',kind:'article' as const,publishedAt:'2026-12-16'};
+  const video={...audio,id:'video',kind:'video' as const};
+  const picks=[audio,video,article];
+  expect(filterPicks('Latest',picks,[],[])[0]).toEqual(article);
+  expect(filterPicks('Listen Only',picks,[],[])).toEqual([audio,video]);
+  expect(filterPicks('Trending',picks,[],['article','video'])).toEqual([article,video]);
+  expect(filterPicks('Saved',[],[audio],[])).toEqual([audio]);
+  expect(filterPicks('For You',picks,[],[])).toEqual([audio,video,article]);
+});
+it('gates badge claims, expires breaking and only selects one editorial pick',()=>{
+  const original='https://openai.com/index/announcement';
+  const picks=curate([{...item,official:true,durationMinutes:8,quality:4},
+    {...item,url:original,official:true,quality:5,durationMinutes:99,significant:true}],[url,original],topics[0],now);
+  expect(pickLabels(picks[0],[picks[0].id])).toEqual(['🔥 Trending','🎧 Audio','🕒 8 min']);
+  expect(pickLabels(picks[1],[],'2026-12-15')).toEqual(['⚡ Breaking','✓ Official','⭐ Editor’s Pick']);
+  expect(pickLabels(picks[1],[],'2026-12-16')).not.toContain('⚡ Breaking');
 });
