@@ -6,6 +6,7 @@ import { jsonError } from '@/lib/http';
 import { profile, lens } from '@/server/radio-profile';
 import { answer, history, changes, meetingMatches, reminder } from '@/server/radio-tools';
 import { takeAiQuota, refundAiQuota } from '@/server/ai-quota';
+import { catalog } from '@/lib/listen-discovery';
 import { discoveryData } from '@/server/listen-discovery';
 import { sameStory, publisher } from '@/server/listen-ranking';
 import { dayKey } from '@/server/listen-discovery-policy';
@@ -80,7 +81,7 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
     if (a.action === 'saveStation') return await put('station', a.name, { profile: a.profile });
     if (a.action === 'schedule') return reply({ task: reminder(a.routine, a.time, user.timeZone) });
     const data = await discoveryData(userId);
-    const items = data.feeds.flatMap((f) => f.items).filter((i) => i.kind === 'article');
+    const items = data.feeds.flatMap(catalog).filter((i) => i.kind === 'article');
     if (a.action === 'calendar') {
       const now = new Date();
       const events = await prisma.calendarEvent.findMany({
@@ -103,7 +104,7 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
       if (!prior.length) return reply({ error: 'Yesterday’s edition is unavailable.' }, 404);
       const current = data.feeds
         .filter((f) => f.day === today && prior.some((i) => i.category === f.category))
-        .flatMap((f) => f.items)
+        .flatMap((f) => f.items.filter((i) => !f.editionIds || f.editionIds.includes(i.id)))
         .filter((i) => i.kind === 'article');
       return reply({ changes: changes(current, prior) });
     }

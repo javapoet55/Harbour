@@ -19,9 +19,9 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
     {!library&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
     <div className="nd-top">
       <div><h2>{library?'Saved for later':'Your daily picks'}</h2>
-        <p>{library?'Original links': 'Up to 10 per topic · Opens on the publisher’s site'}</p></div>
+        <p>{library?'Original links': 'Last 72 hours · Up to 10 per topic'}</p></div>
       {!library&&s.data&&<button onClick={()=>s.edit(!s.editing)} aria-expanded={s.editing}><SlidersHorizontal size={17}/>Interests</button>}
-      <button aria-label="Refresh picks" disabled={s.busy} onClick={s.reload}><RefreshCw size={17}/></button>
+      <button aria-label="Refresh picks" disabled={s.busy} onClick={()=>s.reload(library)}><RefreshCw size={17}/></button>
     </div>
     {s.error&&<p role="alert">{s.error}</p>}
     {!s.data&&!s.error&&<p role="status">Loading picks…</p>}
@@ -38,10 +38,11 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       {s.filter!=='Saved'&&<><div className="nd-options">{s.followed.map(t=><button key={t.id} aria-pressed={t===s.current} onClick={()=>s.select(t.id)}>{t.label}</button>)}</div>
       <p>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</p></>}
     </>}
+    {s.status&&<p role="status">{s.status}</p>}
+    {!library&&s.fallbackNote&&<p role="status">{s.fallbackNote}</p>}
     <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
-    {!library&&<div className="nr-note"><span><strong>Premium AI Podcast</strong> · GPT script + AI voices</span><strong className="nr-soon">Coming soon</strong></div>}
     {s.data&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.empty}</p>}
-    {!library&&s.filter!=='Saved'&&s.filter!=='Trending'&&s.current&&s.data&&!rows.length&&<div className="nd-options">
+    {!library&&s.filter!=='Saved'&&s.current&&s.data&&!rows.length&&<div className="nd-options">
       {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}
     </div>}
     {rows.map((item,i)=><div className="nd-card" key={item.id}>
@@ -57,5 +58,6 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       </div>
       <button aria-label={(s.saved(item)?'Remove ':'Save ')+item.title} aria-pressed={s.saved(item)} disabled={s.busy} onClick={()=>s.save(item)}><Bookmark size={20} fill={s.saved(item)?'currentColor':'none'}/></button>
     </div>)}
+    {!library&&<div className="nr-note"><span><strong>Premium AI Podcast</strong> · GPT script + AI voices</span><strong className="nr-soon">Coming soon</strong></div>}
   </section>;
 }

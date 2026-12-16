@@ -60,7 +60,7 @@ export function affinity(item:Pick,history?:History){
   return Math.max(0,Math.min(100,value)-(history.opened.has(item.id)?40:0));
 }
 
-export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History){
+export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'latest'|'trending'='ranked'){
   const scored=items.flatMap(item=>{
     const fresh=freshness(item,now);
     if(!fresh)return [];
@@ -71,8 +71,16 @@ export function rank(items:Pick[],config:Ranking,now:number,trending:string[],hi
       (item.significant?100:0)*config.significance+
       (item.kind==='audio'?100:item.kind==='video'?70:0)*config.audio+
       affinity(item,history)*config.personalization;
-    return [{item,score,fresh}];
-  }).sort((a,b)=>b.score-a.score||b.fresh-a.fresh||a.item.id.localeCompare(b.item.id));
+    const published=Date.parse(item.publishedTime??item.publishedAt);
+    return [{item,score,fresh,published,index}];
+  }).sort((a,b)=>{
+    if(order==='latest' && a.published!==b.published)return b.published-a.published;
+    if(order==='trending' && a.index!==b.index)return a.index-b.index;
+    // Keep the configured score within each rolling 24-hour band.
+    const band=(time:number)=>Math.floor((now-time)/86400000);
+    return band(a.published)-band(b.published)||b.score-a.score||b.fresh-a.fresh||
+      b.published-a.published||a.item.id.localeCompare(b.item.id);
+  });
   const result:Pick[]=[],counts=new Map<string,number>();
   for(const {item} of scored){
     const key=publisher(item),count=counts.get(key)??0;
