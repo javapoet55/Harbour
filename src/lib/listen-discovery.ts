@@ -20,6 +20,8 @@ export type DiscoveryItem = {id:string;category:string;title:string;publisher:st
 export type DiscoveryFeed = {category:string;day:string|null;status:string;items:DiscoveryItem[];
   views?:Partial<Record<DiscoveryFilter,DiscoveryItem[]>>;
   editionIds?:string[];
+  windowHour?:number;
+  updatedAt?:string;
 };
 export function catalog(feed:DiscoveryFeed) {
   const rows=[...feed.items,...Object.values(feed.views??{}).flat()];

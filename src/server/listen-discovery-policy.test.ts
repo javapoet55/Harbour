@@ -22,8 +22,8 @@ it('caps editions and labels video separately',()=>{
 });
 
 import { afterEach,vi } from 'vitest';
-import { refreshDiscovery, requestFor } from './listen-discovery';
-const fixtures=vi.hoisted(()=>({fetch:vi.fn(),findMany:vi.fn(),create:vi.fn(),update:vi.fn()}));
+import { discoveryWindow, refreshDiscovery, requestFor } from './listen-discovery';
+const fixtures=vi.hoisted(()=>({fetch:vi.fn(),findMany:vi.fn(),updateMany:vi.fn(),create:vi.fn(),update:vi.fn()}));
 vi.mock('./health/telemetry',()=>({observedFetch:fixtures.fetch}));
 vi.mock('./db',()=>({prisma:{listenDiscoveryRun:fixtures,listenDiscoveryLaunch:{deleteMany:vi.fn()}}}));
 afterEach(()=>{vi.unstubAllEnvs();vi.resetAllMocks();});
@@ -163,13 +163,55 @@ it('selects latest, trending, podcasts and language before publisher caps',()=>{
   const tamil=dailyFeed('ai',runs,'Tamil',{...defaults,publisherLimit:1},+now,[]);
   expect(tamil.views?.['For You']?.map(i=>i.id)).toEqual(['audio']);
 });
-it('manual refresh only claims the requested missing topic and never reissues a daily search',async()=>{
+it('manual refresh only claims the requested missing topic and never repeats a search within a window',async()=>{
   production();
   fixtures.findMany.mockResolvedValue([{category:'business',status:'SUCCESS'}]);
   expect(await refreshDiscovery('business')).toEqual({status:'done'});
   expect(fixtures.fetch).not.toHaveBeenCalled();
   fixtures.create.mockRejectedValue({code:'P2002'});
   expect(await refreshDiscovery('world')).toEqual({status:'claimed'});
-  expect(fixtures.create).toHaveBeenCalledWith({data:{category:'world',day:expect.any(String)}});
+  expect(fixtures.create).toHaveBeenCalledWith({data:{category:'world',day:expect.any(String),windowHour:expect.any(Number)}});
   expect(fixtures.fetch).not.toHaveBeenCalled();
+});
+
+it('uses four UTC windows and rolls over at midnight',()=>{
+  for(const hour of [0,5,6,11,12,17,18,23]){
+    const date=new Date(Date.UTC(2026,11,16,hour,59,59));
+    expect(discoveryWindow(date)).toEqual({day:'2026-12-16',windowHour:hour-hour%6});
+  }
+  expect(discoveryWindow(new Date('2026-12-17T00:00:00Z'))).toEqual({day:'2026-12-17',windowHour:0});
+});
+it('schedules all twelve categories once per window even when manual refresh races the worker',async()=>{
+  production();
+  vi.useFakeTimers({toFake:['Date']});
+  const claims=new Set<string>();
+  fixtures.findMany.mockImplementation(({where})=>topics.filter(t=>claims.has(where.day+':'+where.windowHour+':'+t.id)).map(t=>({category:t.id})));
+  fixtures.create.mockImplementation(({data})=>{
+    const id=data.day+':'+data.windowHour+':'+data.category;
+    if(claims.has(id))throw {code:'P2002'};
+    claims.add(id);
+    return {id};
+  });
+  fixtures.fetch.mockImplementation(async()=>Response.json({output:[]}));
+  try{
+    for(const hour of [0,6,12,18]){
+      vi.setSystemTime(new Date(Date.UTC(2026,11,16,hour)));
+      await Promise.all([refreshDiscovery(),refreshDiscovery(topics[0].id)]);
+      for(let i=1;i<topics.length;i++)await refreshDiscovery();
+      expect(await refreshDiscovery()).toEqual({status:'done'});
+      expect(await refreshDiscovery('business')).toEqual({status:'done'});
+      for(const t of topics)expect(claims.has('2026-12-16:'+hour+':'+t.id)).toBe(true);
+    }
+    expect(fixtures.fetch).toHaveBeenCalledTimes(48);
+  }finally{vi.useRealTimers();}
+});
+it('keeps earlier stories from today, preferring updated metadata for repeated URLs',()=>{
+  const runs=[{day:'2026-12-15',category:'ai',windowHour:6,completedAt:new Date('2026-12-15T06:10Z'),
+    items:JSON.stringify([{...sample,title:'Updated title'}])},
+    {day:'2026-12-15',category:'ai',windowHour:0,items:JSON.stringify([sample,{...sample,id:'two',title:'Other news'}])}];
+  const feed=dailyFeed('ai',runs,'Any language',defaults,Date.parse('2026-12-15T09:00Z'),[]);
+  expect(feed.editionIds).toEqual(['one','two']);
+  expect(feed.items.find(i=>i.id==='one')?.title).toBe('Updated title');
+  expect(feed.updatedAt).toBe('2026-12-15T06:10:00.000Z');
+  expect(feed.windowHour).toBe(6);
 });

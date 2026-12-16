@@ -36,7 +36,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         {discoveryFilters.map(filter=><button key={filter} aria-pressed={s.filter===filter} onClick={()=>s.setFilter(filter)}>{filter}</button>)}
       </div>
       {s.filter!=='Saved'&&<><div className="nd-options">{s.followed.map(t=><button key={t.id} aria-pressed={t===s.current} onClick={()=>s.select(t.id)}>{t.label}</button>)}</div>
-      <p>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</p></>}
+      <p>{s.edition?s.edition+' · ':''}{s.data.language}</p></>}
     </>}
     {s.status&&<p role="status">{s.status}</p>}
     {!library&&s.fallbackNote&&<p role="status">{s.fallbackNote}</p>}

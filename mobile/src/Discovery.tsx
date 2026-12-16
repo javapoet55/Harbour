@@ -39,7 +39,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
     {!library&&s.data&&<>
       <View style={styles.row}>{discoveryFilters.map(filter=><Chip key={filter} label={filter} active={s.filter===filter} press={()=>s.setFilter(filter)}/>)}</View>
       {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
-      <Text style={{color}}>{s.feed?.day?'Last 72 hours · Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text></>}
+      <Text style={{color}}>{s.edition?'Last 72 hours · '+s.edition+' · ':''}{s.data.language}</Text></>}
     </>}
     <Text style={{color}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
     {!library&&!!s.fallbackNote&&<Text style={{color}}>{s.fallbackNote}</Text>}

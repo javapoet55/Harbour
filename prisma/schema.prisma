@@ -1199,7 +1199,8 @@ model ListenDiscoveryRun {
   searchCostUsd Float?
   createdAt DateTime @default(now())
   completedAt DateTime?
-  @@unique([day, category])
+  windowHour Int @default(0)
+  @@unique([day, category, windowHour])
   @@index([category, day])
   @@index([createdAt])
 }

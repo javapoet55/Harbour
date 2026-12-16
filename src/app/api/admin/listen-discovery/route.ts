@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     if (!range) return invalidRange();
     const where = { createdAt: { gte: range.fromDate, lte: adminRangeEnd(range) } };
     const [runs,opens,users,saves]=await Promise.all([
-      prisma.listenDiscoveryRun.findMany({where,orderBy:{day:'desc'},select:{category:true,day:true,status:true,itemCount:true,searchCalls:true,tokenCostUsd:true,searchCostUsd:true}}),
+      prisma.listenDiscoveryRun.findMany({where,orderBy:[{day:'desc'},{windowHour:'desc'}],select:{category:true,day:true,status:true,itemCount:true,searchCalls:true,tokenCostUsd:true,searchCostUsd:true}}),
       prisma.listenDiscoveryLaunch.groupBy({where,by:['category'],_count:{_all:true}}),
       prisma.listenDiscoveryLaunch.groupBy({where,by:['userId']}),
       prisma.listenDiscoverySaved.count({where})
