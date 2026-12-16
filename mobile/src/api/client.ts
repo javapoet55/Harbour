@@ -151,7 +151,7 @@ export function createApiClient(options: ApiClientOptions) {
       // The bytes actually leaving the phone, in the Metro terminal. Redacted from the SAME string
       // that fetch receives, so what is printed still reflects the real serialisation (a `+` that
       // survived, a field name that did not) rather than a second, possibly divergent, stringify.
-      const logged = serializedBody === undefined || path.startsWith('/api/execute-email') ? '' : ` ${redactSecrets(serializedBody)}`;
+      const logged = serializedBody === undefined || path.startsWith('/api/listen') || path.startsWith('/api/execute-email') ? '' : ` ${redactSecrets(serializedBody)}`;
       console.log(`[api] -> ${method} ${url}${logged}`);
     }
 

@@ -1,3 +1,6 @@
+import { Stations } from './radio-actions';
+import { StudioPanel, send } from './Studio';
+import { runtime } from './radio-plan';
 import { useState } from 'react';
 import { Text, View, Pressable, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -31,8 +34,9 @@ function Action({
   );
 }
 export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader: Reader; tune: () => void }) {
-  const s = useRadio(data, reader, Storage),
+  const s = useRadio(data, reader, Storage, send),
     [open, setOpen] = useState(false);
+  const lang = s.studio.profile?.language ?? data.language;
   if (reader.station) return null;
   return (
     <LinearGradient
@@ -61,16 +65,16 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         </View>
       </View>
       <Text accessibilityRole="header" style={[css.white, { fontSize: 30, fontWeight: '800' }]}>
-        Your daily mix
+        {s.title}
       </Text>
       <Text style={css.light}>
         {s.items.length
           ? s.items.length +
             (s.items.length === 1 ? ' story' : ' stories') +
             ' · ' +
-            styles[s.format] +
+            (s.studio.minutes && s.format === 'article' ? 'Excerpts' : styles[s.format]) +
             ' · ' +
-            (data.language === 'Any language' ? 'Original languages' : data.language)
+            (lang === 'Any language' ? 'Original languages' : lang)
           : 'No matching articles yet. Try more topics or another language.'}
       </Text>
       <View style={css.row}>
@@ -79,18 +83,29 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         )}
         <Action title="Interests" press={tune} />
       </View>
+      <StudioPanel s={s.studio} summary={s.summary} matched={s.matched} />
+      <Stations s={s} />
       <View style={css.row}>
         {formats.map((f) => (
-          <Action key={f} title={styles[f]} selected={f === s.format} press={() => s.tune(s.count, f)} />
+          <Action
+            key={f}
+            title={s.studio.minutes && f === 'article' ? 'Excerpts' : styles[f]}
+            selected={f === s.format}
+            press={() => s.tune(s.count, f)}
+          />
         ))}
       </View>
-      <Text style={css.light}>{hints[s.format]}</Text>
-      <View style={css.row}>
-        <Text style={css.white}>Stories per mix</Text>
-        {counts.map((n) => (
-          <Action key={n} title={String(n)} selected={s.count === n} press={() => s.tune(n, s.format)} />
-        ))}
-      </View>
+      <Text style={css.light}>
+        {s.studio.minutes && s.format === 'article' ? 'Your device reads timed excerpts.' : hints[s.format]}
+      </Text>
+      {!s.studio.minutes && !s.studio.profile?.limit && (
+        <View style={css.row}>
+          <Text style={css.white}>Stories per mix</Text>
+          {counts.map((n) => (
+            <Action key={n} title={String(n)} selected={s.count === n} press={() => s.tune(n, s.format)} />
+          ))}
+        </View>
+      )}
       {!!s.items.length && (
         <>
           <Pressable
@@ -114,6 +129,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
               >
                 <Text style={css.light}>
                   {i + 1} · {topicName(item.category)} · {item.publisher} · {item.language}
+                  {s.plan[i] ? ' · ~' + runtime(s.plan[i].seconds) : ''}
                 </Text>
                 <Text style={[css.white, { fontSize: 17, fontWeight: '700' }]}>{item.title}</Text>
               </Pressable>
@@ -129,10 +145,15 @@ export function RadioControls({ reader: r }: { reader: Reader }) {
     [open, setOpen] = useState(false);
   return (
     <>
+      {s.budget && (
+        <Text style={css.white}>
+          {s.budget.minutes} min · Ends by {new Date(s.budget.end).toLocaleTimeString()}
+        </Text>
+      )}
       <View style={css.row}>
         <Action title="Previous" disabled={!s.index} press={() => r.jump(s.index - 1)} />
         <Action title={s.index === s.items.length - 1 ? 'Finish' : 'Next story'} selected press={r.next} />
-        <Action title="Lineup" press={() => setOpen(!open)} />
+        {s.mode !== 'Driving' && <Action title="Lineup" press={() => setOpen(!open)} />}
       </View>
       {open &&
         s.items.map((item, i) => (

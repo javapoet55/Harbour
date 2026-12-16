@@ -1,3 +1,5 @@
+import {StoryActions} from './radio-actions';
+import type {Lens} from './radio-plan';
 import {RadioControls} from './Radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { Text,View,Pressable,Linking,Alert,StyleSheet,ScrollView } from 'react-native';
@@ -10,8 +12,8 @@ import { endpoint,language,rates,splitText,type Reader,type Mode,type Source } f
 
 type Voice={id:string;lang:string;name:string};
 const speech=requireOptionalNativeModule<{voices:()=>Promise<Voice[]>;render:(text:string,voice:string)=>Promise<string>}>('NexdoReader');
-export function loadReading(id:string,mode:Mode){
-  return getApi().post<Source>(endpoint,{id,mode},{timeoutMs:50000});
+export function loadReading(id:string,mode:Mode,lens?:Lens){
+  return getApi().post<Source>(endpoint,{id,mode,lens},{timeoutMs:50000});
 }
 function Button({label,press,active=false}:{label:string;press:()=>void;active?:boolean}){
   return <Pressable accessibilityRole="button" style={[styles.button,active&&{backgroundColor:'#6044c5',minHeight:54,paddingHorizontal:19}]} onPress={press}>
@@ -31,7 +33,7 @@ function Narrator({reader:r}:{reader:Reader}){
   useEffect(()=>{
     let live=true;
     if(!speech){report('Install the latest NexDo build for device narration.');return;}
-    Promise.all([speech.voices(),Storage.getItem(voiceKey),Storage.getItem(r.key)]).then(([all,preferred,last])=>{
+    Promise.all([speech.voices(),Storage.getItem(voiceKey),r.station?.budget?Promise.resolve(null):Storage.getItem(r.key)]).then(([all,preferred,last])=>{
       if(!live)return;
       const matching=all.filter(v=>!language(item)||v.lang.toLowerCase().split(/[-_]/)[0]===language(item));
       if(!matching.length){report('Download a matching offline voice in device settings.');return;}
@@ -40,7 +42,7 @@ function Narrator({reader:r}:{reader:Reader}){
       list(matching);select(matching.find(v=>v.id===preferred)?.id??matching[0].id);
     }).catch(()=>{if(live)report('Unable to access downloaded voices. Check device settings.');});
     return ()=>{live=false;};
-  },[r.key,item,voiceKey,parts]);
+  },[r.key,item,voiceKey,parts,r.station?.budget]);
   useEffect(()=>{
     if(!voice||!speech)return;
     let live=true,file='';
@@ -54,19 +56,19 @@ function Narrator({reader:r}:{reader:Reader}){
   },[voice,at,parts,preview,generation]);
   function go(index:number){
     position.current=0;setUri('');sample(false);seek(index);
-    void Storage.setItem(r.key,index+':0').catch(()=>{});
+    if(!r.station?.budget)void Storage.setItem(r.key,index+':0').catch(()=>{});
   }
   return <>
     {error?<Text style={styles.white}>{error}</Text>:!uri?<Text style={styles.white}>Preparing device audio…</Text>:
       <Section key={uri} uri={uri} title={item.title} rate={rate} resume={preview?0:position.current}
-        save={time=>{if(!preview){position.current=time;void Storage.setItem(r.key,at+':'+time).catch(()=>{});}}}
+        save={time=>{if(!preview){position.current=time;if(!r.station?.budget)void Storage.setItem(r.key,at+':'+time).catch(()=>{});}}}
         done={()=>{
           if(preview){setUri('');sample(false);}
           else if(at+1<parts.length)go(at+1);
           else{void Storage.removeItem(r.key).catch(()=>{});r.next();}
         }}/>}
     {r.station&&<RadioControls reader={r}/>}
-    {!!voice&&r.station&&<Button label={'Voice & speed · '+rate+'× '+(settings?'−':'+')} press={()=>expand(!settings)}/>}
+    {!!voice&&r.station&&r.station.mode!=='Driving'&&<Button label={'Voice & speed · '+rate+'× '+(settings?'−':'+')} press={()=>expand(!settings)}/>}
     {!!voice&&(!r.station||settings)&&<>
       {parts.length>1&&<Text style={styles.white}>Section {at+1} of {parts.length}</Text>}
       <View style={styles.row}>
@@ -121,16 +123,17 @@ function Section({uri,title,rate,resume,save,done}:{uri:string;title:string;rate
 export function ReaderPanel({reader:r}:{reader:Reader}){
   useEffect(()=>()=>{void setAudioModeAsync({shouldPlayInBackground:false}).catch(()=>{});},[]);
   return <>
-    {(!!r.active||r.queue.length>0)&&<View style={styles.panel}>
+    {(!!r.active||r.queue.length>0)&&<View style={[styles.panel,r.station?.mode==='Driving'&&{backgroundColor:'#090e1d'},r.station?.mode==='Workout'&&{backgroundColor:'#103c42'}]}>
       {r.station&&<>
-        <Text style={{color:'#a5f8df',fontWeight:'800',letterSpacing:1}}>MY AI RADIO · {r.station.index+1} / {r.station.items.length}</Text>
+        <Text style={{color:'#a5f8df',fontWeight:'800',letterSpacing:1}}>MY AI RADIO · {r.station.mode} · {r.station.index+1} / {r.station.items.length}</Text>
         <View style={{flexDirection:'row',gap:4}}>{r.station.items.map((v,i)=><View key={v.id} style={{height:4,flex:1,borderRadius:3,backgroundColor:i<=r.station!.index?'#a5f8df':'#ffffff30'}}/>)}</View>
         {!!r.notice&&<Text style={styles.white}>{r.notice}</Text>}
       </>}
       {r.active&&<>
-        <Text style={styles.white}>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
+        <Text style={styles.white}>{r.answer?'AI ANSWER':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
         <Text style={[styles.white,{fontWeight:'700',fontSize:21}]}>{r.active.item.title}</Text>
-        {r.error?<Text style={styles.white}>{r.error}</Text>:r.source?<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>Loading article…</Text>}
+        {r.explore?null:r.error?<Text style={styles.white}>{r.error}</Text>:r.source?<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>Loading article…</Text>}
+        {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
         {r.station&&!r.source&&<RadioControls reader={r}/>}
         <View style={styles.row}>
           <Button label="Original article ↗" press={()=>void Linking.openURL(r.active!.item.url).catch(()=>Alert.alert('Unable to open publisher'))}/>

@@ -528,3 +528,31 @@
 .nl .air-player .air-transport button{border-radius:50%;background:#ffffff20;color:white;min-width:54px;width:54px;height:54px;padding:0}
 .nl .air-player .air-transport .air-pause{width:86px;height:86px;background:#9df8e0;color:#132c38;box-shadow:0 0 32px #7cf4ee33}
 .nl .air-player .air-next{color:#c8bfed;font-size:14px;line-height:1.45}
+.nl .mix-setup,.nl .mix-editor,.nl .mix-editor fieldset{display:grid;gap:12px;min-width:0}
+.nl .mix-setup{border-bottom:1px solid #e2dcf4;padding-bottom:16px}
+.nl .mix-setup .mix-builder{background:linear-gradient(110deg,#e9e4ff,#e1f8f4);color:#37257e;justify-content:flex-start;line-height:1.35;text-align:left;padding:13px 16px}
+.nl .mix-editor,.nl .mix-active{padding:14px;background:#f7f6ff;border-radius:16px;overflow-wrap:anywhere}
+.nl .mix-active strong{font-size:14px;color:#4a318f}
+.nl .mix-active p{margin-top:5px}
+.nl .mix-editor fieldset{border:0;padding:0;margin:0}
+.nl .mix-editor legend{font-weight:700;padding-bottom:10px}
+.nl .mix-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.nl .mix-grid label{display:grid;gap:5px;font-size:14px;font-weight:650;min-width:0}
+.nl .mix-setup :is(input,textarea,select){width:100%;border-radius:12px;border:1px solid #c9bfef;background:white;color:#211942;padding:10px;font-size:16px;min-width:0;min-height:44px;box-sizing:border-box}
+.nl .mix-setup .mix-time input{width:84px}
+.nl .mix-setup .mix-time button{font-size:14px;min-height:44px;padding:0 11px}
+.nl .mix-setup button:disabled{cursor:default}
+.nl .mix-setup [role=alert]{color:#982349}
+@media(max-width:520px){.nl .mix-editor{padding:11px}.nl .mix-editor .air-row button{font-size:13px;padding:0 9px}.nl .mix-setup .mix-time button{padding:0 9px}}
+.nl .mix-tools{background:#f5f2ff;color:#241946;display:grid;gap:12px;border-radius:18px;padding:15px;min-width:0;overflow-wrap:anywhere}
+.nl .mix-tools p{color:#443963;font-size:14px;line-height:1.55;white-space:pre-line}
+.nl .mix-tools .mix-tools{background:white;border:1px solid #ded8f2}
+.nl .mix-tools label{font-size:14px;font-weight:680;display:grid;gap:6px}
+.nl .mix-tools textarea{font:inherit;font-weight:400;border:1px solid #ccc2ed;background:#fff;color:#211942;padding:10px;box-sizing:border-box;width:100%;border-radius:12px;min-width:0}
+.nl .mix-tools .air-row button{color:#35255c;background:#e8e1ff;max-width:100%;white-space:normal}
+.nl .mix-tools .air-row button[aria-pressed=true]{background:#5341b5;color:#fff}
+.nl .air-Driving .air-transport button,.nl .air-Workout .air-transport button{width:68px;height:68px}
+.nl .air-Driving .air-transport .air-pause,.nl .air-Workout .air-transport .air-pause{width:94px;height:94px}
+.nl .air-Driving .air-transport,.nl .air-Workout .air-transport{gap:8px}
+.nl .air-Workout{background:radial-gradient(ellipse at top right,#1b7170,transparent 65%),#121f39}
+.nl .air-Driving{background:#080e1e}

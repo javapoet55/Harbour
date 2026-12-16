@@ -1,11 +1,13 @@
 'use client';
+import {StoryActions} from '@/lib/radio-actions';
+import type {Lens} from '@/lib/radio-plan';
 import {Pause,Play} from 'lucide-react';
 import {RadioHeader,RadioNav} from './radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { endpoint,language,rates,splitText,type Reader,type Mode,type Source } from '@/lib/use-reader';
 
-export async function loadReading(id:string,mode:Mode):Promise<Source>{
-  const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,mode})});
+export async function loadReading(id:string,mode:Mode,lens?:Lens):Promise<Source>{
+  const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,mode,lens})});
   const body=await res.json();
   if(!res.ok)throw Error(body.error||'Could not load article.');
   return body;
@@ -16,7 +18,7 @@ function save(key:string,value:string){try{localStorage.setItem(key,value);}catc
 function Narrator({reader}:{reader:Reader}){
   const chunks=useMemo(()=>splitText(reader.source!.text,210),[reader.source]);
   const lang=language(reader.active!.item);
-  const [at,seek]=useState(()=>Math.min(chunks.length-1,Math.max(0,Number(get(reader.key))||0)));
+  const [at,seek]=useState(()=>Math.min(chunks.length-1,Math.max(0,Number((reader.station?.budget?0:get(reader.key)))||0)));
   const [playing,play]=useState(true),{rate,speed}=reader;
   const [voices,setVoices]=useState<SpeechSynthesisVoice[]>([]),[voice,choose]=useState(()=>get(reader.key.split(':').slice(0,2).join(':')+':voice:'+lang));
   const [error,report]=useState('');
@@ -35,7 +37,7 @@ function Narrator({reader}:{reader:Reader}){
   },[lang]);
   const current=voices.find(v=>v.voiceURI===voice)??voices[0];
   useEffect(()=>{
-    save(reader.key,String(at));
+    if(!reader.station?.budget)save(reader.key,String(at));
     if(!playing||!current)return;
     const synth=window.speechSynthesis;
     let live=true;
@@ -47,12 +49,12 @@ function Narrator({reader}:{reader:Reader}){
       if(!live)return;
       clearTimeout(timer);
       if(at+1<chunks.length)seek(at+1);
-      else{save(reader.key,'0');next.current();}
+      else{if(!reader.station?.budget)save(reader.key,'0');next.current();}
     };
     utterance.onerror=()=>{if(live){play(false);report('Tap Play or choose a different voice.');}};
     synth.cancel();synth.speak(utterance);
     return ()=>{live=false;clearTimeout(timer);synth.cancel();};
-  },[at,playing,current,rate,chunks,reader.key]);
+  },[at,playing,current,rate,chunks,reader.key,reader.station?.budget]);
   function preview(){
     play(false);
     setTimeout(()=>{
@@ -79,23 +81,24 @@ function Narrator({reader}:{reader:Reader}){
       <button disabled={at===chunks.length-1} onClick={()=>seek(at+1)}>Forward</button>
       <span>{at+1} / {chunks.length}</span>
     </div>}
-    {reader.station?<details><summary>Voice &amp; speed · {rate}×</summary>{settings}</details>:settings}
+    {reader.station?.mode==='Driving'?null:reader.station?<details><summary>Voice &amp; speed · {rate}×</summary>{settings}</details>:settings}
     {typeof window!=='undefined'&&!window.speechSynthesis&&<p role="alert">Device narration is unavailable in this browser.</p>}
     {error&&<p role="alert">{error}</p>}
-    <details><summary>Show {reader.active?.mode==='brief'?'AI brief':reader.active?.mode==='headline'?'headline':'article text'}</summary><div className="nr-copy">{chunks.map((c,i)=><span key={i}>{i===at?<mark>{c}</mark>:c} </span>)}</div></details>
+    {reader.station?.mode!=='Driving'&&<details><summary>Show {reader.active?.mode==='brief'?'AI brief':reader.active?.mode==='headline'?'headline':'article text'}</summary><div className="nr-copy">{chunks.map((c,i)=><span key={i}>{i===at?<mark>{c}</mark>:c} </span>)}</div></details>}
   </>;
 }
 export function ReaderPanel({reader:r}:{reader:Reader}){
   const panel=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(r.active)panel.current?.querySelector("section")?.scrollIntoView({block:'start'});},[r.active]);
   return <div ref={panel}>
-    {(r.active||r.queue.length>0)&&<section className={r.station?'nr-player air-player':'nr-player'}>
+    {(r.active||r.queue.length>0)&&<section className={r.station?"nr-player air-player air-"+r.station.mode:"nr-player"}>
       {r.station&&<RadioHeader reader={r}/>}
       {r.active&&<>
-        <small>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
-        {r.error?<p role="alert">{r.error}</p>:r.source?<Narrator key={r.key} reader={r}/>:<p role="status">Preparing narration…</p>}
+        {r.explore?null:r.error?<p role="alert">{r.error}</p>:r.source?<Narrator key={r.key} reader={r}/>:<p role="status">Preparing narration…</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}
+        {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
         <div className="nr-actions">
           <a href={r.active.item.url} target="_blank" rel="noopener noreferrer">Original article ↗</a>
           {!r.station&&!!r.queue.length&&<button onClick={r.next}>Next article</button>}

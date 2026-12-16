@@ -16,6 +16,10 @@ export type Station = {
   items: DiscoveryItem[];
   format: Format;
   index: number;
+  mode?: string;
+  feedback?: (vote: import('./radio-plan').Vote) => void;
+  lens?: import('./radio-plan').Lens;
+  budget?: { end: number; minutes: number; pool: DiscoveryItem[]; seconds: number[] };
   remember: (index: number) => void;
 };
 export type Preset = { count: number; format: Format; edition: string; cursor: number };

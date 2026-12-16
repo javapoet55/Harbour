@@ -1,3 +1,6 @@
+import { Stations } from '@/lib/radio-actions';
+import { StudioPanel, send } from './studio';
+import { runtime } from '@/lib/radio-plan';
 import { useState, type ReactNode } from 'react';
 import { Radio, Play, SlidersHorizontal, Check, ChevronDown, SkipForward, SkipBack, X } from 'lucide-react';
 import type { DiscoveryData } from '@/lib/listen-discovery';
@@ -24,8 +27,9 @@ function Signal() {
   );
 }
 export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader: Reader; tune: () => void }) {
-  const s = useRadio(data, reader, storage),
+  const s = useRadio(data, reader, storage, send),
     [open, setOpen] = useState(false);
+  const lang = s.studio.profile?.language ?? data.language;
   if (reader.station) return null;
   return (
     <section className="air" aria-label="My AI Radio">
@@ -34,11 +38,12 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         <small>
           <Radio size={17} /> MY AI RADIO
         </small>
-        <h2>Your daily mix</h2>
+        <h2>{s.title}</h2>
         {s.items.length ? (
           <p>
-            {s.items.length} {s.items.length === 1 ? 'story' : 'stories'} · {styles[s.format]} ·{' '}
-            {data.language === 'Any language' ? 'Original languages' : data.language}
+            {s.items.length} {s.items.length === 1 ? 'story' : 'stories'} ·{' '}
+            {s.studio.minutes && s.format === 'article' ? 'Excerpts' : styles[s.format]} ·{' '}
+            {lang === 'Any language' ? 'Original languages' : lang}
           </p>
         ) : (
           <p>No matching articles yet. Try more topics or another language.</p>
@@ -56,22 +61,30 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         </div>
       </div>
       <div className="air-body">
+        <StudioPanel s={s.studio} summary={s.summary} matched={s.matched} />
+        <Stations s={s} />
         <div className="air-row" role="group" aria-label="Radio format">
           {formats.map((f) => (
             <button key={f} aria-pressed={s.format === f} onClick={() => s.tune(s.count, f)}>
-              {styles[f]}
+              {s.studio.minutes && f === 'article' ? 'Excerpts' : styles[f]}
             </button>
           ))}
         </div>
-        <p>{hints[s.format]}</p>
-        <div className="air-row">
-          <strong>Stories per mix</strong>
-          {counts.map((n) => (
-            <button key={n} aria-pressed={s.count === n} onClick={() => s.tune(n, s.format)}>
-              {n}
-            </button>
-          ))}
-        </div>
+        <p>
+          {s.studio.minutes && s.format === 'article'
+            ? 'Your device reads timed excerpts from available articles.'
+            : hints[s.format]}
+        </p>
+        {!s.studio.minutes && !s.studio.profile?.limit && (
+          <div className="air-row">
+            <strong>Stories per mix</strong>
+            {counts.map((n) => (
+              <button key={n} aria-pressed={s.count === n} onClick={() => s.tune(n, s.format)}>
+                {n}
+              </button>
+            ))}
+          </div>
+        )}
         {s.items.length > 0 && (
           <>
             <button className="air-line" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -87,6 +100,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
                   <span>
                     <small>
                       {topicName(item.category)} · {item.publisher} · {item.language}
+                      {s.plan[i] ? ' · ~' + runtime(s.plan[i].seconds) : ''}
                     </small>
                     {item.title}
                   </span>
@@ -106,7 +120,8 @@ export function RadioHeader({ reader: r }: { reader: Reader }) {
     <>
       <div className="air-row">
         <small>
-          <Radio size={16} /> MY AI RADIO · {s.index + 1} / {s.items.length}
+          <Radio size={16} /> MY AI RADIO · {s.mode !== 'Everyday' ? s.mode + ' · ' : ''}
+          {s.index + 1} / {s.items.length}
         </small>
         <button aria-label="Close radio" onClick={r.close}>
           <X />
@@ -117,6 +132,12 @@ export function RadioHeader({ reader: r }: { reader: Reader }) {
           <i key={v.id} className={i <= s.index ? 'lit' : ''} />
         ))}
       </div>
+      {s.budget && (
+        <p>
+          {s.budget.minutes} min · Ends by{' '}
+          {new Date(s.budget.end).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+        </p>
+      )}
       {!!r.notice && <p role="status">{r.notice}</p>}
     </>
   );
@@ -130,25 +151,30 @@ export function RadioNav({ reader: r, children }: { reader: Reader; children?: R
           <SkipBack size={25} fill="currentColor" />
         </button>
         {children}
-        <button aria-label={s.index === s.items.length - 1 ? 'Finish' : 'Next story'} onClick={r.next}>
+        <button
+          aria-label={s.index === s.items.length - 1 ? 'Finish' : 'Next story'}
+          onClick={s.budget && s.index === s.items.length - 1 ? r.close : r.next}
+        >
           {s.index === s.items.length - 1 ? <Check size={28} /> : <SkipForward size={25} fill="currentColor" />}
         </button>
       </div>
       {s.items[s.index + 1] && <p className="air-next">Up next · {s.items[s.index + 1].title}</p>}
-      <details>
-        <summary>Station lineup · {s.items.length}</summary>
-        {s.items.map((v, i) => (
-          <button
-            key={v.id}
-            className="air-jump"
-            aria-current={i === s.index}
-            disabled={i === s.index}
-            onClick={() => r.jump(i)}
-          >
-            {i + 1}. {v.title}
-          </button>
-        ))}
-      </details>
+      {s.mode !== 'Driving' && (
+        <details>
+          <summary>Station lineup · {s.items.length}</summary>
+          {s.items.map((v, i) => (
+            <button
+              key={v.id}
+              className="air-jump"
+              aria-current={i === s.index}
+              disabled={i === s.index}
+              onClick={() => r.jump(i)}
+            >
+              {i + 1}. {v.title}
+            </button>
+          ))}
+        </details>
+      )}
     </>
   );
 }

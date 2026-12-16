@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { slots, excerpt, type Lens } from './radio-plan';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import type { DiscoveryItem } from './listen-discovery';
 import { radioLead, type Station, type Format } from './listen-radio';
 export type Mode = 'article' | 'brief';
@@ -23,18 +24,41 @@ export function splitText(text: string, limit: number) {
   if (rest) chunks.push(rest);
   return chunks;
 }
-export function useReader(load: (id: string, mode: Mode) => Promise<Source>) {
+export function useReader(load: (id: string, mode: Mode, lens?: Lens) => Promise<Source>) {
   const [active, setActive] = useState<Reading>(),
     [source, setSource] = useState<Source>(),
     [error, setError] = useState('');
   const [queue, setQueue] = useState<DiscoveryItem[]>([]);
+  const [explore, setExplore] = useState(false);
+  const [answer, setAnswer] = useState<{ text: string; language: string }>();
   const [station, onAir] = useState<Station>();
   const [notice, notify] = useState('');
   const [rate, speed] = useState(1);
   const pending = useRef(0),
     waiting = useRef<DiscoveryItem[]>([]);
   const cache = useRef(new Map<string, Source>());
+  const deadline = station?.budget?.end;
+  useEffect(() => {
+    if (!deadline) return;
+    const timer = setTimeout(
+      () => {
+        pending.current++;
+        cache.current.clear();
+        setExplore(false);
+        setAnswer(undefined);
+        onAir(undefined);
+        notify('');
+        setError('');
+        setSource(undefined);
+        setActive(undefined);
+      },
+      Math.max(0, deadline - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [deadline]);
   function leave() {
+    setExplore(false);
+    setAnswer(undefined);
     onAir(undefined);
     notify('');
     cache.current.clear();
@@ -43,6 +67,8 @@ export function useReader(load: (id: string, mode: Mode) => Promise<Source>) {
     const { index, items, format, owner } = session,
       item = items[index];
     const request = ++pending.current;
+    setExplore(false);
+    setAnswer(undefined);
     session.remember(index);
     setSource(undefined);
     setError('');
@@ -54,14 +80,21 @@ export function useReader(load: (id: string, mode: Mode) => Promise<Source>) {
       setSource(cached ?? { owner, text: radioLead(item, index) });
       return;
     }
-    load(item.id, format)
+    load(item.id, format, format === 'brief' ? session.lens : undefined)
       .then((value) => {
         if (request !== pending.current) return;
         if (value.owner !== owner) {
           setError('Account changed. Reload Listen.');
           return;
         }
-        const source = { owner, text: radioLead(item, index) + '. ' + value.text };
+        const full = radioLead(item, index) + '. ' + value.text;
+        const budget = session.budget;
+        const source = {
+          owner,
+          text: budget
+            ? excerpt(full, Math.min(budget.seconds[index], (budget.end - Date.now()) / 1000), rate)
+            : full,
+        };
         cache.current.set(item.id, source);
         setSource(source);
       })
@@ -110,8 +143,35 @@ export function useReader(load: (id: string, mode: Mode) => Promise<Source>) {
       });
   }
   function next() {
+    if (answer) {
+      setAnswer(undefined);
+      setExplore(true);
+      return;
+    }
     if (station) {
-      if (station.index + 1 < station.items.length) jump(station.index + 1);
+      if (station.budget) {
+        const { budget, format, index } = station;
+        const upcoming = slots(
+          budget.pool.slice(index + 1),
+          (budget.end - Date.now()) / 1000,
+          format,
+          rate,
+          budget.minutes,
+        ).slice(0, 29 - index);
+        if (!upcoming.length) {
+          close();
+          return;
+        }
+        tuneIn({
+          ...station,
+          index: index + 1,
+          items: [...station.items.slice(0, index + 1), ...upcoming.map((v) => v.item)],
+          budget: {
+            ...budget,
+            seconds: [...budget.seconds.slice(0, index + 1), ...upcoming.map((v) => v.seconds)],
+          },
+        });
+      } else if (station.index + 1 < station.items.length) jump(station.index + 1);
       else {
         station.remember(station.items.length);
         close();
@@ -130,24 +190,41 @@ export function useReader(load: (id: string, mode: Mode) => Promise<Source>) {
   );
   const key =
     active && source
-      ? (station ? 'nexdo-radio:' : 'nexdo-reader:') + source.owner + ':' + active.item.id + ':' + active.mode
+      ? (station?.budget ? 'nexdo-timed:' : station ? 'nexdo-radio:' : 'nexdo-reader:') +
+        source.owner +
+        ':' +
+        active.item.id +
+        ':' +
+        active.mode
       : '';
+  const nowReading = useMemo(
+    () => (answer && active ? { ...active, item: { ...active.item, language: answer.language } } : active),
+    [answer, active],
+  );
+  const nowSource = useMemo(
+    () => (answer && source ? { ...source, text: answer.text } : source),
+    [answer, source],
+  );
   return {
     station,
+    explore,
+    setExplore,
+    answer,
+    setAnswer,
     notice,
     broadcast,
     jump,
     rate,
     speed,
-    active,
-    source,
+    active: nowReading,
+    source: nowSource,
     error,
     queue,
     toggle,
     start,
     close,
     next,
-    key,
+    key: answer ? key + ':insight' : key,
   };
 }
 export type Reader = ReturnType<typeof useReader>;

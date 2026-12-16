@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  radioEntries RadioEntry[]
   listenDiscoveryPreference ListenDiscoveryPreference?
   listenDiscoverySaved ListenDiscoverySaved[]
   listenDiscoveryLaunches ListenDiscoveryLaunch[]
@@ -1200,6 +1201,7 @@ model ListenDiscoveryRun {
   @@index([createdAt])
 }
 model ListenDiscoveryPreference {
+  radioProfile String?
   userId String @id
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   interests String
@@ -1227,4 +1229,14 @@ model ListenDiscoveryLaunch {
 model ListenRanking {
   id String @id
   config String
+}
+
+model RadioEntry {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind String
+  key String
+  value String
+  updatedAt DateTime @updatedAt
+  @@id([userId,kind,key])
 }
