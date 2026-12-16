@@ -23,6 +23,7 @@ export const emailProvider: EmailProvider = {
       const response = await observedFetch('https://api.sendgrid.com/v3/mail/send', {
         method: 'POST',
         headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`, 'Content-Type': 'application/json' },
+        signal: message.signal,
         body: JSON.stringify({ personalizations: [{ to: [{ email: message.to }] }], from: { email: from, name: fromName }, subject: message.subject, content: [{ type: 'text/plain', value: message.text }, ...(message.html ? [{ type: 'text/html', value: message.html }] : [])] }),
       });
       if (!response.ok) return { id: '', status: 'FAILED', reason: `SendGrid ${response.status}`, providerStatus: response.status };

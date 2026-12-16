@@ -19,6 +19,7 @@ const reportLinks = [
   { href: '/engagement', label: 'Firebase Engagement', icon: BarChart3 },
   { href: '/voice', label: 'Voice Analytics', icon: Mic2 },
   { href: '/listen-costs', label: 'Podcast Cost Analytics', icon: Headphones },
+  { href: '/onboarding-emails', label: 'Onboarding Email Agent', icon: Users },
   { href: '/bug-reports', label: 'Bug Reports', icon: Bug },
 ];
 

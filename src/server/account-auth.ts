@@ -1,3 +1,4 @@
+import { onboardingSchedule } from '@/server/onboarding-policy';
 import bcrypt from 'bcryptjs';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -61,7 +62,7 @@ export async function registerAccount(input: { name: string; email: string; pass
   if (await prisma.user.findFirst({ where: { OR: [{ email }, { email: email.toLowerCase() }] } })) throw new Error('ACCOUNT_EXISTS');
   try {
     return await prisma.user.create({
-      data: { name: name.data, email, passwordHash, preference: { create: {} } },
+      data: { name: name.data, email, passwordHash, preference: { create: {} }, onboardingEmail: { create: onboardingSchedule() } },
     });
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && String(error.code) === 'P2002') throw new Error('ACCOUNT_EXISTS');
