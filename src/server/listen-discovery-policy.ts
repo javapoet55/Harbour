@@ -1,3 +1,4 @@
+import { freshness } from './listen-ranking';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
@@ -13,20 +14,25 @@ export function canonicalUrl(raw:string, domains:readonly string[]) {
 }
 // Missing or malformed enrichment should never discard a valid link.
 const input = z.object({
+  publishedTime:z.string().datetime().optional().catch(undefined),
+  relevance:z.number().int().min(0).max(100).optional().catch(undefined),
+  storyKey:z.string().trim().min(8).max(140).regex(/^[a-z0-9-]+$/).optional().catch(undefined),
   durationMinutes:z.number().int().min(1).max(1440).optional().catch(undefined),
   quality:z.number().int().min(1).max(5).optional().catch(undefined),
   significant:z.boolean().optional().catch(undefined),
   official:z.boolean().optional().catch(undefined),
   title:z.string().trim().min(1).max(240),publisher:z.string().trim().min(1).max(100),url:z.string(),language:z.enum(['English','Spanish','Tamil','Hindi','Other']),publishedAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)});
-export function curate(raw:unknown, sources:string[], topic:typeof topics[number], now=new Date()):DiscoveryItem[] {
+export function curate(raw:unknown, sources:string[], topic:typeof topics[number], now=new Date(),limit=10):DiscoveryItem[] {
   if(!Array.isArray(raw)) return [];
   const allowed = new Set(sources.map(url=>canonicalUrl(url,topic.domains)));
   const seen=new Set<string>(); const result:DiscoveryItem[]=[];
   for(const value of raw.slice(0,40)) {
     const parsed=input.safeParse(value); if(!parsed.success) continue;
     const item=parsed.data,url=canonicalUrl(item.url,topic.domains);
-    if(!url || !allowed.has(url) || seen.has(url) || item.publishedAt<previousDay(7,now) || item.publishedAt>dayKey(now)) continue;
+    if(!url || !allowed.has(url) || seen.has(url) || item.publishedAt<previousDay(3,now) || item.publishedAt>dayKey(now)) continue;
     const date=new Date(item.publishedAt); if(!Number.isFinite(date.getTime()) || dayKey(date)!==item.publishedAt) continue;
+    if(item.publishedTime?.slice(0,10)!==item.publishedAt)delete item.publishedTime;
+    if(!freshness(item,now.getTime()))continue;
     const u=new URL(url); let kind:DiscoveryItem['kind']='article';
     if(u.hostname==='open.spotify.com') {if(!/^\/episode\/[a-zA-Z0-9]+\/?$/.test(u.pathname)) continue; kind='audio';}
     else if(u.hostname==='podcasts.apple.com') {if(!u.searchParams.get('i')) continue; kind='audio';}
@@ -38,7 +44,7 @@ export function curate(raw:unknown, sources:string[], topic:typeof topics[number
     item.official=!!item.official && /^(www\.)?(openai\.com|nasa\.gov|nih\.gov|who\.int)$/.test(u.hostname);
     seen.add(url);result.push({...item,url,kind,category:topic.id,id:createHash('sha256').update(url).digest('hex')});
   }
-  const edition=result.sort((a,b)=>Number(a.kind==='article')-Number(b.kind==='article')||b.publishedAt.localeCompare(a.publishedAt)).slice(0,10);
+  const edition=result.sort((a,b)=>Number(a.kind==='article')-Number(b.kind==='article')||b.publishedAt.localeCompare(a.publishedAt)).slice(0,limit);
   const best=edition.filter(i=>(i.quality??0)>=4)
     .sort((a,b)=>b.quality!-a.quality!||b.publishedAt.localeCompare(a.publishedAt))[0];
   if(best) best.editorPick=true;

@@ -1,0 +1,1 @@
+CREATE TABLE "ListenRanking" ("id" TEXT NOT NULL PRIMARY KEY, "config" TEXT NOT NULL);
