@@ -2,10 +2,6 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
 export const dayKey = (date = new Date()) => date.toISOString().slice(0,10);
-  const best=edition.filter(i=>(i.quality??0)>=4)
-    .sort((a,b)=>b.quality!-a.quality!||b.publishedAt.localeCompare(a.publishedAt))[0];
-  if(best) best.editorPick=true;
-  return edition;
 export const previousDay = (days:number, now = new Date()) => dayKey(new Date(now.getTime()-days*86400000));
 export function canonicalUrl(raw:string, domains:readonly string[]) {
   try {
@@ -43,6 +39,10 @@ export function curate(raw:unknown, sources:string[], topic:typeof topics[number
     seen.add(url);result.push({...item,url,kind,category:topic.id,id:createHash('sha256').update(url).digest('hex')});
   }
   const edition=result.sort((a,b)=>Number(a.kind==='article')-Number(b.kind==='article')||b.publishedAt.localeCompare(a.publishedAt)).slice(0,10);
+  const best=edition.filter(i=>(i.quality??0)>=4)
+    .sort((a,b)=>b.quality!-a.quality!||b.publishedAt.localeCompare(a.publishedAt))[0];
+  if(best) best.editorPick=true;
+  return edition;
 }
 export const isConflict=(e:unknown,code:string)=>typeof e==='object'&&e!==null&&'code' in e&&e.code===code;
 
