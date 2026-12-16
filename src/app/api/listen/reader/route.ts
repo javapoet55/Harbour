@@ -17,7 +17,18 @@ export const POST=healthRoute('POST /api/listen/reader',async(request:Request)=>
     const user=await requireUser();
     if(!request.headers.get('content-type')?.startsWith('application/json')||Number(request.headers.get('content-length'))>1024)
       return reply({error:'Invalid request.'},400);
-    const parsed=input.safeParse(await request.json().catch(()=>null));
+    const stream=request.body?.getReader();
+    if(!stream)return reply({error:'Missing request.'},400);
+    const bytes:Uint8Array[]=[];
+    let size=0;
+    for(;;){
+      const chunk=await stream.read();
+      if(chunk.done)break;
+      size+=chunk.value.length;
+      if(size>1024){await stream.cancel();return reply({error:'Request too large.'},413);}
+      bytes.push(chunk.value);
+    }
+    const parsed=input.safeParse(await new Response(Buffer.concat(bytes)).json().catch(()=>null));
     if(!parsed.success)return reply({error:'Choose an article.'},400);
     const {id,mode}=parsed.data;
     const data=await discoveryData(user.id);

@@ -475,3 +475,8 @@
 .nr-player summary{cursor:pointer}
 .nr-copy{max-height:32vh;overflow:auto;line-height:1.7;padding:12px 0}
 .nr-copy mark{background:#cfc3ff;color:#15112d}
+
+.nr-note{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:linear-gradient(110deg,#1f1944,#48277e);color:#eeeaff;font-size:14px;padding:14px 18px}
+.nr-soon{border-radius:18px;background:#f1e7ff;color:#462676;padding:4px 12px}
+.nl .nr-disclosure{margin:10px 0 16px}
+@media(prefers-color-scheme:dark){.nl .nr-disclosure{background:#25213c;color:#e6e1fa;padding:10px;border-radius:12px}}

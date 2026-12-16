@@ -461,6 +461,7 @@ export default function Listen() {
                     className="nl-play"
                     aria-label={'Open ' + e.title}
                     onClick={() => {
+                      reader.close();
                       setActive(e.id);
                       window.requestAnimationFrame(() =>
                         document.querySelector<HTMLButtonElement>('.nl-expand')?.click(),

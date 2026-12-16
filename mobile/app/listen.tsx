@@ -265,6 +265,7 @@ function Library({ owner }: { owner: string }) {
             file.write(bytes.base64, { encoding: 'base64' });
           }
           await cacheRows(key, [item, ...items.filter((p) => p.id !== item.id)]);
+          reader.close();
           setCurrent(item);
           view.current?.scrollTo({ y: 0 });
           break;

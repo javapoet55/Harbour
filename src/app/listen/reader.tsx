@@ -77,9 +77,13 @@ function Narrator({reader}:{reader:Reader}){
 }
 export function ReaderPanel({reader:r}:{reader:Reader}){
   const panel=useRef<HTMLDivElement>(null);
-  useEffect(()=>{if(r.active)panel.current?.scrollIntoView({block:'nearest'});},[r.active]);
+  useEffect(()=>{if(r.active)panel.current?.scrollIntoView({block:'start'});},[r.active]);
   return <div ref={panel}>
-    <div className="nr-note">Device voice · AI Quick Brief sends article text to OpenAI. Premium AI podcast with GPT script and AI voices · Coming soon</div>
+    <div className="nr-note">
+      <span><strong>Premium AI Podcast</strong> · GPT script + AI voices</span>
+      <strong className="nr-soon">Coming soon</strong>
+    </div>
+    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
     {(r.active||r.queue.length>0)&&<section className="nr-player">
       {r.active&&<>
         <small>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':'DEVICE VOICE'} · {r.active.item.publisher}</small>

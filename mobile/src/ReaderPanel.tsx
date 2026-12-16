@@ -43,11 +43,12 @@ function Narrator({reader:r}:{reader:Reader}){
     if(!voice||!speech)return;
     let live=true,file='';
     report('');setUri('');
+    const timer=setTimeout(()=>{if(live){live=false;report('Device speech timed out. Try another voice.');}},60000);
     speech.render(preview?parts[at].slice(0,95):parts[at],voice).then(value=>{
       if(!live){remove(value);return;}
-      file=value;setUri(value);
+      clearTimeout(timer);file=value;setUri(value);
     }).catch(()=>{if(live)report('Cannot render speech. Try a different voice.');});
-    return ()=>{live=false;if(file)remove(file);};
+    return ()=>{clearTimeout(timer);live=false;if(file)remove(file);};
   },[voice,at,parts,preview,generation]);
   function go(index:number){
     position.current=0;setUri('');sample(false);seek(index);
@@ -116,7 +117,11 @@ function Section({uri,title,rate,resume,save,done}:{uri:string;title:string;rate
 export function ReaderPanel({reader:r}:{reader:Reader}){
   useEffect(()=>()=>{void setAudioModeAsync({shouldPlayInBackground:false}).catch(()=>{});},[]);
   return <>
-    <Text style={{color:'#433467'}}>Device voice · AI Quick Brief sends article text to OpenAI. Premium AI podcast with GPT script and AI voices · Coming soon</Text>
+    <View style={styles.panel}>
+      <Text style={[styles.white,{fontWeight:'700'}]}>Premium AI Podcast · Coming soon</Text>
+      <Text style={{color:'#ded6ff'}}>GPT script + AI voices</Text>
+    </View>
+    <Text style={{color:'#433467'}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
     {(!!r.active||r.queue.length>0)&&<View style={styles.panel}>
       {r.active&&<>
         <Text style={styles.white}>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
