@@ -1,11 +1,35 @@
 import {readProfile} from './radio-profile';
-import { rank, settings } from './listen-ranking';
+import { rank, settings, type History, type Ranking } from './listen-ranking';
 import { attachStats } from './listen-youtube';
 import { prisma } from './db';
 import { observedFetch } from './health/telemetry';
 import { numericUsage, estimateApiCost } from './ai-api-costs';
-import { topics, type DiscoveryItem, type DiscoveryData } from '@/lib/listen-discovery';
+import { topics, type DiscoveryFeed, type DiscoveryItem, type DiscoveryData } from '@/lib/listen-discovery';
 import { risingLinks, curate, dayKey, previousDay, isConflict } from './listen-discovery-policy';
+
+// Runs arrive newest first. A sparse edition must not erase still-current coverage.
+export function dailyFeed(category:string,runs:{day:string;category:string;items:string}[],language:string,
+  weights:Ranking,now:number,trending:string[],history?:History):DiscoveryFeed {
+  const editions=runs.filter(r=>r.category===category);
+  const day=editions[0]?.day??null;
+  const batches=editions.map(r=>JSON.parse(r.items) as DiscoveryItem[]);
+  const candidates=batches.flat();
+  const ranked=(rows:DiscoveryItem[],order:'ranked'|'latest'|'trending'='ranked')=>
+    rank(rows,weights,now,trending,history,order);
+  // Radio can use a different language. Filter daily picks before applying diversity and top ten.
+  const items=ranked(candidates);
+  const matches=language==='Any language'?candidates:candidates.filter(i=>i.language===language);
+  const picks=matches===candidates?items:ranked(matches);
+  const rising=ranked(matches.filter(i=>trending.includes(i.id)),'trending');
+  return {category,day,status:day===dayKey(new Date(now))?'Today':'Earlier',items,
+    editionIds:(batches[0]??[]).map(i=>i.id),
+    views:{
+      ...(matches===candidates?{}:{'For You':picks}),
+      Latest:ranked(matches,'latest'),
+      'Listen Only':ranked(matches.filter(i=>i.kind!=='article')),
+      ...(rising.length?{Trending:rising}:{}),
+    }};
+}
 
 export async function discoveryData(userId:string,includeStats=false):Promise<DiscoveryData> {
   const now=Date.now();
@@ -23,14 +47,15 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
   const trending=risingLinks(opens,now),weights=settings(config?.config);
   const history=since?{played,opened:new Set(personalOpens.map(o=>o.itemId)),
     saved:saved.filter(s=>s.createdAt>=since).map(s=>JSON.parse(s.item) as DiscoveryItem)}:undefined;
+  const interests:string[]=prefs?JSON.parse(prefs.interests):['ai','india','business','tech'];
   const feeds=topics.map(({id})=>{
-    const run=runs.find(r=>r.category===id);
-    const candidates:DiscoveryItem[]=run?JSON.parse(run.items):[];
-    return {category:id,day:run?.day??null,status:run?.day===dayKey()?'Today':'Earlier',
-      items:rank(candidates,weights,now,trending,history)};
+    const feed=dailyFeed(id,runs,prefs?.language??'Any language',weights,now,trending,history);
+    // Other topics still supply radio candidates, without extra tab-specific payloads.
+    if(!interests.includes(id))delete feed.views;
+    return feed;
   });
-  if(includeStats)await attachStats(feeds.flatMap(feed=>feed.items));
-  return {radioProfile:readProfile(prefs?.radioProfile),trending,feeds,interests:prefs?JSON.parse(prefs.interests):['ai','india','business','tech'],
+  if(includeStats)await attachStats(feeds.flatMap(feed=>[...feed.items,...Object.values(feed.views??{}).flat()]));
+  return {radioProfile:readProfile(prefs?.radioProfile),trending,feeds,interests,
     language:prefs?.language??'Any language',saved:saved.map(s=>JSON.parse(s.item))};
 }
 const model='gpt-5.4-mini';
@@ -43,7 +68,7 @@ export function requestFor(topic:typeof topics[number],day:string) {
   };
 }
 type Output={type:string;action?:{sources?:{url:string}[]};content?:{text?:string;annotations?:{url?:string}[]}[]};
-export async function refreshDiscovery(){
+export async function refreshDiscovery(category?:string){
   const key=process.env.OPENAI_API_KEY;
   if(!key || process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
   const day=dayKey(),db=prisma.listenDiscoveryRun;
@@ -51,7 +76,7 @@ export async function refreshDiscovery(){
   const cutoff=new Date(Date.now()-600000);
   if(done.some(row=>row.status==='RUNNING'&&row.createdAt<cutoff))
     await db.updateMany({where:{day,status:'RUNNING',createdAt:{lt:cutoff}},data:{status:'UNCERTAIN',completedAt:new Date()}});
-  const topic=topics.find(t=>!done.some(row=>row.category===t.id));
+  const topic=topics.find(t=>(!category||t.id===category)&&!done.some(row=>row.category===t.id));
   if(!topic)return {status:'done'};
   let id:string;
   try { ({id}=await db.create({data:{day,category:topic.id}})); }

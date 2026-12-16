@@ -24,8 +24,9 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
     <Text style={[styles.heading,{color}]}>{library?'Saved for later':'Your daily picks'}</Text>
     <View style={styles.row}>
       {!library&&s.data&&<Chip label={s.editing?'Close':'Interests'} press={()=>s.edit(!s.editing)}/>}
-      <Chip label="Refresh" press={s.reload} disabled={s.busy}/>
+      <Chip label="Refresh" press={()=>s.reload(library)} disabled={s.busy}/>
     </View>
+    {!!s.status&&<Text accessibilityLiveRegion="polite" style={{color}}>{s.status}</Text>}
     {!!s.error&&<Text accessibilityRole="alert" style={{color}}>{s.error}</Text>}
     {!s.data&&!s.error&&<Text style={{color}}>Loading picks…</Text>}
     {s.editing&&<>
@@ -38,12 +39,12 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
     {!library&&s.data&&<>
       <View style={styles.row}>{discoveryFilters.map(filter=><Chip key={filter} label={filter} active={s.filter===filter} press={()=>s.setFilter(filter)}/>)}</View>
       {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
-      <Text style={{color}}>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text></>}
+      <Text style={{color}}>{s.feed?.day?'Last 72 hours · Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text></>}
     </>}
     <Text style={{color}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
-    {!library&&<Text style={{color,fontWeight:'700'}}>Premium AI Podcast · GPT script + AI voices · Coming soon</Text>}
+    {!library&&!!s.fallbackNote&&<Text style={{color}}>{s.fallbackNote}</Text>}
     {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.empty}</Text>}
-    {!library&&s.filter!=='Saved'&&s.filter!=='Trending'&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
+    {!library&&s.filter!=='Saved'&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
       {browseSources(s.current.label,s.data.language).map(source=><Chip key={source.name} label={source.name+' ↗'} press={()=>{void Linking.openURL(source.url).catch(()=>Alert.alert('Unable to open publisher'));}}/>)}
     </View>}
     {rows.map((item,i)=>{
@@ -68,6 +69,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         </View>
       </View>;
     })}
+    {!library&&<Text style={{color,fontWeight:'700'}}>Premium AI Podcast · GPT script + AI voices · Coming soon</Text>}
   </View></>;
 }
 const styles=StyleSheet.create({

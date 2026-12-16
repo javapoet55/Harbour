@@ -4,7 +4,8 @@ import { requireUser } from '@/server/auth';
 import { prisma } from '@/server/db';
 import { healthRoute } from '@/server/health/telemetry';
 import { jsonError } from '@/lib/http';
-import { discoveryData } from '@/server/listen-discovery';
+import { catalog } from '@/lib/listen-discovery';
+import { discoveryData, refreshDiscovery } from '@/server/listen-discovery';
 import { dayKey } from '@/server/listen-discovery-policy';
 import { topics, discoveryLanguages } from '@/lib/listen-discovery';
 
@@ -16,6 +17,7 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
     return reply({...await discoveryData(id,true),owner:id,dailyMix:clips.map(row=>JSON.parse(row.details)),votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
 });
 const action=z.union([
+  z.object({action:z.literal('refresh'),category:z.string().refine(v=>topics.some(t=>t.id===v))}),
   z.object({action:z.literal('preferences'),interests:z.array(z.string().refine(v=>topics.some(t=>t.id===v))).min(1).max(topics.length),language:z.enum(discoveryLanguages)}),
   z.object({action:z.enum(['save','remove','launch']),id:z.string().regex(/^[a-f0-9]{64}$/)})
 ]);
@@ -45,6 +47,13 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
 
     const a=action.safeParse(await body.json().catch(()=>null)).data;
     if(!a)return reply({error:'Invalid selection'},400);
+    if(a.action==='refresh'){
+      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
+      const followed:string[]=prefs?JSON.parse(prefs.interests):['ai','india','business','tech'];
+      if(!followed.includes(a.category))return reply({error:'Choose a followed topic.'},400);
+      // Same atomic day/topic claim as the worker. Repeated refreshes never repeat a paid search.
+      return reply(await refreshDiscovery(a.category));
+    }
     if(a.action==='preferences'){
       const data={interests:JSON.stringify(Array.from(new Set(a.interests))),language:a.language};
       await prisma.listenDiscoveryPreference.upsert({where:{userId},create:{userId,...data},update:data});
@@ -53,7 +62,7 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
       if(a.action==='remove')await prisma.listenDiscoverySaved.deleteMany({where:{userId,itemId}});
       else {
         const data=await discoveryData(userId);
-        const item=[...data.saved,...data.feeds.flatMap(f=>f.items)].find(i=>i.id===itemId);
+        const item=[...data.saved,...data.feeds.flatMap(catalog)].find(i=>i.id===itemId);
         if(!item)return reply({error:'Refresh to get the latest picks.'},404);
         if(a.action==='launch'){
           const key={userId,itemId,day:dayKey()};

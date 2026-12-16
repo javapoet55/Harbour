@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { jsonError } from '@/lib/http';
 import { healthRoute, observedFetch } from '@/server/health/telemetry';
+import { catalog } from '@/lib/listen-discovery';
 import { discoveryData } from '@/server/listen-discovery';
 import { fetchArticle, ArticleError } from '@/server/listen-article';
 import { takeAiQuota, refundAiQuota, AiQuotaError, aiQuotaResponse } from '@/server/ai-quota';
@@ -33,7 +34,7 @@ export const POST=healthRoute('POST /api/listen/reader',async(request:Request)=>
     if(!parsed.success)return reply({error:'Choose an article.'},400);
     const {id,mode}=parsed.data;
     const data=await discoveryData(user.id);
-    const item=[...data.saved,...data.feeds.flatMap(f=>f.items)].find(i=>i.id===id&&i.kind==='article');
+    const item=[...data.saved,...data.feeds.flatMap(catalog)].find(i=>i.id===id&&i.kind==='article');
     if(!item)return reply({error:'This pick is no longer available. Refresh Discover or open the original.'},404);
     const article=await fetchArticle(item.url);
     if(mode==='article')return reply({text:article.text,owner:user.id});

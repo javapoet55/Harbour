@@ -129,3 +129,47 @@ it('batches public YouTube counts, caches them and tolerates outages',async()=>{
     await expect(attachStats([{...video,url:'https://www.youtube.com/watch?v=xyzxyzxyzxy'}])).resolves.toBeUndefined();
   }finally{vi.unstubAllGlobals();}
 });
+
+import { dailyFeed } from './listen-discovery';
+import { catalog } from '@/lib/listen-discovery';
+it('combines editions, keeps the most recent day first and falls back without inventing trends',()=>{
+  const at=Date.parse('2026-12-16T14:00Z');
+  const row=(id:string,hours:number)=>({...sample,id,title:id,url:'https://reuters.com/news/'+id,
+    publishedAt:new Date(at-hours*3600000).toISOString().slice(0,10),
+    publishedTime:new Date(at-hours*3600000).toISOString()});
+  const fresh={...row('fresh',2),kind:'article' as const,relevance:1};
+  const older={...row('older',27),significant:true,relevance:100};
+  const runs=[
+    {day:'2026-12-16',category:'ai',items:JSON.stringify([fresh])},
+    {day:'2026-12-15',category:'ai',items:JSON.stringify([older,fresh,row('expired',73)])},
+    {day:'2026-12-15',category:'business',items:JSON.stringify([row('unrelated',20)])},
+  ];
+  const feed=dailyFeed('ai',runs,'Any language',defaults,at,[]);
+  expect(feed.items.map(i=>i.id)).toEqual(['fresh','older']);
+  expect(filterPicks('Trending',feed.items,[],[])).toEqual(feed.items);
+  expect(pickLabels(feed.items[0],[])).not.toContain('🔥 Trending');
+  expect(feed.views?.['Listen Only']?.map(i=>i.id)).toEqual(['older']);
+  expect(feed.editionIds).toEqual(['fresh']);
+});
+it('selects latest, trending, podcasts and language before publisher caps',()=>{
+  const article={...sample,id:'top',title:'Market earnings',significant:true,relevance:100,kind:'article' as const};
+  const podcast={...sample,id:'audio',title:'Interview',relevance:2,publishedTime:'2026-12-15T04:00:00Z',language:'Tamil'};
+  const runs=[{day:'2026-12-15',category:'ai',items:JSON.stringify([article,podcast])}];
+  const feed=dailyFeed('ai',runs,'Any language',{...defaults,publisherLimit:1},+now,['audio']);
+  expect(feed.items.map(i=>i.id)).toEqual(['top']);
+  for(const view of ['Trending','Latest','Listen Only'] as const)
+    expect(feed.views?.[view]?.map(i=>i.id)).toEqual(['audio']);
+  expect(catalog(feed)).toHaveLength(2);
+  const tamil=dailyFeed('ai',runs,'Tamil',{...defaults,publisherLimit:1},+now,[]);
+  expect(tamil.views?.['For You']?.map(i=>i.id)).toEqual(['audio']);
+});
+it('manual refresh only claims the requested missing topic and never reissues a daily search',async()=>{
+  production();
+  fixtures.findMany.mockResolvedValue([{category:'business',status:'SUCCESS'}]);
+  expect(await refreshDiscovery('business')).toEqual({status:'done'});
+  expect(fixtures.fetch).not.toHaveBeenCalled();
+  fixtures.create.mockRejectedValue({code:'P2002'});
+  expect(await refreshDiscovery('world')).toEqual({status:'claimed'});
+  expect(fixtures.create).toHaveBeenCalledWith({data:{category:'world',day:expect.any(String)}});
+  expect(fixtures.fetch).not.toHaveBeenCalled();
+});

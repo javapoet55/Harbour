@@ -17,7 +17,14 @@ export type DiscoveryItem = {id:string;category:string;title:string;publisher:st
   publishedTime?:string; storyKey?:string; relevance?:number; youtubeViews?:string; youtubeLikes?:string;
   durationMinutes?:number; official?:boolean; significant?:boolean; quality?:number; editorPick?:boolean;
 };
-export type DiscoveryFeed = {category:string;day:string|null;status:string;items:DiscoveryItem[]};
+export type DiscoveryFeed = {category:string;day:string|null;status:string;items:DiscoveryItem[];
+  views?:Partial<Record<DiscoveryFilter,DiscoveryItem[]>>;
+  editionIds?:string[];
+};
+export function catalog(feed:DiscoveryFeed) {
+  const rows=[...feed.items,...Object.values(feed.views??{}).flat()];
+  return [...new Map(rows.map(item=>[item.id,item])).values()];
+}
 export type DiscoveryData = {dailyMix?:DiscoveryItem[];votes?:import('./radio-plan').Vote[];radioProfile?:import('./radio-plan').Profile;owner?:string;trending?:string[];interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
 export type ListenTab = 'Discover'|'My Library'|'Create';
 export const listenTabs: ListenTab[] = ['Discover','My Library','Create'];
@@ -39,7 +46,8 @@ export function filterPicks(filter:DiscoveryFilter, items:DiscoveryItem[], saved
     case 'Latest': return [...items].sort((a,b)=>Date.parse(b.publishedTime??b.publishedAt)-Date.parse(a.publishedTime??a.publishedAt));
     case 'Trending': {
       const rank = new Map(trending.map((id,index)=>[id,index]));
-      return items.filter(i=>rank.has(i.id)).sort((a,b)=>rank.get(a.id)!-rank.get(b.id)!);
+      const rising=items.filter(i=>rank.has(i.id)).sort((a,b)=>rank.get(a.id)!-rank.get(b.id)!);
+      return rising.length?rising:items;
     }
     default: return items;
   }
