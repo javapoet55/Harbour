@@ -1,0 +1,16 @@
+{
+  "platforms": [
+    "apple",
+    "android"
+  ],
+  "apple": {
+    "modules": [
+      "NexdoReaderModule"
+    ]
+  },
+  "android": {
+    "modules": [
+      "expo.modules.nexdoreader.NexdoReaderModule"
+    ]
+  }
+}

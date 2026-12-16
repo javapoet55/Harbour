@@ -465,3 +465,13 @@
   .nl .nd .nd-filters button[aria-pressed=true]{color:#d8ceff;border-color:#b4a3ff}
   .nd-labels span{background:#443974;color:#faf8ff}
 }
+
+.nr-player{border-radius:22px;padding:20px;background:linear-gradient(120deg,#191436,#392473);color:white;display:grid;gap:14px;scroll-margin-top:15px}
+.nr-note{font-size:13px;line-height:1.6;background:#efebff;color:#413468;padding:10px 14px;border-radius:14px;margin:10px 0}
+.nr-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.nl .nr-player :is(button,select,a){border:0;border-radius:14px;min-height:46px;max-width:100%;padding:8px 14px;background:#f0ecff;color:#302258;font-weight:650}
+.nl .nr-player p{color:#efeaff}
+.nr-player>*{min-width:0}
+.nr-player summary{cursor:pointer}
+.nr-copy{max-height:32vh;overflow:auto;line-height:1.7;padding:12px 0}
+.nr-copy mark{background:#cfc3ff;color:#15112d}

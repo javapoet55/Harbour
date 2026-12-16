@@ -1,4 +1,5 @@
 'use client';
+import type { Reader } from '@/lib/use-reader';
 import { Bookmark, ExternalLink, SlidersHorizontal, RefreshCw } from 'lucide-react';
 import { discoveryFilters, browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from '@/lib/listen-discovery';
 import { useDiscovery } from '@/lib/use-discovery';
@@ -10,7 +11,7 @@ async function request(action?:object){
   return value;
 }
 const load=():Promise<DiscoveryData>=>request();
-export function Discovery({library=false}:{library?:boolean}){
+export function Discovery({library=false,reader}:{library?:boolean;reader:Reader}){
   const s=useDiscovery(load,request);
   const rows=library?s.data?.saved??[]:s.items;
   return <section className="nd">
@@ -43,7 +44,12 @@ export function Discovery({library=false}:{library?:boolean}){
       <div><p>{item.publisher} · {item.publishedAt} · {item.language}</p>
         {!!s.labels(item).length&&<div className="nd-labels">{s.labels(item).map(label=><span key={label}>{label}</span>)}</div>}
         {i===0&&!library?<h2>{item.title}</h2>:<h3>{item.title}</h3>}
-        <a href={item.url} target="_blank" rel="noopener noreferrer" onClick={()=>s.track(item.id)}>{openLabel(item)} <ExternalLink size={16}/></a>
+        {item.kind==='article'&&<div className="nr-actions">
+          <button className="nd-primary" onClick={()=>reader.start(item,'article')}>▶ Listen Now</button>
+          <button title="Summarize with GPT and read with your device" onClick={()=>reader.start(item,'brief')}>✦ AI Quick Brief</button>
+          <button aria-pressed={reader.queue.some(i=>i.id===item.id)} onClick={()=>reader.toggle(item)}>{reader.queue.some(i=>i.id===item.id)?'✓ Queued':'+ Queue'}</button>
+        </div>}
+        <a href={item.url} target="_blank" rel="noopener noreferrer" onClick={()=>s.track(item.id)}>{item.kind==='article'?'Original article':openLabel(item)} <ExternalLink size={16}/></a>
       </div>
       <button aria-label={(s.saved(item)?'Remove ':'Save ')+item.title} aria-pressed={s.saved(item)} disabled={s.busy} onClick={()=>s.save(item)}><Bookmark size={20} fill={s.saved(item)?'currentColor':'none'}/></button>
     </div>)}
