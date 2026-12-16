@@ -207,7 +207,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       );
       const saved = await prisma.listenPart.updateMany({
         where: { ...key, lease },
-        data: { audio, ready: true, lease: null, until: null },
+        data: { audio: new Uint8Array(audio), ready: true, lease: null, until: null },
       });
       if (!saved.count) return fail('Episode changed. Refresh the library.', 409);
       part.ready = true;
