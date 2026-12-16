@@ -111,7 +111,8 @@ const Wave = memo(function Wave({ cover = false, moving }: { cover?: boolean; mo
     </svg>
   );
 });
-function Player({ episode, onSave }: { episode: Episode; onSave: (position: number) => void }) {
+const dismissedKey = 'nexdo.listen.playerDismissed';
+function Player({ episode, onSave, onDismiss }: { episode: Episode; onDismiss: () => void; onSave: (position: number) => void }) {
   const ref = useRef<HTMLAudioElement>(null),
     dialog = useRef<HTMLDialogElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -128,6 +129,15 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
     void api({ action: 'progress', id: episode.id, position: t }).catch(() =>
       setError('Could not save your position.'),
     );
+  }
+  function dismiss() {
+    const audio = ref.current!;
+    audio.pause();
+    // The queued pause event may never fire after the player unmounts.
+    if (audio.readyState >= 1 && !audio.ended && audio.currentTime !== last.current) {
+      save(audio.currentTime);
+    }
+    onDismiss();
   }
   function toggle() {
     const a = ref.current!;
@@ -223,6 +233,9 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
         </span>
       </button>
       {controls}
+      <button type="button" className="nl-dismiss" aria-label="Close audio player" title="Close audio player" onClick={dismiss}>
+        <X size={21} aria-hidden="true" />
+      </button>
       {error && <p role="alert">{error}</p>}
       <dialog ref={dialog} className="nl-dark" onClose={() => setExpanded(false)}>
         <div className="nl-between">
@@ -294,15 +307,26 @@ export default function Listen() {
     [busy, setBusy] = useState(''),
     [deleting, setDeleting] = useState(''),
     [error, setError] = useState(''),
-    [active, setActive] = useState(''),
+    [active, setActive] = useState<string | null>(''),
     [loading, setLoading] = useState(true);
-  const current =
+  // null means explicitly dismissed, '' allows the usual library fallback.
+  const current = active === null ? undefined :
     library.find((e) => e.id === active) ?? library.find((e) => ready(e) && e.position > 0) ?? library.find(ready);
+  function selectPlayer(id: string | null) {
+    setActive(id);
+    try {
+      if (id === null) sessionStorage.setItem(dismissedKey, '1');
+      else sessionStorage.removeItem(dismissedKey);
+    } catch { /* Browser storage may be disabled. */ }
+  }
   function report(err: unknown) {
     setError(err instanceof Error ? err.message : 'Please try again.');
   }
   useEffect(() => {
     let live = true;
+    try {
+      if (sessionStorage.getItem(dismissedKey)) setActive(null);
+    } catch { /* The in-memory state still works. */ }
     api<Episode[]>()
       .then((items) => {
         if (live) setLibrary(items);
@@ -349,7 +373,7 @@ export default function Listen() {
         const item = episode;
         setLibrary((old) => [item, ...old.filter((e) => e.id !== item.id)]);
         if (ready(item)) {
-          if (!current) setActive(item.id);
+          if (!current) setActive(id => id === '' ? item.id : id);
           break;
         }
         if (paused.current) break;
@@ -504,7 +528,7 @@ export default function Listen() {
                     aria-label={'Open ' + e.title}
                     onClick={() => {
                       reader.close();
-                      setActive(e.id);
+                      selectPlayer(e.id);
                       window.requestAnimationFrame(() =>
                         document.querySelector<HTMLButtonElement>('.nl-expand')?.click(),
                       );
@@ -540,6 +564,7 @@ export default function Listen() {
           <Player
             key={current.id}
             episode={current}
+            onDismiss={() => selectPlayer(null)}
             onSave={(position) =>
               setLibrary((items) => items.map((e) => (e.id === current.id ? { ...e, position } : e)))
             }

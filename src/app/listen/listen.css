@@ -229,7 +229,8 @@
 }
 .nl-player {
   position: sticky;
-  bottom: 20px;
+  /* Keep the sticky controls above the fixed support launcher. */
+  bottom: 88px;
   z-index: 20;
   background: #191432;
   color: white;
@@ -240,6 +241,15 @@
 }
 .nl-player small {
   color: #bfaaff;
+}
+.nl .nl-dismiss {
+  flex: 0 0 44px;
+  min-height: 44px;
+  padding: 0;
+  color: white;
+  background: #ffffff1f;
+  border: 0;
+  border-radius: 50%;
 }
 .nl .nl-expand {
   min-width: 0;
@@ -392,7 +402,7 @@
     right: -23%;
   }
   .nl-player {
-    bottom: calc(80px + env(safe-area-inset-bottom));
+    bottom: calc(144px + env(safe-area-inset-bottom));
     gap: 8px;
     padding: 12px;
   }
