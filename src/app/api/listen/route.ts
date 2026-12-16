@@ -126,7 +126,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       if (!opts || (pdf !== null && rawUrl !== null) || (pdf === null && rawUrl === null))
         return fail('Choose exactly one source: a PDF or a public webpage URL.');
       if (blockedInput([opts.focus,rawUrl])) return blockedResponse();
-      let sourceUrl: string | null = null;
+      let sourceUrl: string;
 
       if (typeof rawUrl === 'string') {
         try { sourceUrl = articleUrl(rawUrl).href; }
@@ -183,7 +183,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
         if (saved) return Response.json(saved, { headers });
         if (error instanceof LibraryFullError) return fail(libraryFull, 409);
         if (error instanceof ArticleError) return fail(error.message, 422);
-        return fail(sourceUrl ? 'Could not create the article podcast. Try another readable webpage or retry later.' : 'Could not create the script. Try a shorter, readable, unlocked PDF or retry later.', 502);
+        return fail('Could not create the article podcast. Try another readable webpage or retry later.', 502);
       }
     }
     if (!parsed) return fail('Missing episode.');

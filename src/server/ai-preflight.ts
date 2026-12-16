@@ -35,6 +35,9 @@ export function allowedModelRequest(path: string, body: RequestInit['body']): bo
     const input = payload[field];
     if (path === '/v1/responses' && payload.tools?.some((t: {type:string}) => t.type === 'web_search'))
       return scheduled(body, input);
+    // Only local function tools are allowed outside scheduled discovery.
+    if (payload.tools?.some((tool: {type:string}) => tool.type !== 'function')) return false;
+    if ((field === 'prompt' || path === '/v1/audio/speech') && typeof input !== 'string') return false;
     if (!(typeof input === 'string' && input.trim()) && !(Array.isArray(input) && input.length)) return false;
     return !opaque(payload) && !blockedInput([payload.input, payload.instructions, payload.messages, payload.prompt]);
   } catch {
