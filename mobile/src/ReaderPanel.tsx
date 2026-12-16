@@ -4,15 +4,17 @@ import {RadioControls} from './Radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { Text,View,Pressable,Linking,Alert,StyleSheet,ScrollView } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
-import { File } from 'expo-file-system';
+import {randomUUID} from 'expo-crypto';
+import { File,Paths } from 'expo-file-system';
 import { setAudioModeAsync,useAudioPlayer,useAudioPlayerStatus } from 'expo-audio';
 import Storage from '@react-native-async-storage/async-storage';
 import { getApi } from './api';
-import { endpoint,language,rates,splitText,type Reader,type Mode,type Source } from './use-reader';
+import { endpoint,language,rates,splitText,type Reader,type Mode,type DailyRequest,type Source } from './use-reader';
 
 type Voice={id:string;lang:string;name:string};
 const speech=requireOptionalNativeModule<{voices:()=>Promise<Voice[]>;render:(text:string,voice:string)=>Promise<string>}>('NexdoReader');
-export function loadReading(id:string,mode:Mode,lens?:Lens){
+export function loadReading(id:string,mode:Mode,lens?:Lens,daily?:DailyRequest){
+  if(daily)return getApi().post<Source>('/api/listen/daily',daily,{timeoutMs:125000});
   return getApi().post<Source>(endpoint,{id,mode,lens},{timeoutMs:50000});
 }
 function Button({label,press,active=false}:{label:string;press:()=>void;active?:boolean}){
@@ -21,6 +23,28 @@ function Button({label,press,active=false}:{label:string;press:()=>void;active?:
   </Pressable>;
 }
 function remove(uri:string){try{new File(uri).delete();}catch{}}
+function DailyPlayer({r}:{r:Reader}){
+ const audio=r.source!.audio!;
+ const [uri,set]=useState(''),[failed,fail]=useState(false),[show,toggle]=useState(false);
+ useEffect(()=>{
+ let live=true,file:File|undefined;
+ getApi().requestBytes(audio).then(bytes=>{
+ if(!live)return;
+ if(!bytes?.mime.startsWith('audio/wav'))throw Error();
+ file=new File(Paths.cache,randomUUID()+'.wav');
+ file.create();
+ file.write(bytes.base64,{encoding:'base64'});
+ set(file.uri);
+ }).catch(()=>{if(live)fail(true)});
+ return ()=>{live=false;if(file)remove(file.uri)};
+ },[audio]);
+ return <>
+ {failed?<Button label="Retry audio" press={()=>r.jump(r.station!.index)}/>:uri?<Section uri={uri} title={r.active!.item.title} rate={r.rate} resume={0} save={()=>{}} done={r.next}/>:<Text style={styles.white}>Loading audio…</Text>}
+ <RadioControls reader={r}/>
+ {r.station?.mode!=='Driving'&&<Button label={show?'Hide transcript':'Transcript'} press={()=>toggle(!show)}/>}
+ {show&&<Text style={styles.white}>{r.source!.text}</Text>}
+ </>
+}
 function Narrator({reader:r}:{reader:Reader}){
   const item=r.active!.item;
   const parts=useMemo(()=>splitText(r.source!.text,2400),[r.source]);
@@ -130,9 +154,9 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
         {!!r.notice&&<Text style={styles.white}>{r.notice}</Text>}
       </>}
       {r.active&&<>
-        <Text style={styles.white}>{r.answer?'AI ANSWER':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
+        <Text style={styles.white}>{r.answer?'AI ANSWER':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
         <Text style={[styles.white,{fontWeight:'700',fontSize:21}]}>{r.active.item.title}</Text>
-        {r.explore?null:r.error?<Text style={styles.white}>{r.error}</Text>:r.source?<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>Loading article…</Text>}
+        {r.explore?null:r.error?<><Text style={styles.white}>{r.error}</Text>{r.station?.daily&&<Button label="Retry" press={()=>r.jump(r.station!.index)}/>}</>:r.source?r.source.audio?<DailyPlayer key={r.key} r={r}/>:<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>{r.station?.daily?'Preparing your two-host podcast…':'Loading article…'}</Text>}
         {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
         {r.station&&!r.source&&<RadioControls reader={r}/>}
         <View style={styles.row}>

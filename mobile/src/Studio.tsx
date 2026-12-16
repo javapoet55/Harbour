@@ -171,7 +171,9 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
           {!!s.error && <Text style={ui.text}>{s.error}</Text>}
         </>
       )}
-      <Text style={ui.text}>How much time do you have?</Text>
+      <Text style={ui.text}>
+        {s.daily ? 'Custom playlists use device voice. Choose a length to switch.' : 'How much time do you have?'}
+      </Text>
       <View style={ui.row}>
         {lengths.map((n) => (
           <Chip

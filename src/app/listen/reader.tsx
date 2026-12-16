@@ -4,10 +4,10 @@ import type {Lens} from '@/lib/radio-plan';
 import {Pause,Play} from 'lucide-react';
 import {RadioHeader,RadioNav} from './radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
-import { endpoint,language,rates,splitText,type Reader,type Mode,type Source } from '@/lib/use-reader';
+import { endpoint,language,rates,splitText,type Reader,type Mode,type DailyRequest,type Source } from '@/lib/use-reader';
 
-export async function loadReading(id:string,mode:Mode,lens?:Lens):Promise<Source>{
-  const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,mode,lens})});
+export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:DailyRequest):Promise<Source>{
+  const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(daily??{id,mode,lens})});
   const body=await res.json();
   if(!res.ok)throw Error(body.error||'Could not load article.');
   return body;
@@ -15,6 +15,16 @@ export async function loadReading(id:string,mode:Mode,lens?:Lens):Promise<Source
 function get(key:string){try{return localStorage.getItem(key)??'';}catch{return '';}}
 function save(key:string,value:string){try{localStorage.setItem(key,value);}catch{}}
 
+function DailyPlayer({r}:{r:Reader}){
+ const ref=useRef<HTMLAudioElement>(null);
+ const [playing,play]=useState(false),[failed,fail]=useState(false);
+ return <>
+ <audio ref={ref} style={{width:'100%'}} controls autoPlay src={r.source!.audio} onLoadedMetadata={e=>{e.currentTarget.playbackRate=r.rate}} onPlay={()=>play(true)} onPause={()=>play(false)} onError={()=>fail(true)} onEnded={r.next}/>
+ <RadioNav reader={r}><button className="air-pause" onClick={()=>{const a=ref.current;if(a?.paused)void a.play().catch(()=>fail(true));else a?.pause()}}>{playing?'Pause':'Play'}</button></RadioNav>
+ {failed&&<button onClick={()=>r.jump(r.station!.index)}>Retry audio</button>}
+ {r.station?.mode!=='Driving'&&<details><summary>Transcript</summary><p style={{whiteSpace:'pre-line'}}>{r.source!.text}</p></details>}
+ </>
+}
 function Narrator({reader}:{reader:Reader}){
   const chunks=useMemo(()=>splitText(reader.source!.text,210),[reader.source]);
   const lang=language(reader.active!.item);
@@ -94,9 +104,9 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
     {(r.active||r.queue.length>0)&&<section className={r.station?"nr-player air-player air-"+r.station.mode:"nr-player"}>
       {r.station&&<RadioHeader reader={r}/>}
       {r.active&&<>
-        <small>{r.answer?'AI ANSWER':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
-        {r.explore?null:r.error?<p role="alert">{r.error}</p>:r.source?<Narrator key={r.key} reader={r}/>:<p role="status">Preparing narration…</p>}
+        {r.explore?null:r.error?<p role="alert">{r.error} {r.station?.daily&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}
         {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
         <div className="nr-actions">

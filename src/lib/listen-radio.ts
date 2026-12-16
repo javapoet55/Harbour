@@ -12,6 +12,8 @@ export const hints = {
   article: 'Full text read by your device. Listening times vary.',
 };
 export type Station = {
+  daily?: boolean;
+  onReady?: () => void;
   owner: string;
   items: DiscoveryItem[];
   format: Format;
@@ -89,7 +91,7 @@ export function headline(item: DiscoveryItem) {
 
 export function radioLead(item: DiscoveryItem, index: number) {
   const intro: Record<string, string> = {
-    English: 'Welcome to your daily mix on NexDo Radio.',
+    English: 'Welcome to your playlist on NexDo Radio.',
     Spanish: 'Te damos la bienvenida a tu selección diaria en NexDo Radio.',
     Tamil: 'நெக்ஸ்டூ ரேடியோவில் உங்கள் தினசரி செய்தித் தொகுப்புக்கு வரவேற்கிறோம்.',
     Hindi: 'नेक्सडू रेडियो पर आपकी पसंद की आज की खबरों में आपका स्वागत है।',

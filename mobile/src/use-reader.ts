@@ -4,7 +4,8 @@ import type { DiscoveryItem } from './listen-discovery';
 import { radioLead, type Station, type Format } from './listen-radio';
 export type Mode = 'article' | 'brief';
 export type Reading = { item: DiscoveryItem; mode: Format };
-export type Source = { text: string; owner: string };
+export type DailyRequest = { ids: string[]; index: number; lens?: Lens };
+export type Source = { audio?: string; text: string; owner: string };
 export const endpoint = '/api/listen/reader';
 export const rates = [0.75, 1, 1.25, 1.5, 2];
 export const language = (item: DiscoveryItem) =>
@@ -24,7 +25,7 @@ export function splitText(text: string, limit: number) {
   if (rest) chunks.push(rest);
   return chunks;
 }
-export function useReader(load: (id: string, mode: Mode, lens?: Lens) => Promise<Source>) {
+export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: DailyRequest) => Promise<Source>) {
   const [active, setActive] = useState<Reading>(),
     [source, setSource] = useState<Source>(),
     [error, setError] = useState('');
@@ -75,6 +76,19 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens) => Promise
     notify('');
     onAir(session);
     setActive({ item, mode: format });
+    if (session.daily) {
+      load(item.id, 'article', undefined, { ids: items.map((i) => i.id), index, lens: session.lens })
+        .then((value) => {
+          if (request !== pending.current) return;
+          if (!value.audio || value.owner !== owner) throw Error('Refresh Listen to play your mix.');
+          session.onReady?.();
+          setSource(value);
+        })
+        .catch((e) => {
+          if (request === pending.current) setError(e instanceof Error ? e.message : 'Recording failed.');
+        });
+      return;
+    }
     const cached = cache.current.get(item.id);
     if (format === 'headline' || cached) {
       setSource(cached ?? { owner, text: radioLead(item, index) });
@@ -202,7 +216,7 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens) => Promise
     [answer, active],
   );
   const nowSource = useMemo(
-    () => (answer && source ? { ...source, text: answer.text } : source),
+    () => (answer && source ? { ...source, audio: undefined, text: answer.text } : source),
     [answer, source],
   );
   return {

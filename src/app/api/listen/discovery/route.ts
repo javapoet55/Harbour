@@ -1,3 +1,4 @@
+import { quotaDay } from '@/server/ai-quota';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { prisma } from '@/server/db';
@@ -9,9 +10,10 @@ import { topics, discoveryLanguages } from '@/lib/listen-discovery';
 
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
-  try{const {id}=await requireUser();
+  try{const {id,timeZone}=await requireUser();
+    const clips=await prisma.dailyClip.findMany({where:{userId:id,day:quotaDay(timeZone).day},orderBy:{slot:'asc'},select:{details:true}});
     const votes=await prisma.radioEntry.findMany({where:{userId:id,kind:'vote'},select:{key:true,value:true}});
-    return reply({...await discoveryData(id,true),owner:id,votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
+    return reply({...await discoveryData(id,true),owner:id,dailyMix:clips.map(row=>JSON.parse(row.details)),votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
 });
 const action=z.union([
   z.object({action:z.literal('preferences'),interests:z.array(z.string().refine(v=>topics.some(t=>t.id===v))).min(1).max(topics.length),language:z.enum(discoveryLanguages)}),

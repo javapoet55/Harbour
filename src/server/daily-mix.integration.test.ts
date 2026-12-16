@@ -1,0 +1,95 @@
+import { it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { prisma } from './db';
+import { GET, POST } from '@/app/api/listen/daily/route';
+import { makeClip, MAX_STORIES } from './daily-mix';
+import { currentVoiceUsage } from './voice/usage';
+const m = vi.hoisted(() => ({ user: vi.fn(), fetch: vi.fn(), data: vi.fn() }));
+vi.mock('@/server/auth', () => ({ requireUser: m.user }));
+vi.mock('@/server/listen-discovery', () => ({ discoveryData: m.data }));
+vi.mock('@/server/listen-article', () => ({ fetchArticle: async () => ({ text: 'Test story.' }) }));
+vi.mock('@/server/health/telemetry', () => ({
+  healthRoute: (_: string, fn: unknown) => fn,
+  observedFetch: m.fetch,
+}));
+const owner = crypto.randomUUID(),
+  other = crypto.randomUUID(),
+  ids = ['a', 'b', 'c', 'd', 'e'].map((v) => v.repeat(64));
+const url = 'https://nexdo.test';
+const post = (lineup = ids, index = 0) =>
+  POST(
+    new Request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: lineup, index }),
+    }),
+  );
+beforeAll(async () => {
+  vi.stubEnv('OPENAI_API_KEY', 'mock');
+  for (const id of [owner, other])
+    await prisma.user.create({ data: { id, email: id + '@nexdo.test', name: 'User', passwordHash: 'unused' } });
+  m.user.mockResolvedValue({ id: owner, timeZone: 'UTC' });
+  m.data.mockResolvedValue({
+    feeds: [
+      {
+        items: ids.map((id) => ({
+          id,
+          title: 'Test',
+          kind: 'article',
+          publisher: 'Example',
+          url: url + '/story',
+        })),
+      },
+    ],
+  });
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await prisma.user.deleteMany({ where: { id: { in: [owner, other] } } });
+});
+it('caps decoded audio and pauses at ten minutes for the full lineup', () => {
+  const clip = makeClip(Array(4).fill(new Uint8Array(48000 * 35)));
+  expect(clip.seconds * MAX_STORIES).toBe(600);
+  expect((clip.wav.length - 44) * MAX_STORIES).toBe(600 * 48000);
+  expect(() => makeClip([])).toThrow();
+});
+it('locks a single lineup, alternates hosts and serves private replays without extra voice usage', async () => {
+  const voices: string[] = [];
+  m.fetch.mockImplementation(async (endpoint: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    if (endpoint.endsWith('/responses')) {
+      expect(body.instructions).toContain('American English');
+      return Response.json({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            content: [
+              { type: 'output_text', text: JSON.stringify({ turns: ['Hello', 'News', 'Why?', 'Context'] }) },
+            ],
+          },
+        ],
+      });
+    }
+    voices.push(body.voice);
+    return new Response(new Uint8Array(48000), { headers: { 'content-type': 'audio/pcm' } });
+  });
+  expect((await post([...ids, 'f'.repeat(64)])).status).toBe(400);
+  expect((await post([ids[0], ids[0]])).status).toBe(400);
+  const response = await post();
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.text).toContain('Ash — Context');
+  expect(voices).toEqual(['coral', 'ash', 'coral', 'ash']);
+  expect((await post([...ids].reverse())).status).toBe(409);
+  expect((await post()).status).toBe(200);
+  expect(m.fetch).toHaveBeenCalledTimes(5);
+  expect((await currentVoiceUsage(owner, 'UTC')).usedSeconds).toBe(5);
+  const audio = await GET(new Request(url + body.audio, { headers: { range: 'bytes=0-3' } }));
+  expect(audio.status).toBe(206);
+  expect(await audio.text()).toBe('RIFF');
+  m.user.mockResolvedValueOnce({ id: other, timeZone: 'UTC' });
+  expect((await GET(new Request(url + body.audio))).status).toBe(404);
+  m.fetch.mockRejectedValue(new Error('offline'));
+  for (let i = 0; i < 3; i++) expect((await post(ids, 1)).status).toBe(502);
+  expect((await post(ids, 1)).status).toBe(409);
+});

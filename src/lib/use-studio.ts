@@ -13,9 +13,14 @@ export function useStudio(data: DiscoveryData, send: Send) {
     [review, show] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState('');
-  const [override, change] = useState<number>(),
+  const [override, changeOverride] = useState<number>(),
     [custom, input] = useState('');
-  const minutes = override ?? profile?.minutes ?? 0;
+  const [daily, setDaily] = useState(true);
+  function change(n?: number) {
+    changeOverride(n);
+    setDaily(false);
+  }
+  const minutes = daily ? 0 : (override ?? profile?.minutes ?? 0);
   const valid =
     draft.topics.length > 0 &&
     /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time) &&
@@ -38,7 +43,8 @@ export function useStudio(data: DiscoveryData, send: Send) {
   function apply(p?: Profile) {
     temporary(p);
     open(false);
-    change(undefined);
+    changeOverride(undefined);
+    setDaily(!p?.minutes);
     input('');
     write('');
   }
@@ -58,6 +64,7 @@ export function useStudio(data: DiscoveryData, send: Send) {
       } else {
         save(result.profile ?? undefined);
         apply();
+        setDaily(!result.profile?.minutes);
       }
     } catch (e) {
       fail(e instanceof Error ? e.message : 'Try again.');
@@ -66,6 +73,8 @@ export function useStudio(data: DiscoveryData, send: Send) {
     }
   }
   return {
+    daily,
+    setDaily,
     saved,
     once,
     profile,

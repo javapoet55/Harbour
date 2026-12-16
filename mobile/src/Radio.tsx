@@ -69,12 +69,14 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
       </Text>
       <Text style={css.light}>
         {s.items.length
-          ? s.items.length +
-            (s.items.length === 1 ? ' story' : ' stories') +
-            ' · ' +
-            (s.studio.minutes && s.format === 'article' ? 'Excerpts' : styles[s.format]) +
-            ' · ' +
-            (lang === 'Any language' ? 'Original languages' : lang)
+          ? s.studio.daily
+            ? 'Two AI hosts · American English · Up to 10 min'
+            : s.items.length +
+              (s.items.length === 1 ? ' story' : ' stories') +
+              ' · ' +
+              (s.studio.minutes && s.format === 'article' ? 'Excerpts' : styles[s.format]) +
+              ' · ' +
+              (lang === 'Any language' ? 'Original languages' : lang)
           : 'No matching articles yet. Try more topics or another language.'}
       </Text>
       <View style={css.row}>
@@ -83,28 +85,43 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         )}
         <Action title="Interests" press={tune} />
       </View>
+      <View style={css.row}>
+        <Action title="Daily Mix" selected={s.studio.daily} press={() => s.studio.setDaily(true)} />
+        <Action title="Custom playlist" selected={!s.studio.daily} press={() => s.studio.setDaily(false)} />
+      </View>
+      {s.studio.daily && (
+        <Text style={css.light}>
+          Coral and Ash host one morning briefing per day. Play sends story text and listening preferences to
+          OpenAI and uses voice minutes. Replays use saved audio.{' '}
+          {s.locked && ' Today’s lineup is set. Changes apply tomorrow or in a custom playlist.'}
+        </Text>
+      )}
       <StudioPanel s={s.studio} summary={s.summary} matched={s.matched} />
       <Stations s={s} />
-      <View style={css.row}>
-        {formats.map((f) => (
-          <Action
-            key={f}
-            title={s.studio.minutes && f === 'article' ? 'Excerpts' : styles[f]}
-            selected={f === s.format}
-            press={() => s.tune(s.count, f)}
-          />
-        ))}
-      </View>
-      <Text style={css.light}>
-        {s.studio.minutes && s.format === 'article' ? 'Your device reads timed excerpts.' : hints[s.format]}
-      </Text>
-      {!s.studio.minutes && !s.studio.profile?.limit && (
-        <View style={css.row}>
-          <Text style={css.white}>Stories per mix</Text>
-          {counts.map((n) => (
-            <Action key={n} title={String(n)} selected={s.count === n} press={() => s.tune(n, s.format)} />
-          ))}
-        </View>
+      {!s.studio.daily && (
+        <>
+          <View style={css.row}>
+            {formats.map((f) => (
+              <Action
+                key={f}
+                title={s.studio.minutes && f === 'article' ? 'Excerpts' : styles[f]}
+                selected={f === s.format}
+                press={() => s.tune(s.count, f)}
+              />
+            ))}
+          </View>
+          <Text style={css.light}>
+            {s.studio.minutes && s.format === 'article' ? 'Your device reads timed excerpts.' : hints[s.format]}
+          </Text>
+          {!s.studio.minutes && !s.studio.profile?.limit && (
+            <View style={css.row}>
+              <Text style={css.white}>Stories per mix</Text>
+              {counts.map((n) => (
+                <Action key={n} title={String(n)} selected={s.count === n} press={() => s.tune(n, s.format)} />
+              ))}
+            </View>
+          )}
+        </>
       )}
       {!!s.items.length && (
         <>

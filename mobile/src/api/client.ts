@@ -242,7 +242,7 @@ export function createApiClient(options: ApiClientOptions) {
     let response: Response;
     let bytes: ArrayBuffer;
     try {
-      response = await doFetch(url, { method: 'GET', headers: { Accept: path.startsWith('/api/listen?') ? 'audio/mpeg' : 'image/jpeg, image/png' }, credentials: 'include', redirect: 'manual', signal: controller.signal });
+      response = await doFetch(url, { method: 'GET', headers: { Accept: path.startsWith('/api/listen/daily?') ? 'audio/wav' : path.startsWith('/api/listen?') ? 'audio/mpeg' : 'image/jpeg, image/png' }, credentials: 'include', redirect: 'manual', signal: controller.signal });
       // A 404 is "no card", not a failure, and its body is JSON — read it as text either way.
       bytes = response.ok ? await response.arrayBuffer() : new ArrayBuffer(0);
     } catch (cause) {

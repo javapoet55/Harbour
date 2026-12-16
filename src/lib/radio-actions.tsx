@@ -362,13 +362,15 @@ export function StoryActions({ r }: { r: Reader }) {
                 ))}
               </Row>
               <Row>
-                <Action
-                  title="Hear answer"
-                  press={() => {
-                    r.setAnswer(result);
-                    r.setExplore(false);
-                  }}
-                />
+                {!r.station?.daily && (
+                  <Action
+                    title="Hear answer"
+                    press={() => {
+                      r.setAnswer(result);
+                      r.setExplore(false);
+                    }}
+                  />
+                )}
                 <Action
                   title="Copy into note"
                   press={() =>

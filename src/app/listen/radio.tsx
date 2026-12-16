@@ -39,7 +39,9 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
           <Radio size={17} /> MY AI RADIO
         </small>
         <h2>{s.title}</h2>
-        {s.items.length ? (
+        {s.items.length && s.studio.daily ? (
+          <p>Two AI hosts · American English · Up to 10 min</p>
+        ) : s.items.length ? (
           <p>
             {s.items.length} {s.items.length === 1 ? 'story' : 'stories'} ·{' '}
             {s.studio.minutes && s.format === 'article' ? 'Excerpts' : styles[s.format]} ·{' '}
@@ -61,29 +63,48 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         </div>
       </div>
       <div className="air-body">
+        <div className="air-row">
+          <button aria-pressed={s.studio.daily} onClick={() => s.studio.setDaily(true)}>
+            Daily Mix
+          </button>
+          <button aria-pressed={!s.studio.daily} onClick={() => s.studio.setDaily(false)}>
+            Custom playlist
+          </button>
+        </div>
+        {s.studio.daily && (
+          <p>
+            Coral and Ash host one morning briefing per day. Play sends story text and listening preferences to
+            OpenAI and uses voice minutes. Replays use saved audio.{' '}
+            {s.locked && ' Today’s lineup is set. Changes apply tomorrow or in a custom playlist.'}
+          </p>
+        )}
         <StudioPanel s={s.studio} summary={s.summary} matched={s.matched} />
         <Stations s={s} />
-        <div className="air-row" role="group" aria-label="Radio format">
-          {formats.map((f) => (
-            <button key={f} aria-pressed={s.format === f} onClick={() => s.tune(s.count, f)}>
-              {s.studio.minutes && f === 'article' ? 'Excerpts' : styles[f]}
-            </button>
-          ))}
-        </div>
-        <p>
-          {s.studio.minutes && s.format === 'article'
-            ? 'Your device reads timed excerpts from available articles.'
-            : hints[s.format]}
-        </p>
-        {!s.studio.minutes && !s.studio.profile?.limit && (
-          <div className="air-row">
-            <strong>Stories per mix</strong>
-            {counts.map((n) => (
-              <button key={n} aria-pressed={s.count === n} onClick={() => s.tune(n, s.format)}>
-                {n}
-              </button>
-            ))}
-          </div>
+        {!s.studio.daily && (
+          <>
+            <div className="air-row" role="group" aria-label="Radio format">
+              {formats.map((f) => (
+                <button key={f} aria-pressed={s.format === f} onClick={() => s.tune(s.count, f)}>
+                  {s.studio.minutes && f === 'article' ? 'Excerpts' : styles[f]}
+                </button>
+              ))}
+            </div>
+            <p>
+              {s.studio.minutes && s.format === 'article'
+                ? 'Your device reads timed excerpts from available articles.'
+                : hints[s.format]}
+            </p>
+            {!s.studio.minutes && !s.studio.profile?.limit && (
+              <div className="air-row">
+                <strong>Stories per mix</strong>
+                {counts.map((n) => (
+                  <button key={n} aria-pressed={s.count === n} onClick={() => s.tune(n, s.format)}>
+                    {n}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
         {s.items.length > 0 && (
           <>

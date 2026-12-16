@@ -39,7 +39,7 @@ function Dictate({ s }: { s: Studio }) {
       active.current.abort();
       return;
     }
-    const w = window as Window & {
+    const w = window as unknown as {
       SpeechRecognition?: new () => Recognition;
       webkitSpeechRecognition?: new () => Recognition;
     };
@@ -254,7 +254,8 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
         </div>
       )}
       <strong className="air-row">
-        <Clock3 size={17} /> How much time do you have?
+        <Clock3 size={17} />{' '}
+        {s.daily ? 'Custom playlists use device voice. Choose a length to switch.' : 'How much time do you have?'}
       </strong>
       <div className="air-row mix-time">
         {lengths.map((n) => (

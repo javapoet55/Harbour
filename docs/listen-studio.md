@@ -11,3 +11,9 @@ Station tools include named stations, share codes, Knowledge Vault search, yeste
 Use Ask, translate or save during playback. Questions, translated digests, implications and summaries across publishers require readable articles. Comparison requires at least two matching publisher domains in current or previous UTC editions. Verify the linked originals. Hear answers with a matching local voice. Save notes explicitly. Review tasks include the publisher link and note. An existing review task for a story is reused.
 
 The standard PostgreSQL migration adds an optional radio profile and account-owned RadioEntry rows. SQLite mirrors it. No new secrets or worker required. OPENAI_API_KEY powers profile previews and insights with separate AI_DAILY_LIMIT counters. No automatic paid summaries or additional scheduled web searches. Native clients need a build containing the existing NexdoReader module.
+
+## Daily Mix
+
+Play Daily Mix locks the account's local-day lineup on first request. Up to five segments each have four alternating turns from Coral and Ash in American English. GPT uses publisher text and the audience lens. Unreadable pages get a brief headline discussion. OPENAI_LISTEN_MODEL selects the script model and OPENAI_LISTEN_TTS_MODEL selects a PCM-capable speech model. There is no local narration fallback. Custom playlists retain device playback and separate timing controls.
+
+Each segment has a 120-second decoded audio ceiling including pauses. Replays and seeking reuse private audio. Generation counts toward the shared 100-minute monthly voice allowance. Failed attempts can incur provider costs and are limited to three per segment. Audio and scripts are stored in DailyClip. Generation of a new lineup prunes rows older than two UTC days. Budget up to 28.8 MB of PCM per full account edition before database overhead. GET only serves today's authenticated account and supports byte ranges.

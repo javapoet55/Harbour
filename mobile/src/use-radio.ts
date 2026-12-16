@@ -23,7 +23,8 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
     };
   }, [key, store]);
   const studio = useStudio(data, send);
-  const { profile, minutes } = studio;
+  const [locked, lock] = useState(data.dailyMix ?? []);
+  const { profile, minutes, daily } = studio;
   const { count, format: normal, edition, cursor } = preset ?? defaults;
   const [chosen, choose] = useState<{ minutes: number; format: Format }>();
   const format = minutes
@@ -43,22 +44,44 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
   const pool = rankVotes(base, votes, calendar).slice(0, profile?.limit || 30);
   const current = { ...(profile ?? initial(data)), minutes };
   const [clock] = useState(() => new Date().getHours());
-  const title = mode === 'Everyday' ? (clock < 12 ? 'Your morning briefing' : 'Your daily mix') : mode + ' mix';
+  const title = daily
+    ? 'Daily Mix'
+    : mode === 'Everyday'
+      ? clock < 12
+        ? 'Your morning briefing'
+        : 'Your playlist'
+      : mode + ' mix';
 
   const plan = minutes ? slots(pool, minutes * 60, format, reader.rate, minutes) : [];
-  const items = minutes ? plan.map((slot) => slot.item) : pool.slice(0, profile?.limit || count);
+  const items = daily
+    ? locked.length
+      ? locked
+      : pool.slice(0, 5)
+    : minutes
+      ? plan.map((slot) => slot.item)
+      : pool.slice(0, profile?.limit || count);
   const estimate = plan.reduce((sum, v) => sum + v.seconds, 0);
   const summary = minutes
     ? editionName(minutes) + ' · ~' + runtime(estimate) + ' of ' + minutes + ' min at ' + reader.rate + '×'
     : '';
-  const id = editionFor(items, format);
+  const id = daily ? 'daily:' + editionFor(items, 'headline') : editionFor(items, format);
   const offset = !minutes && id === edition && cursor <= items.length ? cursor : 0;
   const finished = items.length > 0 && offset === items.length;
   const day = items
     .map((i) => i.publishedAt)
     .sort()
     .at(-1);
-  const label = finished ? 'Replay edition' : offset ? 'Resume radio' : 'Play my radio';
+  const label = daily
+    ? finished
+      ? 'Replay Daily Mix'
+      : offset
+        ? 'Resume Daily Mix'
+        : 'Play Daily Mix'
+    : finished
+      ? 'Replay edition'
+      : offset
+        ? 'Resume radio'
+        : 'Play my radio';
   function save(value: Preset) {
     set(value);
     void store.setItem(key, JSON.stringify(value)).catch(() => {});
@@ -74,6 +97,8 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
     const owner = data.owner;
     if (!owner || !items[index]) return;
     reader.broadcast({
+      daily,
+      onReady: () => lock(items),
       owner,
       items,
       format,
@@ -90,6 +115,7 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
     });
   }
   return {
+    locked: !!locked.length,
     studio,
     title,
     mode,

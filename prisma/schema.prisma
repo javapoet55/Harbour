@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  dailyClips DailyClip[]
   radioEntries RadioEntry[]
   listenDiscoveryPreference ListenDiscoveryPreference?
   listenDiscoverySaved ListenDiscoverySaved[]
@@ -1241,4 +1242,21 @@ model RadioEntry {
   value String
   updatedAt DateTime @updatedAt
   @@id([userId,kind,key])
+}
+
+model DailyClip {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day String
+  slot Int
+  story String
+  details String
+  transcript String?
+  wav Bytes?
+  attempts Int @default(0)
+  lease String?
+  until DateTime?
+  @@id([userId,day,slot])
+  @@unique([userId,day,story])
+  @@index([day])
 }
