@@ -10,6 +10,10 @@ on:
       - 'src/app/api/listen/**'
       - 'src/app/listen/**'
       - 'mobile/app/listen.tsx'
+      - 'mobile/src/Discovery.tsx'
+      - 'mobile/src/*discovery.ts'
+      - 'src/lib/use-discovery.ts'
+      - 'src/app/api/admin/listen-discovery/**'
       - 'prisma/**'
       - '.github/workflows/listen-checks.yml'
   workflow_dispatch:
@@ -30,7 +34,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- src/server/listen-article.test.ts src/server/listen.test.ts src/server/listen-library.test.ts src/app/api/listen/route.test.ts src/server/listen-cost-report.test.ts src/server/ai-api-costs.test.ts src/app/api/admin/listen-costs/route.test.ts
+      - run: npm test -- src/server/listen-discovery-policy.test.ts src/server/listen-article.test.ts src/server/listen.test.ts src/server/listen-library.test.ts src/app/api/listen/route.test.ts src/server/listen-cost-report.test.ts src/server/ai-api-costs.test.ts src/app/api/admin/listen-costs/route.test.ts
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 15
