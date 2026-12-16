@@ -22,7 +22,13 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
     'use server';
     const token=await sessionToken();
     if(!token)redirect('/login');
-    const body=Object.fromEntries(Array.from(form.entries()).filter(([key])=>!key.startsWith(' className="admin-analytics-page">
+    const body=Object.fromEntries(Array.from(form.entries()).filter(([key])=>!key.startsWith('$')).map(([key,value])=>[key,Number(value)]));
+    try{
+      await backendJson('/api/admin/listen-discovery',z.object({ok:z.literal(true)}),{method:'POST',token,body});
+    }catch{redirect('/listen-discovery?'+rangeQuery(range)+'&result=failed');}
+    redirect('/listen-discovery?'+rangeQuery(range)+'&result=saved');
+  }
+  return <div className="admin-analytics-page">
     <PageHeading title="Listen Discovery" description="Daily editions and publisher link activity">
       <AdminDateRangeFilter key={range.from+'-'+range.to} from={range.from} to={range.to} today={new Date().toISOString().slice(0,10)} label={adminDateRangeLabel(range)} pathname="/listen-discovery"/>
     </PageHeading>
@@ -45,26 +51,6 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
       </form>
     </section>}
     <section className="admin-card"><h2>{report.users} people opened links · {report.saves} links still saved from this period</h2>
-      <p>Opens count once per person, link and UTC day for the last 90 days. Playback happens externally.</p>
-      <h2>${report.rows.reduce((n,r)=>n+r.cost,0).toFixed(4)} estimated spend</h2>
-      <p>Includes model tokens and estimated search fees. {report.unknown} runs have incomplete costs.</p>
-    </section>
-    <section className="admin-card" style={{overflowX:'auto'}}><table className="admin-table">
-      <thead><tr>{['Topic','Last run (UTC)','Latest status','Picks','Opens','Searches','Est. USD'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{report.rows.map(r=><tr key={r.topic}><td>{r.topic}</td><td>{r.day}</td><td>{r.status}</td><td>{r.items}</td><td>{r.opens}</td><td>{r.searches}</td><td>{r.cost.toFixed(4)}</td></tr>)}</tbody>
-    </table></section>
-  </div>;
-}
-)).map(([key,value])=>[key,Number(value)]));
-    try{
-      await backendJson('/api/admin/listen-discovery',z.object({ok:z.literal(true)}),{method:'POST',token,body});
-    }catch{redirect('/listen-discovery?'+rangeQuery(range)+'&result=failed');}
-    redirect('/listen-discovery?'+rangeQuery(range)+'&result=saved');
-  }
-  return <div className="admin-analytics-page">
-    <PageHeading title="Listen Discovery" description="Daily editions and publisher link activity">
-      <AdminDateRangeFilter key={range.from+'-'+range.to} from={range.from} to={range.to} today={new Date().toISOString().slice(0,10)} label={adminDateRangeLabel(range)} pathname="/listen-discovery"/>
-    </PageHeading>
     <section className="admin-card"><h2>{report.users} people opened links · {report.saves} links still saved from this period</h2>
       <p>Opens count once per person, link and UTC day for the last 90 days. Playback happens externally.</p>
       <h2>${report.rows.reduce((n,r)=>n+r.cost,0).toFixed(4)} estimated spend</h2>
