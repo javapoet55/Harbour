@@ -51,7 +51,6 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
       </form>
     </section>}
     <section className="admin-card"><h2>{report.users} people opened links · {report.saves} links still saved from this period</h2>
-    <section className="admin-card"><h2>{report.users} people opened links · {report.saves} links still saved from this period</h2>
       <p>Opens count once per person, link and UTC day for the last 90 days. Playback happens externally.</p>
       <h2>${report.rows.reduce((n,r)=>n+r.cost,0).toFixed(4)} estimated spend</h2>
       <p>Includes model tokens and estimated search fees. {report.unknown} runs have incomplete costs.</p>
