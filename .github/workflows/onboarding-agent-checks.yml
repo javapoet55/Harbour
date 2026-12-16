@@ -1,0 +1,31 @@
+name: Onboarding email agent checks
+on:
+  push:
+    branches: ['feature/onboarding-email-agent']
+  pull_request:
+    paths:
+      - 'src/server/onboarding*'
+      - 'src/server/email/onboarding.ts'
+      - 'src/app/api/onboarding/**'
+      - 'src/app/api/admin/onboarding-emails/**'
+      - 'admin/**'
+      - 'prisma/**'
+      - '.github/workflows/onboarding-agent-checks.yml'
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run src/server/onboarding-policy.test.ts src/server/onboarding-agent.integration.test.ts
+      - run: npm ci
+        working-directory: admin
+      - run: npm run typecheck
+        working-directory: admin

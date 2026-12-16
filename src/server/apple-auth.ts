@@ -1,3 +1,4 @@
+import { onboardingSchedule } from '@/server/onboarding-policy';
 import { observedFetch } from '@/server/health/telemetry';
 import bcrypt from 'bcryptjs';
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from 'jose';
@@ -73,7 +74,7 @@ export async function authenticateApple(input: { authorizationCode: string; rawN
   }
   const passwordHash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
   return prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({ data: { email, name, passwordHash, emailVerifiedAt: new Date(), preference: { create: {} } } });
+    const user = await tx.user.create({ data: { email, name, passwordHash, emailVerifiedAt: new Date(), preference: { create: {} }, onboardingEmail: { create: onboardingSchedule() } } });
     await tx.authIdentity.create({ data: { userId: user.id, provider: 'apple', subject, refreshToken: encryptCredential(exchange.refreshToken) } });
     return user;
   });
