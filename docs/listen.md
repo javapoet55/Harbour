@@ -12,10 +12,20 @@ Build fresh Expo binaries for iOS and Android to include background audio config
 
 The existing Expo app (iOS and Android) and web app use /api/listen/discovery. Each signed-in user can follow topics, filter by original language, and keep up to 100 publisher links in My Library independently of their generated episodes. Publisher access conditions apply. Discovery never downloads media or starts an episode conversion.
 
-The moments worker calls the cron-authenticated discovery tick. Production refreshes one unclaimed topic per minute starting at midnight UTC. One database claim per topic/day limits spend across replicas. The worker requests up to two web search tool calls per topic. Set NEXDO_LISTEN_DISCOVERY_ENABLED=false on the backend to pause new paid calls. Failed and uncertain runs stay claimed for the day. The last successful edition within the week remains available with its date. Admin → Reports → Listen Discovery shows costs, searches and daily unique link opens. Opens expire after 90 days. Model token estimates overlap the AI API receipt report.
+The moments worker calls the cron-authenticated discovery tick. Production refreshes one unclaimed topic per minute starting at midnight UTC. One database claim per topic/day limits spend across replicas. The worker requests up to two web search tool calls per topic. Set NEXDO_LISTEN_DISCOVERY_ENABLED=false on the backend to pause new paid calls. Failed and uncertain runs stay claimed for the day. The last successful edition within 72 hours remains available with its date. Admin → Reports → Listen Discovery shows costs, searches and daily unique link opens. Opens expire after 90 days. Model token estimates overlap the AI API receipt report.
 
 ### Filters and labels
 
 For You keeps the selected topic and original language. Latest sorts by publication day. Listen Only shows podcasts and videos. Saved spans all topics and languages. Trending compares distinct NexDo accounts opening a link in the last six hours against the preceding six hours, using the existing daily deduplicated launch records. It requires at least three recent accounts and an increase of at least two. Refresh to update.
 
 Breaking requires a significant development published today (UTC). Official requires a first-party announcement on an approved organization host. Editor’s Pick is the highest AI quality rating of at least 4/5 in each edition, with recency breaking ties. Audio denotes a podcast link. Runtime is optional and comes from source information extracted during the existing discovery request. Older editions can lack these fields.
+
+### Ranking
+
+The worker asks for up to 20 candidates per topic with two search calls maximum. Discovery rejects items over 72 hours old at intake and read time. Unknown publication times use midnight UTC. Saved bookmarks are independent. Freshness steps are 100/95/90/70/45 at 0/6/12/24/48 hours.
+
+Admin → Reports → Listen Discovery controls seven integer weights totaling 100 and the per-domain limit. Defaults are credibility 25, relevance 20, freshness 15, NexDo trending 15, significance 10, media 10, personalization 5. Credibility uses an editorial domain list, with lower confidence for open platforms. Story keys and normalized headline overlap suppress duplicates within a topic. The top ten surviving candidates are returned.
+
+When personalization is enabled and consent is recorded, saved links, recent opens and in-app podcast resume positions from episodes created since consent affect ordering locally on the server. External playback is unknown. No listening history is sent to the model.
+
+Optional backend YOUTUBE_API_KEY enables public YouTube Data API v3 counts, fetched in batches and cached in memory for one hour. Counts are displayed separately from NexDo's own trends. Missing credentials, quota exhaustion or provider errors leave the feed usable.

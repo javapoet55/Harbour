@@ -1225,3 +1225,8 @@ model ListenDiscoveryLaunch {
   @@id([userId, itemId, day])
   @@index([createdAt])
 }
+
+model ListenRanking {
+  id String @id
+  config String
+}

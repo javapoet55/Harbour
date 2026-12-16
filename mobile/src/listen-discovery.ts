@@ -14,6 +14,7 @@ export const topics = [
 ] as const;
 export const discoveryLanguages = ['Any language','English','Spanish','Tamil','Hindi'] as const;
 export type DiscoveryItem = {id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string;
+  publishedTime?:string; storyKey?:string; relevance?:number; youtubeViews?:string; youtubeLikes?:string;
   durationMinutes?:number; official?:boolean; significant?:boolean; quality?:number; editorPick?:boolean;
 };
 export type DiscoveryFeed = {category:string;day:string|null;status:string;items:DiscoveryItem[]};
@@ -35,7 +36,7 @@ export function filterPicks(filter:DiscoveryFilter, items:DiscoveryItem[], saved
   switch(filter) {
     case 'Saved': return saved;
     case 'Listen Only': return items.filter(i=>i.kind!=='article');
-    case 'Latest': return [...items].sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt));
+    case 'Latest': return [...items].sort((a,b)=>Date.parse(b.publishedTime??b.publishedAt)-Date.parse(a.publishedTime??a.publishedAt));
     case 'Trending': {
       const rank = new Map(trending.map((id,index)=>[id,index]));
       return items.filter(i=>rank.has(i.id)).sort((a,b)=>rank.get(a.id)!-rank.get(b.id)!);
@@ -52,5 +53,7 @@ export function pickLabels(item:DiscoveryItem, trending:string[], today=new Date
   if(item.official) labels.push('✓ Official');
   if(item.editorPick) labels.push('⭐ Editor’s Pick');
   if(item.kind!=='article' && item.durationMinutes) labels.push('🕒 '+item.durationMinutes+' min');
+  if(item.youtubeViews) labels.push('YouTube · '+Number(item.youtubeViews).toLocaleString()+' views');
+  if(item.youtubeLikes) labels.push('YouTube · '+Number(item.youtubeLikes).toLocaleString()+' likes');
   return labels;
 }

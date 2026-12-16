@@ -1,3 +1,4 @@
+import { rankingSchema, settings } from '@/server/listen-ranking';
 import { requireAdmin } from '@/server/admin-auth';
 import { prisma } from '@/server/db';
 import { adminApiFailure, adminJson, adminQueryRange, invalidRange } from '@/server/admin-api';
@@ -23,6 +24,18 @@ export async function GET(request: Request) {
         searches:group.reduce((n,r)=>n+(r.searchCalls??0),0),
         cost:group.reduce((n,r)=>n+(r.tokenCostUsd??0)+(r.searchCostUsd??0),0)};
     });
-    return adminJson({rows,users:users.length,saves,unknown:runs.filter(r=>r.tokenCostUsd===null||r.searchCostUsd===null).length});
+    const config=await prisma.listenRanking.findUnique({where:{id:'global'}});
+    return adminJson({ranking:settings(config?.config),youtube:!!process.env.YOUTUBE_API_KEY?.trim(),rows,users:users.length,saves,unknown:runs.filter(r=>r.tokenCostUsd===null||r.searchCostUsd===null).length});
+  }catch(e){return adminApiFailure(e);}
+}
+
+export async function POST(request:Request){
+  try{
+    await requireAdmin();
+    const parsed=rankingSchema.safeParse(await request.json().catch(()=>null));
+    if(!parsed.success)return adminJson({error:'Use whole weights totaling 100 and a publisher limit of 1–10.'},400);
+    const config=JSON.stringify(parsed.data);
+    await prisma.listenRanking.upsert({where:{id:'global'},create:{id:'global',config},update:{config}});
+    return adminJson({ok:true});
   }catch(e){return adminApiFailure(e);}
 }

@@ -1,0 +1,87 @@
+import { z } from 'zod';
+import type { DiscoveryItem as Pick } from '@/lib/listen-discovery';
+
+const weight=z.number().int().min(0).max(100);
+export const rankingSchema=z.object({
+  credibility:weight,relevance:weight,freshness:weight,popularity:weight,
+  significance:weight,audio:weight,personalization:weight,
+  publisherLimit:z.number().int().min(1).max(10)
+}).strict().refine(({publisherLimit,...rest})=>Object.values(rest).reduce((a,b)=>a+b,0)===100);
+export type Ranking=z.infer<typeof rankingSchema>;
+export const defaults:Ranking={credibility:25,relevance:20,freshness:15,popularity:15,significance:10,audio:10,personalization:5,publisherLimit:2};
+export function settings(raw?:string){
+  try{return rankingSchema.parse(JSON.parse(raw??''));}catch{return defaults;}
+}
+
+export function freshness(item:{publishedAt:string;publishedTime?:string},now:number){
+  const hours=(now-Date.parse(item.publishedTime??item.publishedAt))/3600000;
+  if(!Number.isFinite(hours)||hours<0||hours>72)return 0;
+  return hours<6?100:hours<12?95:hours<24?90:hours<48?70:45;
+}
+
+const trusted=['reuters.com','apnews.com','bbc.com','nature.com','science.org','npr.org','wsj.com','ft.com','thehindu.com','indianexpress.com'];
+export function publisher(item:Pick){
+  const host=new URL(item.url).hostname;
+  return host.split('.').slice(-2).join('.');
+}
+function credibility(item:Pick){
+  if(item.official)return 100;
+  const host=publisher(item);
+  if(['youtube.com','spotify.com','apple.com'].includes(host))return 45;
+  return trusted.includes(host)?95:80;
+}
+function words(title:string){
+  return new Set(title.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u)
+    .filter(w=>w&&!['a','an','the','of','in','and','to','for','on','with'].includes(w)));
+}
+export function sameStory(a:Pick,b:Pick){
+  if(a.id===b.id||a.storyKey&&a.storyKey===b.storyKey)return true;
+  const x=words(a.title),y=words(b.title);
+  if(!x.size||!y.size)return false;
+  const overlap=Array.from(x).filter(w=>y.has(w)).length;
+  return overlap===x.size&&overlap===y.size||overlap>=4&&overlap/(x.size+y.size-overlap)>=.7;
+}
+export type History={saved:Pick[];opened:Set<string>;played:{title:string;language:string;position:number;minutes:number}[]};
+export function affinity(item:Pick,history?:History){
+  if(!history)return 50;
+  const tokens=words(item.title);
+  let value=40;
+  for(const episode of history.played){
+    if(episode.position<15)continue;
+    const depth=Math.min(1,episode.position/(60*Math.max(episode.minutes,1)));
+    const related=Array.from(words(episode.title)).some(w=>w.length>=3&&tokens.has(w));
+    value+=depth*((related?30:0)+(episode.language===item.language?5:0)+(item.kind==='audio'?10:0));
+  }
+  for(const s of history.saved){
+    if(s.id===item.id)continue;
+    if(publisher(s)===publisher(item))value+=8;
+    if(s.kind===item.kind)value+=2;
+  }
+  return Math.max(0,Math.min(100,value)-(history.opened.has(item.id)?40:0));
+}
+
+export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History){
+  const scored=items.flatMap(item=>{
+    const fresh=freshness(item,now);
+    if(!fresh)return [];
+    const index=trending.indexOf(item.id);
+    const score=credibility(item)*config.credibility+
+      (item.relevance??(item.quality??3)*20)*config.relevance+
+      fresh*config.freshness+(index<0?0:Math.max(60,100-index*4))*config.popularity+
+      (item.significant?100:0)*config.significance+
+      (item.kind==='audio'?100:item.kind==='video'?70:0)*config.audio+
+      affinity(item,history)*config.personalization;
+    return [{item,score,fresh}];
+  }).sort((a,b)=>b.score-a.score||b.fresh-a.fresh||a.item.id.localeCompare(b.item.id));
+  const result:Pick[]=[],counts=new Map<string,number>();
+  for(const {item} of scored){
+    const key=publisher(item),count=counts.get(key)??0;
+    if(count>=config.publisherLimit||result.some(other=>sameStory(item,other)))continue;
+    counts.set(key,count+1);
+    result.push({...item,editorPick:false});
+    if(result.length===10)break;
+  }
+  const best=result.find(i=>(i.quality??0)>=4);
+  if(best)best.editorPick=true;
+  return result;
+}

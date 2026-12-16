@@ -85,3 +85,47 @@ it('gates badge claims, expires breaking and only selects one editorial pick',()
   expect(pickLabels(picks[1],[],'2026-12-15')).toEqual(['⚡ Breaking','✓ Official','⭐ Editor’s Pick']);
   expect(pickLabels(picks[1],[],'2026-12-16')).not.toContain('⚡ Breaking');
 });
+
+import { affinity, defaults, freshness, rank, rankingSchema, sameStory } from './listen-ranking';
+import { attachStats } from './listen-youtube';
+const sample={...item,kind:'audio' as const,id:'one',category:'ai'};
+it('uses the exact freshness bands and expires cached recommendations after 72 hours',()=>{
+  const at=Date.parse('2026-12-16T12:00Z');
+  expect([0,6,12,24,48,72,72.01,96,168,-1].map(age=>freshness({
+    publishedAt:'2026-12-16',publishedTime:new Date(at-age*3600000).toISOString()
+  },at))).toEqual([100,95,90,70,45,45,0,0,0,0]);
+  expect(rank([{...sample,publishedAt:'2026-12-12'}],defaults,at,[])).toEqual([]);
+  expect(curate([{...item,publishedAt:'2026-12-11'}],[url],topics[0],now)).toEqual([]);
+});
+it('ranks first-party material, collapses similar coverage and enforces domain caps',()=>{
+  const first={...sample,id:'a',title:'New satellite reaches Mars orbit',url:'https://nasa.gov/news/mars',official:true,kind:'article' as const};
+  const duplicate={...sample,id:'b',title:'New satellite reaches Mars orbit today'};
+  expect(sameStory(first,duplicate)).toBe(true);
+  const list=[duplicate,first,...['one','two','three'].map(id=>({...sample,id,title:id}))];
+  const result=rank(list,defaults,+now,[]);
+  expect(result[0].id).toBe('a');
+  expect(result.map(i=>i.id)).not.toContain('b');
+  expect(result).toHaveLength(3);
+  expect(rank(list,{...defaults,publisherLimit:1},+now,[])).toHaveLength(2);
+  expect(rankingSchema.safeParse({...defaults,credibility:30}).success).toBe(false);
+  expect(rankingSchema.safeParse({...defaults,publisherLimit:0}).success).toBe(false);
+});
+it('uses playback position and recent opens only with supplied account history',()=>{
+  const history={saved:[],opened:new Set<string>(),played:[{title:'AI news',position:240,minutes:5,language:'English'}]};
+  expect(affinity(sample,history)).toBeGreaterThan(affinity(sample));
+  history.opened.add(sample.id);
+  expect(affinity(sample,history)).toBeLessThan(affinity(sample));
+});
+it('batches public YouTube counts, caches them and tolerates outages',async()=>{
+  vi.stubEnv('YOUTUBE_API_KEY','test');
+  const send=vi.fn().mockResolvedValueOnce(Response.json({items:[{id:'abcdefghijk',statistics:{viewCount:'320',likeCount:'4'}}]})).mockRejectedValue(Error('offline'));
+  vi.stubGlobal('fetch',send);
+  try{
+    const video={...sample,kind:'video' as const,url:'https://www.youtube.com/watch?v=abcdefghijk'};
+    await attachStats([video]);
+    await attachStats([video]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(video).toMatchObject({youtubeViews:'320',youtubeLikes:'4'});
+    await expect(attachStats([{...video,url:'https://www.youtube.com/watch?v=xyzxyzxyzxy'}])).resolves.toBeUndefined();
+  }finally{vi.unstubAllGlobals();}
+});
