@@ -13,3 +13,9 @@ Build fresh Expo binaries for iOS and Android to include background audio config
 The existing Expo app (iOS and Android) and web app use /api/listen/discovery. Each signed-in user can follow topics, filter by original language, and keep up to 100 publisher links in My Library independently of their generated episodes. Publisher access conditions apply. Discovery never downloads media or starts an episode conversion.
 
 The moments worker calls the cron-authenticated discovery tick. Production refreshes one unclaimed topic per minute starting at midnight UTC. One database claim per topic/day limits spend across replicas. The worker requests up to two web search tool calls per topic. Set NEXDO_LISTEN_DISCOVERY_ENABLED=false on the backend to pause new paid calls. Failed and uncertain runs stay claimed for the day. The last successful edition within the week remains available with its date. Admin → Reports → Listen Discovery shows costs, searches and daily unique link opens. Opens expire after 90 days. Model token estimates overlap the AI API receipt report.
+
+### Filters and labels
+
+For You keeps the selected topic and original language. Latest sorts by publication day. Listen Only shows podcasts and videos. Saved spans all topics and languages. Trending compares distinct NexDo accounts opening a link in the last six hours against the preceding six hours, using the existing daily deduplicated launch records. It requires at least three recent accounts and an increase of at least two. Refresh to update.
+
+Breaking requires a significant development published today (UTC). Official requires a first-party announcement on an approved organization host. Editor’s Pick is the highest AI quality rating of at least 4/5 in each edition, with recency breaking ties. Audio denotes a podcast link. Runtime is optional and comes from source information extracted during the existing discovery request. Older editions can lack these fields.
