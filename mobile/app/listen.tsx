@@ -1,3 +1,5 @@
+import { Discovery } from '../src/Discovery';
+import { listenTabs } from '../src/listen-discovery';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -181,6 +183,7 @@ function Library({ owner }: { owner: string }) {
     [minutes, setMinutes] = useState('5'),
     [focus, setFocus] = useState(''),
     [depth, setDepth] = useState('Balanced');
+  const [tab,setTab]=useState('Discover');
   const key = 'listen-library:' + owner;
   const view = useRef<ScrollView>(null),
     alive = useRef(true);
@@ -334,7 +337,9 @@ function Library({ owner }: { owner: string }) {
           }
         />
       )}
-      <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
+      <Choice items={listenTabs} value={tab} set={setTab}/>
+      {tab==='Discover' && <Discovery/>}
+      {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
         <Pressable disabled={!!busy || !!deleting || items.length >= podcastLimit} onPress={choose} style={styles.button}>
@@ -370,12 +375,13 @@ function Library({ owner }: { owner: string }) {
             </Pressable>
           </>
         )}
-      </View>
+      </View>}
       {!!busy && (
         <Text accessibilityLiveRegion="polite" style={styles.ink}>
           {busy}
         </Text>
       )}
+      {tab!=='Discover' && <>
       <View style={styles.libraryHeader}><Text style={styles.title}>Podcast library</Text><Text style={styles.ink}>{items.length} / {podcastLimit}</Text></View>
       {items.length >= podcastLimit && <Text style={styles.ink}>Library full. Delete a podcast before creating another.</Text>}
       {items.map((e) => (
@@ -406,6 +412,8 @@ function Library({ owner }: { owner: string }) {
           )}
         </View>
       ))}
+      </>}
+      {tab==='My Library' && <Discovery library/>}
     </ScrollView>
   );
 }

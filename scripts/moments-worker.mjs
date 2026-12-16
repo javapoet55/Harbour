@@ -39,6 +39,7 @@ async function morningTick() {
 // Each endpoint runs on its own so a slow email provider cannot hold up a call that is due this minute.
 let reminderRunning = false;
 const reminderTicks = [
+  ['Listen discovery tick', '/api/listen/discovery/tick', undefined],
   ['Reminder tick', '/api/notifications', JSON.stringify({ action: 'tick' })],
   ['Reminder call tick', '/api/reminder-calls/tick', undefined],
   ['Onboarding email tick', '/api/onboarding/tick', undefined],

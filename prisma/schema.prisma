@@ -9,6 +9,9 @@ datasource db {
 }
 
 model User {
+  listenDiscoveryPreference ListenDiscoveryPreference?
+  listenDiscoverySaved ListenDiscoverySaved[]
+  listenDiscoveryLaunches ListenDiscoveryLaunch[]
   onboardingEmail OnboardingEmail?
   listenEpisodes ListenEpisode[]
   aiDailyUsage AiDailyUsage[]
@@ -1177,5 +1180,48 @@ model OnboardingEmail {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([status, nextAttemptAt])
+  @@index([createdAt])
+}
+
+model ListenDiscoveryRun {
+  id String @id @default(cuid())
+  day String
+  category String
+  status String @default("RUNNING")
+  items String @default("[]")
+  itemCount Int @default(0)
+  searchCalls Int?
+  inputTokens Int?
+  outputTokens Int?
+  tokenCostUsd Float?
+  searchCostUsd Float?
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  @@unique([day, category])
+  @@index([category, day])
+  @@index([createdAt])
+}
+model ListenDiscoveryPreference {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  interests String
+  language String
+}
+model ListenDiscoverySaved {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId String
+  item String
+  createdAt DateTime @default(now())
+  @@id([userId, itemId])
+}
+model ListenDiscoveryLaunch {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId String
+  day String
+  category String
+  createdAt DateTime @default(now())
+  @@id([userId, itemId, day])
   @@index([createdAt])
 }

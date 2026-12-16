@@ -24,6 +24,8 @@ import {
 import { Authed } from '@/components/authed';
 import { formats, languages, pdfLimit, podcastLimit, type Episode } from '@/lib/listen';
 import './listen.css';
+import { Discovery } from './discovery';
+import { listenTabs, type ListenTab } from '@/lib/listen-discovery';
 
 async function api<T>(data?: FormData | object): Promise<T> {
   const res = await fetch(
@@ -230,6 +232,7 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
 }
 
 export default function Listen() {
+  const [tab,setTab]=useState<ListenTab>('Discover');
   const input = useRef<HTMLInputElement>(null),
     modal = useRef<HTMLDialogElement>(null),
     request = useRef(''),
@@ -343,7 +346,11 @@ export default function Listen() {
             <p>Your knowledge. Anywhere.</p>
           </div>
         </header>
-        <div className="nl-hero">
+        <nav className="nd-tabs" aria-label="Listen">
+          {listenTabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
+        </nav>
+        {tab==='Discover' && <Discovery />}
+        {tab==='Create' && <div className="nl-hero">
           <Wave />
           <div>
             <small>
@@ -391,7 +398,7 @@ export default function Listen() {
             <small>Public articles only. No sign-in or paywall.</small>
           </form>
           </div>
-        </div>
+        </div>}
         {busy && (
           <div role="status" className="nl-status">
             <AudioLines />
@@ -411,6 +418,7 @@ export default function Listen() {
             {error}
           </p>
         )}
+        {tab!=='Discover' && <>
         <div className="nl-heading">
           <h2>Your podcast library</h2>
           <span>{library.length} / {podcastLimit}</span>
@@ -479,6 +487,8 @@ export default function Listen() {
             </details>
           </article>
         ))}
+        </>}
+        {tab==='My Library' && <Discovery library />}
         {current && (
           <Player
             key={current.id}

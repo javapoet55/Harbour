@@ -435,3 +435,22 @@
 
 .nl article .nl-delete { color: #b4233b; background: #fff1f2; border-radius: 12px; width: 42px; min-height: 42px; flex: none; }
 @media (max-width: 480px) { .nl-row { flex-wrap: wrap; } .nl-info { min-width: 100px; } }
+
+.nl .nd-tabs,.nd,.nd-panel{display:grid;gap:14px;margin:16px 0}
+.nl .nd-tabs{grid-template-columns:repeat(3,1fr);background:#eeeafa;padding:5px;border-radius:18px;gap:4px}
+.nl .nd-tabs button,.nl .nd button,.nl .nd select,.nl .nd a{min-height:46px;padding:0 14px;border-radius:14px;color:#382a68;background:#efebff;font-weight:650;border:0}
+.nl .nd-tabs button{padding:0 3px;background:transparent}
+.nl .nd-tabs button[aria-pressed=true],.nl .nd button[aria-pressed=true],.nl .nd .nd-primary{color:white;background:#5634ce}
+.nd-options,.nd-top,.nd-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nd-top>div,.nd-card>div{flex:1;min-width:150px}
+.nd-panel,.nd-card{background:#fff;color:#241b44;border:1px solid #ddd7f3;border-radius:22px;padding:20px}
+.nl .nd-card p{color:#62597a;margin-bottom:6px}
+.nl .nd-card a{margin-top:12px}
+.nd-card:first-of-type,.nd-options+p+.nd-card{background:radial-gradient(ellipse at top right,#6433bc,transparent 62%),#16173e;color:white}
+.nl .nd-options+p+.nd-card p{color:#e1dcff}
+@media(prefers-color-scheme:dark){
+.nl .nd,.nl .nd-card,.nl .nd-panel{color:#f4f1ff}
+.nl .nd-card,.nl .nd-panel{background:#25213c;border-color:#474063}
+.nl .nd p,.nl .nd-card p{color:#ccc6e5}
+.nl .nd{background:#18152c;padding:16px;border-radius:20px}
+}

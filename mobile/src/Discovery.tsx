@@ -1,0 +1,62 @@
+import { Alert, Linking, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { getApi } from './api';
+import { browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
+import { useDiscovery } from './use-discovery';
+
+const path='/api/listen/discovery';
+const load=()=>getApi().get<DiscoveryData>(path);
+const post=(body:object)=>getApi().post(path,body);
+function Chip({label,active=false,press,disabled=false}:{label:string;active?:boolean;press:()=>void;disabled?:boolean}){
+  return <Pressable accessibilityRole="button" accessibilityState={{selected:active,disabled}} disabled={disabled}
+    onPress={press} style={[styles.chip,active&&{backgroundColor:'#5431c5'},disabled&&{opacity:.6}]}>
+    <Text style={{fontWeight:'600',color:active?'white':'#35235e'}}>{label}</Text>
+  </Pressable>;
+}
+export function Discovery({library=false}:{library?:boolean}){
+  const s=useDiscovery(load,post),dark=useColorScheme()==='dark';
+  const rows=library?s.data?.saved??[]:s.items;
+  const color=dark?'#f6f3ff':'#251844';
+  return <View style={[styles.panel,{backgroundColor:dark?'#17142b':'#fff'}]}>
+    <Text style={[styles.heading,{color}]}>{library?'Saved for later':'Your daily picks'}</Text>
+    <View style={styles.row}>
+      {!library&&s.data&&<Chip label={s.editing?'Close':'Interests'} press={()=>s.edit(!s.editing)}/>}
+      <Chip label="Refresh" press={s.reload} disabled={s.busy}/>
+    </View>
+    {!!s.error&&<Text accessibilityRole="alert" style={{color}}>{s.error}</Text>}
+    {!s.data&&!s.error&&<Text style={{color}}>Loading picks…</Text>}
+    {s.editing&&<>
+      <Text style={{color}}>Choose at least one topic</Text>
+      <View style={styles.row}>{topics.map(t=><Chip key={t.id} label={t.label} active={s.interests.includes(t.id)} press={()=>s.toggle(t.id)}/>)}</View>
+      <Text style={{color}}>Original language</Text>
+      <View style={styles.row}>{discoveryLanguages.map(l=><Chip key={l} label={l} active={s.language===l} press={()=>s.setLanguage(l)}/>)}</View>
+      <Chip label="Save interests" active disabled={s.busy||!s.interests.length} press={s.apply}/>
+    </>}
+    {!library&&s.data&&<>
+      <View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
+      <Text style={{color}}>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text>
+    </>}
+    {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.feed?.items.length?'No matches. Change language in Interests.':'No recent picks yet. Try another topic or come back later.'}</Text>}
+    {!library&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
+      {browseSources(s.current.label,s.data.language).map(source=><Chip key={source.name} label={source.name+' ↗'} press={()=>{void Linking.openURL(source.url).catch(()=>Alert.alert('Unable to open publisher'));}}/>)}
+    </View>}
+    {rows.map((item,i)=>{
+      const hero=i===0&&!library;
+      return <View key={item.id} style={[styles.panel,{backgroundColor:hero?'#32216d':dark?'#292342':'#f3efff'}]}>
+        <Text style={{color:hero?'#e3deff':color}}>{item.publisher} · {item.publishedAt} · {item.language}</Text>
+        <Text style={{fontSize:hero?22:18,fontWeight:'700',color:hero?'white':color}}>{item.title}</Text>
+        <View style={styles.row}>
+          <Chip label={openLabel(item)+' ↗'} press={()=>{
+            if(item.url.startsWith('https://'))void Linking.openURL(item.url).then(()=>s.track(item.id)).catch(()=>Alert.alert('Unable to open publisher'));
+          }}/>
+          <Chip label={s.saved(item)?'Remove':'Save'} active={s.saved(item)} disabled={s.busy} press={()=>s.save(item)}/>
+        </View>
+      </View>;
+    })}
+  </View>;
+}
+const styles=StyleSheet.create({
+  panel:{padding:16,gap:14,borderRadius:22},
+  heading:{fontWeight:'800',fontSize:25},
+  row:{flexDirection:'row',flexWrap:'wrap',gap:8},
+  chip:{minHeight:46,paddingHorizontal:13,justifyContent:'center',borderRadius:16,backgroundColor:'#e7e0ff'}
+});
