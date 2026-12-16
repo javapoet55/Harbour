@@ -1,3 +1,4 @@
+import type { Reader } from './use-reader';
 import { Alert, Linking, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { getApi } from './api';
 import { discoveryFilters, browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
@@ -12,7 +13,7 @@ function Chip({label,active=false,press,disabled=false}:{label:string;active?:bo
     <Text style={{fontWeight:'600',color:active?'white':'#35235e'}}>{label}</Text>
   </Pressable>;
 }
-export function Discovery({library=false}:{library?:boolean}){
+export function Discovery({library=false,reader}:{library?:boolean;reader:Reader}){
   const s=useDiscovery(load,post),dark=useColorScheme()==='dark';
   const rows=library?s.data?.saved??[]:s.items;
   const color=dark?'#f6f3ff':'#251844';
@@ -50,7 +51,12 @@ export function Discovery({library=false}:{library?:boolean}){
           </View>)}</View>}
         <Text style={{fontSize:hero?22:18,fontWeight:'700',color:hero?'white':color}}>{item.title}</Text>
         <View style={styles.row}>
-          <Chip label={openLabel(item)+' ↗'} press={()=>{
+          {item.kind==='article'&&<>
+            <Chip label="▶ Listen Now" active press={()=>reader.start(item,'article')}/>
+            <Chip label="✦ AI Quick Brief" press={()=>reader.start(item,'brief')}/>
+            <Chip label={reader.queue.some(i=>i.id===item.id)?'✓ Queued':'+ Queue'} press={()=>reader.toggle(item)}/>
+          </>}
+          <Chip label={(item.kind==='article'?'Original article':openLabel(item))+' ↗'} press={()=>{
             if(item.url.startsWith('https://'))void Linking.openURL(item.url).then(()=>s.track(item.id)).catch(()=>Alert.alert('Unable to open publisher'));
           }}/>
           <Chip label={s.saved(item)?'Remove':'Save'} active={s.saved(item)} disabled={s.busy} press={()=>s.save(item)}/>

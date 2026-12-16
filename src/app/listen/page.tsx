@@ -24,6 +24,8 @@ import {
 import { Authed } from '@/components/authed';
 import { formats, languages, pdfLimit, podcastLimit, type Episode } from '@/lib/listen';
 import './listen.css';
+import { ReaderPanel, loadReading } from './reader';
+import { useReader } from '@/lib/use-reader';
 import { Discovery } from './discovery';
 import { listenTabs, type ListenTab } from '@/lib/listen-discovery';
 
@@ -232,6 +234,7 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
 }
 
 export default function Listen() {
+  const reader=useReader(loadReading);
   const [tab,setTab]=useState<ListenTab>('Discover');
   const input = useRef<HTMLInputElement>(null),
     modal = useRef<HTMLDialogElement>(null),
@@ -349,7 +352,8 @@ export default function Listen() {
         <nav className="nd-tabs" aria-label="Listen">
           {listenTabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
         </nav>
-        {tab==='Discover' && <Discovery />}
+        <ReaderPanel reader={reader}/>
+        {tab==='Discover' && <Discovery reader={reader}/>}
         {tab==='Create' && <div className="nl-hero">
           <Wave />
           <div>
@@ -457,6 +461,7 @@ export default function Listen() {
                     className="nl-play"
                     aria-label={'Open ' + e.title}
                     onClick={() => {
+                      reader.close();
                       setActive(e.id);
                       window.requestAnimationFrame(() =>
                         document.querySelector<HTMLButtonElement>('.nl-expand')?.click(),
@@ -488,8 +493,8 @@ export default function Listen() {
           </article>
         ))}
         </>}
-        {tab==='My Library' && <Discovery library />}
-        {current && (
+        {tab==='My Library' && <Discovery reader={reader} library />}
+        {current && !reader.active && (
           <Player
             key={current.id}
             episode={current}

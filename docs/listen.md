@@ -29,3 +29,11 @@ Admin → Reports → Listen Discovery controls seven integer weights totaling 1
 When personalization is enabled and consent is recorded, saved links, recent opens and in-app podcast resume positions from episodes created since consent affect ordering locally on the server. External playback is unknown. No listening history is sent to the model.
 
 Optional backend YOUTUBE_API_KEY enables public YouTube Data API v3 counts, fetched in batches and cached in memory for one hour. Counts are displayed separately from NexDo's own trends. Missing credentials, quota exhaustion or provider errors leave the feed usable.
+
+## Device reader
+
+Discover and Saved article cards offer Listen Now, AI Quick Brief, Queue and the original publisher link. The authenticated reader route accepts an item ID and mode only. It resolves a current recommendation or the signed-in user's bookmark and reuses public article extraction. A failed extraction leaves the original link available. Listen Now does not call a model. AI Quick Brief uses the existing OpenAI key and a separate listen_brief daily allowance (AI_DAILY_LIMIT, default 10). Reopening a brief requests a fresh summary. No server audio files or new paid subscription are created. The premium article podcast action is informational only. Create remains available for existing podcast users.
+
+Browser playback requires an installed local Web Speech voice. Resume and pause are per section. Browser autoplay rules may require Play. Mobile requires a native Expo rebuild including the local NexdoReader module. It renders temporary CAF or WAV files on device and uses expo-audio background playback and lock-screen integration. The queue lives for the open Listen screen and advances through user-added full articles. Positions are stored on the device by account, pick and mode. Article edits and regenerated briefs may change resume boundaries.
+
+Release checks: test free and paywalled sources, offline voices for each language, switching from podcasts, preview, screen lock, Bluetooth interruption, queue rollover and resume after reopening on physical iOS and Android devices. CI checks registration and TypeScript but does not exercise native audio.

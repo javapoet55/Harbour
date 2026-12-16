@@ -1,3 +1,5 @@
+import { ReaderPanel, loadReading } from '../src/ReaderPanel';
+import { useReader } from '../src/use-reader';
 import { Discovery } from '../src/Discovery';
 import { listenTabs } from '../src/listen-discovery';
 import { useEffect, useRef, useState } from 'react';
@@ -172,6 +174,8 @@ export default function Listen() {
   return me.data ? <Library key={me.data.id} owner={me.data.id} /> : <Text>Loading your account…</Text>;
 }
 function Library({ owner }: { owner: string }) {
+  const reader=useReader(loadReading);
+  useEffect(()=>{if(reader.active)view.current?.scrollTo({y:0,animated:true});},[reader.active]);
   const [items, setItems] = useState<Episode[]>([]),
     [current, setCurrent] = useState<Episode>(),
     [busy, setBusy] = useState(''),
@@ -261,6 +265,7 @@ function Library({ owner }: { owner: string }) {
             file.write(bytes.base64, { encoding: 'base64' });
           }
           await cacheRows(key, [item, ...items.filter((p) => p.id !== item.id)]);
+          reader.close();
           setCurrent(item);
           view.current?.scrollTo({ y: 0 });
           break;
@@ -327,7 +332,7 @@ function Library({ owner }: { owner: string }) {
       style={{ backgroundColor: '#f6f5ff' }}
       contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 80 }}
     >
-      {current && (
+      {current && !reader.active && (
         <Player
           key={current.id}
           episode={current}
@@ -338,7 +343,8 @@ function Library({ owner }: { owner: string }) {
         />
       )}
       <Choice items={listenTabs} value={tab} set={setTab}/>
-      {tab==='Discover' && <Discovery/>}
+      <ReaderPanel reader={reader}/>
+      {tab==='Discover' && <Discovery reader={reader}/>} 
       {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
@@ -413,7 +419,7 @@ function Library({ owner }: { owner: string }) {
         </View>
       ))}
       </>}
-      {tab==='My Library' && <Discovery library/>}
+      {tab==='My Library' && <Discovery library reader={reader}/>}
     </ScrollView>
   );
 }

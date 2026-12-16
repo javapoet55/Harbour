@@ -1,0 +1,145 @@
+import { useEffect,useMemo,useRef,useState } from 'react';
+import { Text,View,Pressable,Linking,Alert,StyleSheet,ScrollView } from 'react-native';
+import { requireOptionalNativeModule } from 'expo';
+import { File } from 'expo-file-system';
+import { setAudioModeAsync,useAudioPlayer,useAudioPlayerStatus } from 'expo-audio';
+import Storage from '@react-native-async-storage/async-storage';
+import { getApi } from './api';
+import { endpoint,language,rates,splitText,type Reader,type Mode,type Source } from './use-reader';
+
+type Voice={id:string;lang:string;name:string};
+const speech=requireOptionalNativeModule<{voices:()=>Promise<Voice[]>;render:(text:string,voice:string)=>Promise<string>}>('NexdoReader');
+export function loadReading(id:string,mode:Mode){
+  return getApi().post<Source>(endpoint,{id,mode},{timeoutMs:50000});
+}
+function Button({label,press,active=false}:{label:string;press:()=>void;active?:boolean}){
+  return <Pressable accessibilityRole="button" style={[styles.button,active&&{backgroundColor:'#6044c5'}]} onPress={press}>
+    <Text style={{fontWeight:'600',color:active?'white':'#251844'}}>{label}</Text>
+  </Pressable>;
+}
+function remove(uri:string){try{new File(uri).delete();}catch{}}
+function Narrator({reader:r}:{reader:Reader}){
+  const item=r.active!.item;
+  const parts=useMemo(()=>splitText(r.source!.text,2400),[r.source]);
+  const voiceKey='reader-voice:'+r.source!.owner+':'+language(item);
+  const [voices,list]=useState<Voice[]>([]),[voice,select]=useState(''),[at,seek]=useState(0);
+  const [error,report]=useState(''),[preview,sample]=useState(false),[rate,speed]=useState(1);
+  const [uri,setUri]=useState(''),[generation,retry]=useState(0);
+  const position=useRef(0);
+  useEffect(()=>{
+    let live=true;
+    if(!speech){report('Install the latest NexDo build for device narration.');return;}
+    Promise.all([speech.voices(),Storage.getItem(voiceKey),Storage.getItem(r.key)]).then(([all,preferred,last])=>{
+      if(!live)return;
+      const matching=all.filter(v=>!language(item)||v.lang.toLowerCase().split(/[-_]/)[0]===language(item));
+      if(!matching.length){report('Download a matching offline voice in device settings.');return;}
+      const [part,seconds]=(last??'0:0').split(':').map(Number);
+      if(Number.isInteger(part)&&part>=0&&part<parts.length){seek(part);position.current=seconds||0;}
+      list(matching);select(matching.find(v=>v.id===preferred)?.id??matching[0].id);
+    }).catch(()=>{if(live)report('Unable to access downloaded voices. Check device settings.');});
+    return ()=>{live=false;};
+  },[r.key,item,voiceKey,parts]);
+  useEffect(()=>{
+    if(!voice||!speech)return;
+    let live=true,file='';
+    report('');setUri('');
+    const timer=setTimeout(()=>{if(live){live=false;report('Device speech timed out. Try another voice.');}},60000);
+    speech.render(preview?parts[at].slice(0,95):parts[at],voice).then(value=>{
+      if(!live){remove(value);return;}
+      clearTimeout(timer);file=value;setUri(value);
+    }).catch(()=>{if(live)report('Cannot render speech. Try a different voice.');});
+    return ()=>{clearTimeout(timer);live=false;if(file)remove(file);};
+  },[voice,at,parts,preview,generation]);
+  function go(index:number){
+    position.current=0;setUri('');sample(false);seek(index);
+    void Storage.setItem(r.key,index+':0').catch(()=>{});
+  }
+  return <>
+    {error?<Text style={styles.white}>{error}</Text>:!uri?<Text style={styles.white}>Preparing device audio…</Text>:
+      <Section key={uri} uri={uri} title={item.title} rate={rate} resume={preview?0:position.current}
+        save={time=>{if(!preview){position.current=time;void Storage.setItem(r.key,at+':'+time).catch(()=>{});}}}
+        done={()=>{
+          if(preview){setUri('');sample(false);}
+          else if(at+1<parts.length)go(at+1);
+          else{void Storage.removeItem(r.key).catch(()=>{});r.next();}
+        }}/>}
+    {!!voice&&<>
+      <Text style={styles.white}>Section {at+1} of {parts.length}</Text>
+      <View style={styles.row}>
+        {at>0&&<Button label="Previous section" press={()=>go(at-1)}/>}
+        {at+1<parts.length&&<Button label="Next section" press={()=>go(at+1)}/>}
+        {rates.map(n=><Button key={n} label={n+'×'} active={n===rate} press={()=>speed(n)}/>)}
+      </View>
+      <ScrollView horizontal contentContainerStyle={{gap:8}}>
+        {voices.map(v=><Button key={v.id} label={v.name+' · '+v.lang} active={v.id===voice} press={()=>{
+          if(v.id===voice)return;
+          setUri('');select(v.id);void Storage.setItem(voiceKey,v.id).catch(()=>{});
+        }}/>)}
+      </ScrollView>
+      <Button label={preview?'End preview':'Preview voice'} press={()=>{setUri('');sample(!preview);}}/>
+      {!!error&&<Button label="Retry" press={()=>retry(n=>n+1)}/>}
+    </>}
+  </>;
+}
+function Section({uri,title,rate,resume,save,done}:{uri:string;title:string;rate:number;resume:number;save:(time:number)=>void;done:()=>void}){
+  const player=useAudioPlayer(uri),status=useAudioPlayerStatus(player);
+  const initial=useRef(resume),last=useRef(resume),finished=useRef(false);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    if(!status.isLoaded)return;
+    let live=true;
+    async function start(){
+      await setAudioModeAsync({playsInSilentMode:true,shouldPlayInBackground:true,interruptionMode:'doNotMix'});
+      if(!live)return;
+      if(initial.current>0&&initial.current<player.duration)await player.seekTo(initial.current);
+      if(!live)return;
+      try{player.setActiveForLockScreen(true,{title,artist:'NexDo Listen'},{showSeekForward:true,showSeekBackward:true});}catch{}
+      player.play();
+    }
+    void start().catch(()=>{if(live)setFailed(true);});
+    return ()=>{live=false;try{player.setActiveForLockScreen(false);}catch{}};
+  },[status.isLoaded,player,title]);
+  useEffect(()=>{if(status.isLoaded)player.setPlaybackRate(rate);},[rate,player,status.isLoaded]);
+  useEffect(()=>{
+    if(finished.current||!status.isLoaded)return;
+    if(status.didJustFinish){finished.current=true;done();return;}
+    if(status.currentTime>0&&Math.abs(status.currentTime-last.current)>=(status.playing?3:.1)){
+      last.current=status.currentTime;save(last.current);
+    }
+  },[status.currentTime,status.didJustFinish,status.isLoaded,status.playing,done,save]);
+  return <View style={styles.row}>
+    <Button label="−15 s" press={()=>void player.seekTo(Math.max(0,player.currentTime-15))}/>
+    <Button label={status.playing?'Pause':'Play'} active press={()=>status.playing?player.pause():player.play()}/>
+    <Button label="+15 s" press={()=>void player.seekTo(Math.min(player.duration,player.currentTime+15))}/>
+    {failed&&<Text style={styles.white}>Audio unavailable. Try Play again.</Text>}
+  </View>;
+}
+export function ReaderPanel({reader:r}:{reader:Reader}){
+  useEffect(()=>()=>{void setAudioModeAsync({shouldPlayInBackground:false}).catch(()=>{});},[]);
+  return <>
+    <View style={styles.panel}>
+      <Text style={[styles.white,{fontWeight:'700'}]}>Premium AI Podcast · Coming soon</Text>
+      <Text style={{color:'#ded6ff'}}>GPT script + AI voices</Text>
+    </View>
+    <Text style={{color:'#433467'}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
+    {(!!r.active||r.queue.length>0)&&<View style={styles.panel}>
+      {r.active&&<>
+        <Text style={styles.white}>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
+        <Text style={[styles.white,{fontWeight:'700',fontSize:21}]}>{r.active.item.title}</Text>
+        {r.error?<Text style={styles.white}>{r.error}</Text>:r.source?<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>Loading article…</Text>}
+        <View style={styles.row}>
+          <Button label="Original article ↗" press={()=>void Linking.openURL(r.active!.item.url).catch(()=>Alert.alert('Unable to open publisher'))}/>
+          {!!r.queue.length&&<Button label="Next article" press={r.next}/>}
+          <Button label="Close" press={r.close}/>
+        </View>
+      </>}
+      {!!r.queue.length&&<Text style={styles.white}>Up next · {r.queue.length}</Text>}
+      {r.queue.map(i=><View key={i.id} style={styles.row}><Button label={i.title} press={()=>r.start(i,'article')}/><Button label="Remove" press={()=>r.toggle(i)}/></View>)}
+    </View>}
+  </>;
+}
+const styles=StyleSheet.create({
+  panel:{padding:18,gap:12,backgroundColor:'#21194b',borderRadius:22},
+  row:{flexDirection:'row',flexWrap:'wrap',gap:8},white:{color:'white'},
+  button:{minHeight:46,justifyContent:'center',borderRadius:15,backgroundColor:'#f0ebff',paddingHorizontal:13,maxWidth:'100%'}
+});
