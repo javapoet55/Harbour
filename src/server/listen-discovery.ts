@@ -1,3 +1,4 @@
+import {readProfile} from './radio-profile';
 import { rank, settings } from './listen-ranking';
 import { attachStats } from './listen-youtube';
 import { prisma } from './db';
@@ -29,7 +30,7 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
       items:rank(candidates,weights,now,trending,history)};
   });
   if(includeStats)await attachStats(feeds.flatMap(feed=>feed.items));
-  return {trending,feeds,interests:prefs?JSON.parse(prefs.interests):['ai','india','business','tech'],
+  return {radioProfile:readProfile(prefs?.radioProfile),trending,feeds,interests:prefs?JSON.parse(prefs.interests):['ai','india','business','tech'],
     language:prefs?.language??'Any language',saved:saved.map(s=>JSON.parse(s.item))};
 }
 const model='gpt-5.4-mini';
