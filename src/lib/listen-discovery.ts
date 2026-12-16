@@ -13,7 +13,7 @@ export const topics = [
   {id:'startups',label:'Entrepreneurship',icon:'🚀',domains:['techcrunch.com','inc.com','hbr.org','youtube.com','podcasts.apple.com','open.spotify.com']},
 ] as const;
 export const discoveryLanguages = ['Any language','English','Spanish','Tamil','Hindi'] as const;
-export type DiscoveryItem = {id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string;
+export type DiscoveryItem = {aiRestricted?:boolean;id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string;
   publishedTime?:string; storyKey?:string; relevance?:number; youtubeViews?:string; youtubeLikes?:string;
   durationMinutes?:number; official?:boolean; significant?:boolean; quality?:number; editorPick?:boolean;
 };

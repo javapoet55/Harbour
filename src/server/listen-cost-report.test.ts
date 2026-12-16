@@ -15,8 +15,8 @@ it('attributes script, speech, retries, customer totals and legacy episodes with
   vi.stubEnv('NEXDO_HEALTH_ENABLED','false');vi.stubEnv('NEXDO_AI_PRICES_JSON','{}');
   vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(Response.json({usage:{input_tokens:100,output_tokens:20}})).mockResolvedValueOnce(new Response('data: '+JSON.stringify({type:'speech.audio.done',usage:{input_tokens:10,output_tokens:200}})+'\n\n',{headers:{'content-type':'text/event-stream'}})));
   await healthContext.run({traceId:'test',feature:'Listen',userId:a.id},async()=>{
-    await observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini'})},key);
-    await observedFetch('https://api.openai.com/v1/audio/speech',{body:JSON.stringify({model:'gpt-4o-mini-tts',stream_format:'sse'})},key);
+    await observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini',input:'Study tips'})},key);
+    await observedFetch('https://api.openai.com/v1/audio/speech',{body:JSON.stringify({model:'gpt-4o-mini-tts',input:'Study tips',stream_format:'sse'})},key);
   });
   await prisma.aiApiReceipt.createMany({data:[
     {userId:a.id,listenRequestId:key,feature:'Listen',operation:'Speech generation',status:429,createdAt:now},

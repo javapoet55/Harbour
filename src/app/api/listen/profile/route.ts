@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { prisma } from '@/server/db';
@@ -35,6 +36,7 @@ export const POST = healthRoute('POST /api/listen/profile', async (req: Request)
     }
     const data = input.safeParse(await new Response(Buffer.concat(chunks)).json().catch(() => null)).data;
     if (!data) return reply({ error: 'Check topics, language, time and profile fields.' }, 400);
+    if (blockedInput(data)) return blockedResponse();
     if (data.action === 'preview') {
       if (!process.env.OPENAI_API_KEY)
         return reply({ error: 'AI setup is unavailable. Edit the fields manually.' }, 503);

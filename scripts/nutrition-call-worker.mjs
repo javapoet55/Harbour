@@ -11,6 +11,8 @@ import { CallBridge } from './nutrition-call-worker/bridge.mjs';
 import { createBackupTranscriber } from './nutrition-call-worker/flux.mjs';
 import { createNoiseFilter } from './nutrition-call-worker/noise-filter.mjs';
 
+// Phone audio cannot be screened before the provider receives it.
+const allowUnscreenedMedia = false;
 const env = process.env;
 const required = ['NUTRITION_API_BASE_URL', 'VOICE_WORKER_SECRET', 'HARBOR_CRON_SECRET', 'OPENAI_API_KEY'];
 const missing = required.filter(name => !env[name]);
@@ -29,7 +31,7 @@ const server = http.createServer((req, res) => {
 });
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 server.on('upgrade', (req, socket, head) => {
-  if (new URL(req.url ?? '/', 'http://worker').pathname !== '/twilio-media' || stopping) { socket.destroy(); return; }
+  if (!allowUnscreenedMedia || new URL(req.url ?? '/', 'http://worker').pathname !== '/twilio-media' || stopping) { socket.destroy(); return; }
   wss.handleUpgrade(req, socket, head, twilio => wss.emit('connection', twilio));
 });
 
@@ -52,7 +54,7 @@ const port = Number(env.PORT || 8080);
 server.listen(port, () => log(`listening on ${port}`));
 
 // Minute tick, same pattern as the Moments worker: food check-in calls and "connect me on the day" calls.
-const ticks = [['tick', '/api/nutrition-calls/tick'], ['moment tick', '/api/moment-calls/tick']].map(([name, path]) => [name, new URL(path, baseUrl)]);
+const ticks = [ ...(allowUnscreenedMedia ? [['tick', '/api/nutrition-calls/tick']] : []), ['moment tick', '/api/moment-calls/tick']].map(([name, path]) => [name, new URL(path, baseUrl)]);
 (async () => {
   while (!stopping) {
     const started = Date.now();

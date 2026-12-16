@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { observedFetch } from '@/server/health/telemetry';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { healthRoute } from '@/server/health/telemetry';
@@ -13,6 +14,7 @@ async function healthHandlerPOST(req:Request){
   const user=await requireUser();
   const parsed=z.object({name:z.string().trim().min(1).max(120),details:z.string().trim().max(300),consent:z.literal(true)}).safeParse(await req.json());
   if(!parsed.success)return Response.json({error:'Enter an item name and allow AI image generation.'},{status:400,headers});
+  if (blockedInput(parsed.data)) return blockedResponse();
   if(!process.env.OPENAI_API_KEY)return Response.json({error:'AI images are unavailable. Choose a photo instead.'},{status:503,headers});
   const now=Date.now();
   for(const [id,usage] of attempts)if(now-usage.start>3600000&&!usage.busy)attempts.delete(id);

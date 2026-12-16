@@ -1,3 +1,4 @@
+import { blockedInput, refusal } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { prisma } from '@/server/db';
 import { observedFetch } from '@/server/health/telemetry';
@@ -41,6 +42,7 @@ export async function generateEmail(user:User,input:z.infer<typeof generateInput
   if(['COMPLETED','CANCELLED'].includes(task.status))throw new ExecuteError('Restore the task before preparing an email.',409);
   const previous=await prisma.executeEmailDraft.findUnique({where:{taskId:task.id}});
   if(previous&&!['READY','FAILED'].includes(previous.status))throw new ExecuteError('An email is already submitted or its outcome is unverified. Check Sent mail.',409);
+  if(blockedInput([input.instructions,input.recipientName,user.name,task.title,task.notes]))throw new ExecuteError(refusal,422);
   await takeAiQuota(user,'execute_email');
   let result:z.infer<typeof output>;
   try{

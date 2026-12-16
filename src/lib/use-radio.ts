@@ -56,7 +56,7 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
   const items = daily
     ? locked.length
       ? locked
-      : pool.slice(0, 5)
+      : pool.filter(item => !item.aiRestricted).slice(0, 5)
     : minutes
       ? plan.map((slot) => slot.item)
       : pool.slice(0, profile?.limit || count);

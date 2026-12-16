@@ -1,3 +1,5 @@
+import { allowedModelRequest } from '../ai-preflight';
+import { blockedResponse } from '@/lib/prompt-policy';
 import { recordApiReceipt, apiCostOperation } from '@/server/ai-api-costs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
@@ -68,6 +70,9 @@ const hosts: Record<string, string> = {
 };
 export async function observedFetch(input: Parameters<typeof fetch>[0], init?: RequestInit, listenRequestId?: string): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+  if (url.hostname === 'api.openai.com' && !allowedModelRequest(url.pathname, init?.body)) {
+    return blockedResponse();
+  }
   if (url.hostname !== 'api.openai.com' || !apiCostOperation(url.pathname)) return observedHealthFetch(input, init);
   let response: Response | undefined;
   try { response = await observedHealthFetch(input, init); return response; }

@@ -45,3 +45,11 @@ it('preserves long multilingual content across speech sections',()=>{
   expect(parts.every(p=>p.length<=210)).toBe(true);
   expect(parts.join('').replace(/\s/g,'')).toBe(text.replace(/\s/g,''));
 });
+
+it('keeps local reading available while refusing an AI brief of restricted text', async () => {
+  mocks.read.mockResolvedValue({text:'Election results'});
+  expect((await call('article')).status).toBe(200);
+  expect((await call('brief')).status).toBe(422);
+  expect(mocks.take).not.toHaveBeenCalled();
+  expect(mocks.fetch).not.toHaveBeenCalled();
+});

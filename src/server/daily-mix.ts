@@ -1,3 +1,4 @@
+import { blockedInput } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { observedFetch } from './health/telemetry';
 import { fetchArticle } from './listen-article';
@@ -59,6 +60,7 @@ export async function produce(
   id: string,
 ) {
   const article = await fetchArticle(item.url).catch(() => null);
+  if (item.category === 'india' || blockedInput([item.title, article?.title, article?.text, lens])) throw Error('Restricted story');
   const response = await request(
     'responses',
     {
@@ -101,6 +103,7 @@ export async function produce(
     .content.find((v: { type: string }) => v.type === 'output_text').text;
   const turns = z.array(z.string().trim().min(1).max(560)).length(4).parse(JSON.parse(text).turns);
   if (turns.join(' ').split(/\s+/).length > 220) throw Error('Long script');
+  if (blockedInput(turns)) throw Error('Restricted script');
   const audio = await Promise.all(
     turns.map(async (input, i) => {
       const res = await request(

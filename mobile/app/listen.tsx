@@ -348,10 +348,10 @@ function Library({ owner }: { owner: string }) {
       {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
-        <Pressable disabled={!!busy || !!deleting || items.length >= podcastLimit} onPress={choose} style={styles.button}>
-          <Text style={styles.white}>{pdf?.name ?? '+ Upload PDF · Up to 4 MB'}</Text>
+        <Pressable disabled onPress={choose} style={styles.button}>
+          <Text style={styles.white}>{pdf?.name ?? 'PDF uploads paused'}</Text>
         </Pressable>
-        <Text style={styles.ink}>Or add a webpage or article</Text>
+        <Text style={styles.ink}>Add a webpage or article</Text>
         <TextInput accessibilityLabel="Webpage URL" placeholder="https://example.com/article" placeholderTextColor="#675985" style={[styles.choice, styles.ink]} value={articleUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={2048} editable={!busy && !deleting && items.length < podcastLimit} onChangeText={value => {setArticleUrl(value);setPdf(undefined);request.current=randomUUID();}} />
         {!!(pdf || articleUrl.trim()) && (
           <>

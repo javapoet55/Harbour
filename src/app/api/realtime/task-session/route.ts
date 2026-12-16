@@ -1,3 +1,5 @@
+import { allowUnscreenedMedia, mediaRefusal } from '@/server/ai-preflight';
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { foodVoiceContextSchema, foodVoiceSessionConfiguration } from '@/server/voice/food';
@@ -13,8 +15,10 @@ const headers = { 'Cache-Control': 'private, no-store' };
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
+    if (!allowUnscreenedMedia) return mediaRefusal();
     const consent = await req.json().catch(() => null);
     if (consent?.consent !== true) return Response.json({ error: 'Allow voice sharing before starting.' }, { status: 400, headers });
+    if (blockedInput(consent.foodContext)) return blockedResponse();
     const key = process.env.OPENAI_API_KEY;
     if (!key) return Response.json({ error: 'Voice task creation is not configured yet. Please add your task manually.' }, { status: 503, headers });
     const foodContext = consent.scope === 'food' ? foodVoiceContextSchema.safeParse(consent.foodContext) : null;

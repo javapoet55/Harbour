@@ -30,15 +30,15 @@ beforeEach(()=>{
   m.create.mockImplementation(async ({data})=>({id:'episode',...data}));
 });
 afterEach(()=>vi.unstubAllEnvs());
-it('creates URL and PDF episodes through the same authenticated quota and plan flow',async()=>{
+it('allows article creation and rejects raw PDFs before quota',async()=>{
   expect((await POST(req('url'))).status).toBe(200);
   expect(m.fetchArticle).toHaveBeenCalledWith(article.url);
   expect(m.plan).toHaveBeenCalledWith(article,expect.objectContaining({language:'Tamil'}));
   expect(m.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({userId:'owner',sourceUrl:article.url,requestId:id})}));
-  expect((await POST(req('pdf'))).status).toBe(200);
-  expect(m.plan.mock.calls[1][0]).toBeInstanceOf(Buffer);
-  expect(m.create.mock.calls[1][0].data.sourceUrl).toBeNull();
-  expect(m.quota).toHaveBeenCalledTimes(2);
+  expect((await POST(req('pdf'))).status).toBe(403);
+  expect(m.plan).toHaveBeenCalledTimes(1);
+  expect(m.create).toHaveBeenCalledTimes(1);
+  expect(m.quota).toHaveBeenCalledTimes(1);
 });
 it('rejects mixed, absent and unsafe sources before network or quota',async()=>{
   for(const request of [req('both'),req('none'),req('url','http://127.0.0.1')]) expect((await POST(request)).status).toBe(400);

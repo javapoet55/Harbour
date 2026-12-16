@@ -8,11 +8,16 @@ vi.mock('@/server/health/telemetry', () => ({
   healthRoute: (_: string, h: unknown) => h,
   observedFetch: mocks.fetch,
 }));
+vi.mock('./listen-article', async original => ({
+  ...await original<typeof import('./listen-article')>(),
+  fetchArticle: async (url: string) => ({url, title: 'Learning', text: 'A study plan'}),
+}));
 const owner = crypto.randomUUID();
 const endpoint = 'https://nexdo.test/api/listen';
-function upload(language = 'Tamil', pdf = '%PDF-1.7\ntest\n%%EOF', requestId = crypto.randomUUID()) {
+function upload(language = 'Tamil', pdf?: string, requestId = crypto.randomUUID()) {
   const form = new FormData();
-  form.set('pdf', new File([pdf], 'book.pdf', { type: 'application/pdf' }));
+  if (!pdf) form.set('url', 'https://example.com/article');
+  else form.set('pdf', new File([pdf], 'book.pdf', { type: 'application/pdf' }));
   for (const [k, v] of Object.entries({
     requestId,
     language,
@@ -67,7 +72,7 @@ beforeEach(async () => {
     .mockImplementation(async (url: string) => (url.endsWith('responses') ? script() : sound()));
   await prisma.aiDailyUsage.deleteMany({ where: { userId: owner } });
 });
-it.each(languages)('sends PDF and requests %s speech with separate hosts', async (language) => {
+it.each(languages)('sends article text and requests %s speech with separate hosts', async (language) => {
   const requestId = crypto.randomUUID();
   const e: Episode = await (await upload(language, undefined, requestId)).json();
   expect((await (await upload(language, undefined, requestId)).json()).id).toBe(e.id);
@@ -125,7 +130,7 @@ it('does not start speech twice while a section is leased', async () => {
   await prisma.listenPart.updateMany({ where: { episodeId: e.id, sequence: 0 }, data: { until: new Date(0) } });
   expect((await change(e.id)).status).toBe(200);
 });
-it('honors voice settings before sending a PDF', async () => {
+it('honors voice settings before sending article text', async () => {
   mocks.user.mockResolvedValue({ id: owner, timeZone: 'UTC', preference: { voiceEnabled: false } });
   expect((await upload()).status).toBe(403);
   expect(mocks.fetch).not.toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '@/server/db';
@@ -52,6 +53,7 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
     }
     const a = schema.safeParse(await new Response(Buffer.concat(chunks)).json().catch(() => null)).data;
     if (!a || !a.ids[a.index]) return reply({ error: 'Invalid daily lineup.' }, 400);
+    if (blockedInput(a.lens)) return blockedResponse();
     if (user.preference?.voiceEnabled === false)
       return reply({ error: 'Enable voice in Settings to play Daily Mix.' }, 403);
     const db = prisma.dailyClip,
@@ -72,6 +74,7 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
         .filter((i) => i.kind === 'article');
       const entries = a.ids.map((id) => catalog.find((i) => i.id === id));
       if (entries.some((i) => !i)) return reply({ error: 'Refresh your daily picks.' }, 409);
+      if (entries.some(i => i?.category === 'india' || blockedInput(i?.title))) return blockedResponse();
       // Slot zero is unique per account and local day. Competing lineups cannot both commit.
       try {
         await db.createMany({

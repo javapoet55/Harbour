@@ -52,6 +52,14 @@ it('caps decoded audio and pauses at ten minutes for the full lineup', () => {
   expect((clip.wav.length - 44) * MAX_STORIES).toBe(600 * 48000);
   expect(() => makeClip([])).toThrow();
 });
+it('rejects restricted picks before locking a lineup or using a model', async () => {
+  for (const item of [{category:'india', title:'Latest updates'}, {category:'world', title:'Election results'}]) {
+    m.data.mockResolvedValueOnce({ feeds: [{items:[{id:ids[0], kind:'article', ...item}]}] });
+    expect((await post([ids[0]])).status).toBe(422);
+  }
+  expect(m.fetch).not.toHaveBeenCalled();
+  expect(await prisma.dailyClip.count({where:{userId:owner}})).toBe(0);
+});
 it('locks a single lineup, alternates hosts and serves private replays without extra voice usage', async () => {
   const voices: string[] = [];
   m.fetch.mockImplementation(async (endpoint: string, init: { body: string }) => {
