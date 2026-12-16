@@ -9,7 +9,7 @@ export const onboardingSchedule = (now = new Date()) => {
   const dueAt = new Date(+now + DAY);
   return { dueAt, nextAttemptAt: dueAt, expiresAt: new Date(+now + 7 * DAY) };
 };
-export function onboardingConfig(env = process.env) {
+export function onboardingConfig(env: Record<string, string | undefined> = process.env) {
   const address = env.NEXDO_ONBOARDING_MAILING_ADDRESS?.trim() || '';
   const reason = env.RAILWAY_ENVIRONMENT_ID !== 'ae671585-c210-4f49-b8f8-9047e9f38182' ? 'Not the production environment'
     : env.NEXDO_ONBOARDING_EMAIL_ENABLED !== 'true' ? 'Sending disabled by configuration'

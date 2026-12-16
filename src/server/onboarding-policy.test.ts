@@ -14,6 +14,7 @@ describe('onboarding email policies', () => {
     expect(onboardingConfig({}).enabled).toBe(false);
     expect(onboardingConfig({...env, RAILWAY_ENVIRONMENT_ID:'staging'}).enabled).toBe(false);
     expect(onboardingConfig({...env, NEXDO_ONBOARDING_MAILING_ADDRESS:''}).enabled).toBe(false);
+    expect(onboardingConfig({...env, NEXDO_ONBOARDING_MAILING_ADDRESS:'support@nexdoai.com'}).enabled).toBe(false);
     expect(onboardingConfig({...env, SENDGRID_API_KEY:''}).enabled).toBe(false);
     expect(onboardingConfig(env).enabled).toBe(true);
   });
