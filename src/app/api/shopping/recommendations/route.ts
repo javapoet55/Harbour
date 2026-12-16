@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { requireUser } from '@/server/auth';
@@ -17,6 +18,7 @@ async function recommend(req: Request) {
     if (!parsed.success) return Response.json({ error: 'Provide a shopping list and a question.' }, { status: 400, headers });
     const violation = detectPolicyViolation(parsed.data.prompt);
     if (violation && violation.category !== 'common_question') return Response.json(blockedAssistantTurn(parsed.data.prompt, violation.category), { headers });
+    if (blockedInput(parsed.data)) return blockedResponse();
     if (!process.env.OPENAI_API_KEY) return Response.json({ error: 'Shopping recommendations are temporarily unavailable.' }, { status: 503, headers });
     const now = Date.now();
     for (const [id, usage] of attempts) if (now - usage.start > 3600000 && !usage.busy) attempts.delete(id);

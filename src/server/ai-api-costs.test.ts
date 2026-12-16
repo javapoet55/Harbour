@@ -44,7 +44,7 @@ it('counts failed and binary speech requests as unpriced and leaves audio readab
   await healthContext.run({traceId:'test',feature},async()=>{
     const r=await observedFetch('https://api.openai.com/v1/audio/speech',{body:JSON.stringify({model:'gpt-4o-mini-tts',input:'private text'})});
     expect(await r.text()).toBe('audio bytes');
-    await observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini'})});
+    await observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini', input:'Plan today'})});
   });
   const rows=await prisma.aiApiReceipt.findMany({where:{feature}});
   expect(rows).toHaveLength(2); expect(rows.every(r=>r.costUsd===null)).toBe(true);
@@ -70,7 +70,7 @@ it('attributes authenticated usage and applies report date bounds',async()=>{
  const user=await prisma.user.create({data:{name:'Cost test',email:`cost-${crypto.randomUUID()}@example.test`,passwordHash:'unused'}});
  try {
   vi.stubGlobal('fetch',vi.fn().mockResolvedValue(Response.json({usage:{input_tokens:100,output_tokens:10}})));
-  await healthContext.run({traceId:'test',feature,userId:user.id},()=>observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini'})}));
+  await healthContext.run({traceId:'test',feature,userId:user.id},()=>observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini', input:'Plan today'})}));
   const report=await apiCostReport(new Date(Date.now()-60000),new Date(Date.now()+1000));
   expect(report.find(r=>r.feature===feature)).toMatchObject({userId:user.id,user:user.email});
   const old=await apiCostReport(new Date('2000-01-01'),new Date('2000-01-02'));

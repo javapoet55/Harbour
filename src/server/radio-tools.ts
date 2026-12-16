@@ -1,3 +1,4 @@
+import { blockedInput } from '@/lib/prompt-policy';
 import { prisma } from './db';
 import { sameStory } from './listen-ranking';
 import { dayKey, previousDay } from './listen-discovery-policy';
@@ -113,6 +114,7 @@ export async function answer(
   );
   const articles = reading.filter((i) => i !== null);
   if (!reading[0] || (context.task === 'compare' && articles.length < 2)) return null;
+  if (blockedInput([articles, context.question, context.lens])) return null;
   const command =
     context.task === 'compare'
       ? 'Synthesize the sources. Explain agreement, differences and uncertain claims. Attribute each key point to a publisher.'

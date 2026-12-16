@@ -1,3 +1,5 @@
+// Exercise call scheduling independently of the production media gate.
+vi.mock('../ai-preflight', () => ({ allowUnscreenedMedia: true }));
 // End-to-end service test on the SQLite test database: settings, phone verification, scheduling,
 // dialing, TwiML, the worker session, every tool, completion, no-answer policies and the food log.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

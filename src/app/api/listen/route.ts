@@ -1,3 +1,5 @@
+import { mediaRefusal } from '@/server/ai-preflight';
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
@@ -123,17 +125,19 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       const opts = settings.safeParse(form && Object.fromEntries(form)).data;
       if (!opts || (pdf !== null && rawUrl !== null) || (pdf === null && rawUrl === null))
         return fail('Choose exactly one source: a PDF or a public webpage URL.');
+      if (blockedInput([opts.focus,rawUrl])) return blockedResponse();
       let sourceUrl: string | null = null;
-      let data: Buffer | null = null;
+
       if (typeof rawUrl === 'string') {
         try { sourceUrl = articleUrl(rawUrl).href; }
         catch (error) { return fail(error instanceof ArticleError ? error.message : 'Invalid webpage URL.'); }
       } else {
         if (!(pdf instanceof File) || pdf.size > pdfLimit || !pdf.name.toLowerCase().endsWith('.pdf'))
           return fail('Choose a valid PDF up to 4 MB.');
-        data = Buffer.from(await pdf.arrayBuffer());
+        const data = Buffer.from(await pdf.arrayBuffer());
         if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-2048).includes('%%EOF'))
           return fail('Invalid or incomplete PDF.');
+        return mediaRefusal();
       }
       const { language, format, minutes, requestId } = opts;
       const prior = await prisma.listenEpisode.findFirst({ where: { userId, requestId }, select });
@@ -144,7 +148,11 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       if (blocked) return blocked;
       await takeAiQuota(user, 'listen');
       try {
-        const source = sourceUrl ? await fetchArticle(sourceUrl) : data!;
+        const source = await fetchArticle(sourceUrl);
+        if (blockedInput([source.title, source.text])) {
+          await refundAiQuota(user, 'listen');
+          return blockedResponse();
+        }
         const { title, parts } = await plan(source, opts);
         // The early check avoids model spend when full. The serializable check and
         // insert enforce the same per-user cap against concurrent generations.

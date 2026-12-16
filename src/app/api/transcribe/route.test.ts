@@ -1,3 +1,5 @@
+// Test the underlying adapter in isolation. ai-preflight.test.ts covers production denial.
+vi.mock('@/server/ai-preflight', () => ({ allowUnscreenedMedia: true, allowedModelRequest: () => true }));
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { requireUser } from '@/server/auth';

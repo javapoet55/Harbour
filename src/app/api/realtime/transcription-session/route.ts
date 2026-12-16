@@ -1,3 +1,4 @@
+import { allowUnscreenedMedia, mediaRefusal } from '@/server/ai-preflight';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { voiceAudioInput } from '@/server/voice/audio-input';
@@ -12,6 +13,7 @@ const headers = { 'Cache-Control': 'private, no-store' };
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
+    if (!allowUnscreenedMedia) return mediaRefusal();
     const consent = await req.json().catch(() => null);
     if (consent?.consent !== true) return Response.json({ error: 'Allow voice sharing before starting.' }, { status: 400, headers });
     const key = process.env.OPENAI_API_KEY;

@@ -1,3 +1,5 @@
+// Test the underlying adapter in isolation. ai-preflight.test.ts covers production denial.
+vi.mock('@/server/ai-preflight', () => ({ allowUnscreenedMedia: true, allowedModelRequest: () => true }));
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { POST } from './route';
 vi.mock('@/server/ai-quota', () => ({ takeAiQuota: vi.fn(), refundAiQuota: vi.fn() })); // The daily quota has its own tests.

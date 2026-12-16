@@ -1,0 +1,53 @@
+import { topics } from '@/lib/listen-discovery';
+import { blockedInput } from '@/lib/prompt-policy';
+import { requestFor } from './discovery-request';
+
+const fields = new Map([
+  ['/v1/responses', 'input'],
+  ['/v1/chat/completions', 'messages'],
+  ['/v1/audio/speech', 'input'],
+  ['/v1/images/generations', 'prompt'],
+]);
+
+function opaque(value: unknown, depth = 0): boolean {
+  if (depth > 32) return true;
+  if (typeof value === 'string') return /data:[^,\s]*;base64,/i.test(value);
+  if (!value || typeof value !== 'object') return false;
+  return Object.entries(value).some(([key, item]) =>
+    /^(?:image_url|audio|file_data|file_id|file_url|previous_response_id|conversation|video_url)$/.test(key) ||
+    (key === 'type' && /^(?:input_(?:audio|image|file|video)|image_url|item_reference|file)$/.test(String(item))) ||
+    opaque(item, depth + 1));
+}
+
+// Reconstruct the complete scheduler template. A client-supplied flag, tool or
+// category alone can never exempt a prompt from screening.
+function scheduled(body: string, input: unknown) {
+  if (typeof input !== 'string') return false;
+  const stamp = /^As of (\d{4}-\d\d-\d\d \d\d:\d\d) UTC,/.exec(input)?.[1];
+  return !!stamp && topics.some(t => body === JSON.stringify(requestFor(t, stamp)));
+}
+
+export function allowedModelRequest(path: string, body: RequestInit['body']): boolean {
+  const field = fields.get(path);
+  if (!field || typeof body !== 'string') return false;
+  try {
+    const payload = JSON.parse(body);
+    const input = payload[field];
+    if (path === '/v1/responses' && payload.tools?.some((t: {type:string}) => t.type === 'web_search'))
+      return scheduled(body, input);
+    if (!(typeof input === 'string' && input.trim()) && !(Array.isArray(input) && input.length)) return false;
+    return !opaque(payload) && !blockedInput([payload.input, payload.instructions, payload.messages, payload.prompt]);
+  } catch {
+    return false;
+  }
+}
+
+// No local transcription or vision screening is available. Never mint a
+// provider credential that would let a client bypass the server.
+export const allowUnscreenedMedia = false;
+export function mediaRefusal() {
+  return Response.json({
+    code: 'AI_UNSCREENED_INPUT',
+    error: 'NexDo can only check text right now. Type your request or use a public article link in Listen.',
+  }, { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
+}

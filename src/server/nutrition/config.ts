@@ -1,3 +1,4 @@
+import { allowUnscreenedMedia } from '../ai-preflight';
 /** Daily food check-in call configuration. All values are server-side only. */
 
 // Built-in Realtime voices (gpt-realtime-2.1). marin and cedar are OpenAI's recommended voices.
@@ -22,7 +23,7 @@ export const MANUAL_CALL_COOLDOWN_MINUTES = 10;
 export function nutritionCallConfig() {
   const max = Number(process.env.NUTRITION_CALL_MAX_SECONDS ?? '300');
   return {
-    enabled: process.env.NUTRITION_CALLS_ENABLED === 'true',
+    enabled: allowUnscreenedMedia && process.env.NUTRITION_CALLS_ENABLED === 'true',
     // The conversation cap. Twilio also enforces it as the call's TimeLimit.
     maxSeconds: Number.isFinite(max) && max >= 60 && max <= 300 ? Math.round(max) : 300,
     appUrl: process.env.APP_URL?.trim().replace(/\/$/, '') || '',

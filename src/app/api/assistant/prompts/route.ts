@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
@@ -12,6 +13,7 @@ async function handler(req: Request) {
     const user = await requireUser();
     const parsed = requestSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: 'Invalid prompt context' }, { status: 400 });
+    if (blockedInput(parsed.data)) return blockedResponse();
     const prompts = await generateAssistantPrompts(user.id, user.timeZone, parsed.data);
     return NextResponse.json({ prompts }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) { return jsonError(error); }

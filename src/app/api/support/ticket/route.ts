@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { takeAiQuota } from '@/server/ai-quota';
 import { requireUser } from '@/server/auth';
@@ -25,6 +26,7 @@ async function handler(req: Request) {
       if (!parsed.success || parsed.data.messages.at(-1)?.role !== 'user' || parsed.data.messages.at(-1)!.content.length > 1000) {
         return Response.json({ error: 'Describe the problem in up to 1,000 characters.' }, { status: 400, headers });
       }
+      if (blockedInput(parsed.data.messages)) return blockedResponse();
       await consumeLimit('support-ticket-draft', user.id, 40, 3_600_000);
       await takeAiQuota(user, 'support_ticket');
       return Response.json(await draftTicket(parsed.data.messages, req.signal), { headers });

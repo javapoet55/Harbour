@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { healthRoute } from '@/server/health/telemetry';
 import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
@@ -13,6 +14,7 @@ async function healthHandlerPOST(request: Request) {
     const admin = await requireAdmin();
     const { question, days, from, to } = adminQuestionSchema.parse(await request.json().catch(() => null));
     const range = from && to ? parseAdminDateRange(from, to) : undefined;
+    if (blockedInput(question)) return blockedResponse();
     if (!await claimAdminInsightsQuestion(admin.id, { days, from, to, questionLength: question.length })) {
       return NextResponse.json({ error: 'You have asked the maximum number of questions for this hour. Try again later.' }, { status: 429, headers: { 'Cache-Control': 'private, no-store' } });
     }

@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { prisma } from '@/server/db';
 import { healthRoute } from '@/server/health/telemetry';
@@ -58,6 +59,7 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
     }
     const a = input.safeParse(await new Response(Buffer.concat(chunks)).json().catch(() => null)).data;
     if (!a) return reply({ error: 'Check the request and try again.' }, 400);
+    if ((a.action === 'insight' || a.action === 'saveStation') && blockedInput(a)) return blockedResponse();
     const db = prisma.radioEntry;
     async function put(kind: string, key: string, data: object) {
       const where = { userId, kind, key },
@@ -140,6 +142,7 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
         return reply({ error: 'A second publisher covering this story is not available yet.' }, 422);
     }
     const now = new Date();
+    if ([item, ...others].some(i => i.category === 'india' || blockedInput(i.title))) return blockedResponse();
     await takeAiQuota(user, 'listen_insight', now);
     try {
       const result = await answer(item, a, others);

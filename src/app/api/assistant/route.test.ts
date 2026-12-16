@@ -110,3 +110,10 @@ it('sanitizes unsafe assistant output after model run', async () => {
   expect(body.spoken).toMatch(/Ask me about your tasks|I can’t help with that request|I can’t help with political|I can’t help with/);
   expect(body.visual.sections).toEqual([{ title: 'AI Response', items: [body.spoken] }]);
 });
+
+it('screens restricted follow-ups before running the agent', async () => {
+  vi.mocked(requireUser).mockResolvedValue({ id: 'owner' } as Awaited<ReturnType<typeof requireUser>>);
+  const response = await POST(request({transcript:'Write my dating profile', contextActionId:'prior-turn'}));
+  expect((await response.json()).spoken).toContain('I can’t help');
+  expect(runConversationalAgent).not.toHaveBeenCalled();
+});

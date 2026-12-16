@@ -409,10 +409,10 @@ export default function Listen() {
               <br />
               Listen to it.
             </h2>
-            <p>Turn a PDF or webpage into a conversation in your language.</p>
+            <p>Turn a public webpage into a conversation in your language.</p>
           </div>
           <input
-            hidden
+            hidden disabled
             ref={input}
             type="file"
             accept=".pdf,application/pdf"
@@ -423,19 +423,17 @@ export default function Listen() {
           />
           <div className="nl-sources">
           <button
-            className="nl-drop"
-            disabled={!!busy || !!deleting || loading || library.length >= podcastLimit}
+            className="nl-drop" disabled
             onClick={() => input.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              choose(e.dataTransfer.files[0]);
+              setError("PDF uploads are paused. Use a public article link.");
             }}
           >
             <CloudUpload size={36} />
-            <strong>Drop your PDF here</strong>
-            <span>Up to 4 MB</span>
-            <b>+ Upload document</b>
+            <strong>PDF uploads paused</strong>
+            <span>Use a public article link instead.</span>
           </button>
           <form className="nl-link-source" onSubmit={(e) => { e.preventDefault(); chooseArticle(); }}>
             <label htmlFor="listen-web-url"><Link2 size={20}/> Add a webpage or article</label>

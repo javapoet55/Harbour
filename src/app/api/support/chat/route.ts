@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { answerSupport } from '@/server/support/answers';
 import { clientAddress, consumeLimit } from '@/server/signup/abuse';
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
     parsed = input.safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
   } catch { return Response.json({ error: 'Please send a valid question.' }, { status: 400, headers }); }
   if (!parsed.success || parsed.data.messages.at(-1)?.role !== 'user' || parsed.data.messages.at(-1)!.content.length > 1000) return Response.json({ error: 'Ask a question of up to 1,000 characters.' }, { status: 400, headers });
+  if (blockedInput(parsed.data.messages)) return blockedResponse();
   if (active >= 5) return Response.json({ error: 'Support chat is busy. Please try again in a minute.' }, { status: 429, headers: { ...headers, 'Retry-After': '60' } });
   try { await takeQuestion(req); }
   catch (error) {

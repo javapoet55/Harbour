@@ -1,3 +1,4 @@
+import { blockedInput, refusal } from '@/lib/prompt-policy';
 import { observedFetch } from '@/server/health/telemetry';
 import { z } from 'zod';
 import { prisma } from '@/server/db';
@@ -15,6 +16,7 @@ const inputSchema = z.object({
 const attempts = new Map<string,{start:number,count:number,busy:boolean}>();
 export async function generateGreetingArtwork(userId:string,input:unknown,signal?:AbortSignal) {
  const p=inputSchema.parse(input);
+  if(blockedInput(p))throw new MomentError(refusal,422);
  const moment=await prisma.importantMoment.findFirst({where:{id:p.momentID,userId,type:{in:cardTypes}},select:{id:true,type:true}});
  if(!moment) throw new MomentError('Moment not found.',404);
  if(!process.env.OPENAI_API_KEY) throw new MomentError('AI greeting cards are unavailable. Please try again later.',503);
