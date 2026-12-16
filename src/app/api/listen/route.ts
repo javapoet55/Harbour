@@ -180,8 +180,9 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
     }
     if (!parsed) return fail('Missing episode.');
     const id = parsed.id;
-    const episode = await prisma.listenEpisode.findFirst({ where: { id, userId }, select });
-    if (!episode) return fail('Episode unavailable.', 404);
+    const row = await prisma.listenEpisode.findFirst({ where: { id, userId }, select: {...select, requestId:true} });
+    if (!row) return fail('Episode unavailable.', 404);
+    const {requestId, ...episode}=row;
     const sequence = episode.parts.findIndex((part) => !part.ready);
     if (sequence < 0) return Response.json(episode, { headers });
     const blocked = await voiceAllowanceResponse(userId, user.timeZone);
@@ -196,7 +197,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       return fail('Audio is already processing or the five attempts for this section are exhausted.', 409);
     const part = episode.parts[sequence];
     try {
-      const audio = await speak(episode.language, part.speaker, part.words);
+      const audio = await speak(episode.language, part.speaker, part.words, requestId);
       // Speech MP3 output at 128 kbps. Count estimated listening seconds once per section.
       await recordVoiceUsage(
         userId,
@@ -206,7 +207,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       );
       const saved = await prisma.listenPart.updateMany({
         where: { ...key, lease },
-        data: { audio, ready: true, lease: null, until: null },
+        data: { audio: new Uint8Array(audio), ready: true, lease: null, until: null },
       });
       if (!saved.count) return fail('Episode changed. Refresh the library.', 409);
       part.ready = true;

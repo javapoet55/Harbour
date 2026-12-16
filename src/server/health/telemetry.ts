@@ -64,12 +64,16 @@ const hosts: Record<string, string> = {
   'oauth2.googleapis.com': 'Google OAuth', 'openidconnect.googleapis.com': 'Google OAuth', 'login.microsoftonline.com': 'Microsoft OAuth',
   'appleid.apple.com': 'Apple Authentication', 'analyticsdata.googleapis.com': 'Firebase Analytics',
 };
-export async function observedFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+export async function observedFetch(input: Parameters<typeof fetch>[0], init?: RequestInit, listenRequestId?: string): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
   if (url.hostname !== 'api.openai.com' || !apiCostOperation(url.pathname)) return observedHealthFetch(input, init);
   let response: Response | undefined;
   try { response = await observedHealthFetch(input, init); return response; }
-  finally { await recordApiReceipt(url.pathname, init, response, healthContext.getStore()?.feature ?? 'Background', healthContext.getStore()?.userId); }
+  finally {
+    const context = healthContext.getStore();
+    await recordApiReceipt(url.pathname, init, response, context?.feature ?? 'Background', context?.userId,
+      context?.feature === 'Listen' && context.userId ? listenRequestId : undefined);
+  }
 }
 async function observedHealthFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);

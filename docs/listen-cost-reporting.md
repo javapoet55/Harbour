@@ -1,0 +1,9 @@
+# Podcast Cost Analytics
+
+Admin → Reports → Podcast Cost Analytics. UTC date range applies to API receipts, includes episodes created in the range even if untracked, and includes resumed/deleted/unsaved conversions with receipts in the range. Measurements are known subtotals, not actual provider invoices or complete lifetime costs outside the range. No revenue allocation or margin is inferred.
+
+The existing AiApiReceipt ledger now stores a nullable listenRequestId, matched to ListenEpisode by userId + requestId. No customer content is copied into the ledger. The request ID follows the validated script call and each owner-checked speech section, including retries. If the episode is hard deleted, receipts remain for operating-cost accounting, but the title, source, transcript and audio are not retained in this report. Account deletion follows the existing receipt user relation (SetNull). A historical episode without attributed receipts is shown as untracked; no estimates are backfilled from duration or transcript length.
+
+For GPT-4o-mini-tts use SSE completion usage and decode the audio into the existing MP3 workflow. Alternate speech models continue using their existing binary response unless supported by that model family. Missing provider-reported usage or unconfigured rates stays unavailable. Input tokens include script and speech text input, output text tokens include script output, and audio tokens include speech output. All costs use the existing rate configuration. Unattributed Listen receipts are shown separately. User and conversion aggregates count each receipt once and do not write a separate billing ledger.
+
+Deploy the nullable column/index migration on the backend before accessing the new admin report. Confirm real provider SSE behavior on a staging account and compare receipt totals with provider billing.

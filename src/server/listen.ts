@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { observedFetch } from './health/telemetry';
+import { speechAudio } from './voice/speech-stream';
 import type { Article } from './listen-article';
 import { formats, languages } from '@/lib/listen';
 
@@ -24,14 +25,14 @@ const script = z.object({
     .min(1)
     .max(26),
 });
-async function openai(path: string, body: object, timeout: number) {
+async function openai(path: string, body: object, timeout: number, requestId?: string) {
   const response = await observedFetch('https://api.openai.com/v1/' + path, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(timeout),
     body: JSON.stringify(body),
     cache: 'no-store',
-  });
+  }, requestId);
   if (!response.ok) throw new Error('Listen provider unavailable');
   return response;
 }
@@ -87,6 +88,7 @@ export async function plan(source: Buffer | Article, options: z.infer<typeof set
       },
     },
     pdf ? 110000 : 95000,
+    options.requestId,
   );
   const payload = await response.json();
   const output = payload.output
@@ -102,20 +104,24 @@ export async function plan(source: Buffer | Article, options: z.infer<typeof set
   };
 }
 
-export async function speak(language: string, speaker: string, words: string) {
+export async function speak(language: string, speaker: string, words: string, requestId?: string) {
+  const model = process.env.OPENAI_LISTEN_TTS_MODEL || 'gpt-4o-mini-tts';
   const response = await openai(
     'audio/speech',
     {
-      model: process.env.OPENAI_LISTEN_TTS_MODEL || 'gpt-4o-mini-tts',
+      model,
+      ...(model.startsWith('gpt-4o-mini-tts') ? { stream_format: 'sse' } : {}),
       voice: speaker === 'B' ? 'ash' : 'coral',
       input: words,
       response_format: 'mp3',
       instructions: 'Speak in fluent ' + language + ' with natural podcast pacing. Read only the supplied words.',
     },
     55000,
+    requestId,
   );
-  if (!response.headers.get('content-type')?.startsWith('audio/')) throw new Error('Missing audio');
-  const data = new Uint8Array(await response.arrayBuffer());
+  const type=response.headers.get('content-type') ?? '';
+  if (!type.startsWith('audio/') && !type.includes('text/event-stream')) throw new Error('Missing audio');
+  const data = await speechAudio(response);
   if (data.length < 128 || data.length > 5000000) throw new Error('Invalid audio');
   return data;
 }

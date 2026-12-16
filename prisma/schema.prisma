@@ -990,6 +990,7 @@ model BugReport {
 // Numeric provider usage only; never prompts, transcripts, audio, or credentials.
 model AiApiReceipt {
   userId String?
+  listenRequestId String?
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
   audioInput Int?
   audioOutput Int?
@@ -1008,6 +1009,7 @@ model AiApiReceipt {
   pricing String?
   @@index([createdAt])
   @@index([operation, createdAt])
+  @@index([feature, createdAt, listenRequestId])
 }
 
 model QrOpen {

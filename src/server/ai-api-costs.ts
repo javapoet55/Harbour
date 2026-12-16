@@ -59,7 +59,7 @@ export function estimateApiCost(model: string | undefined, operation: string, us
   } catch { return null; }
 }
 
-export async function recordApiReceipt(path: string, init: RequestInit | undefined, response: Response | undefined, feature: string, userId?: string) {
+export async function recordApiReceipt(path: string, init: RequestInit | undefined, response: Response | undefined, feature: string, userId?: string, listenRequestId?: string) {
   const operation = apiCostOperation(path); if (!operation) return;
   try {
     let model: string | undefined; let characters: number | undefined; let standardTier = true;
@@ -91,9 +91,11 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
         } catch { usage = {}; } finally { clearTimeout(timeout); void reader.cancel().catch(() => {}); }
       }
     }
+    // Speech completion output tokens are audio tokens when no separate modality count is supplied.
+    if (operation === 'Speech generation' && usage.audioOutput === undefined) usage.audioOutput = usage.outputTokens;
     usage.characters = characters;
     const estimate = response?.ok && standardTier ? estimateApiCost(model, operation, usage) : null;
-    await prisma.aiApiReceipt.create({ data: { operation, feature, userId, model, status: response?.status ?? 0, ...usage, ...estimate } });
+    await prisma.aiApiReceipt.create({ data: { operation, feature, userId, listenRequestId, model, status: response?.status ?? 0, ...usage, ...estimate } });
   } catch { inc('ai_cost.write_failures'); }
 }
 
