@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   AudioLines,
   BookOpen,
@@ -48,9 +48,34 @@ async function api<T>(data?: FormData | object): Promise<T> {
 const ready = (e: Episode) => e.parts.every((p) => p.ready);
 const clock = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
 const url = (id: string) => '/api/listen?audio=' + encodeURIComponent(id);
-function Wave({ cover = false }: { cover?: boolean }) {
+// Keep the original ribbon as the resting shape. Each pose bends both lobes
+// around a moving crossing point, with the outer strands travelling furthest.
+function strand(i: number, shift = 0, lift = 0, swell = 0) {
+  const edge = (i - 21.5) / 21.5;
+  return `M-50 ${170 + i * 2 + lift} C ${100 + shift} ${-220 + i * 12 + lift + edge * swell} ${240 + shift} ${580 - i * 14 - lift - edge * swell} 460 ${60 + i * 4 - lift}`;
+}
+
+const Wave = memo(function Wave({ cover = false, moving }: { cover?: boolean; moving?: boolean }) {
+  const svg = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const art = svg.current;
+    if (!art || moving === undefined) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function sync() {
+      if (moving && !reduced.matches && !document.hidden) art?.unpauseAnimations();
+      else art?.pauseAnimations();
+    }
+    sync();
+    reduced.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      reduced.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [moving]);
   return (
     <svg
+      ref={svg}
       className={cover ? 'nl-cover' : 'nl-wave'}
       aria-hidden="true"
       viewBox="0 0 400 320"
@@ -59,19 +84,37 @@ function Wave({ cover = false }: { cover?: boolean }) {
       {Array.from({ length: 44 }, (_, i) => (
         <path
           key={i}
-          d={`M-50 ${170 + i * 2} C 100 ${-220 + i * 12} 240 ${580 - i * 14} 460 ${60 + i * 4}`}
+          d={strand(i)}
           fill="none"
           stroke={`hsl(${183 + i * 2.5} 96% ${cover ? 75 : 63}%)`}
           opacity=".76"
           strokeWidth="1.6"
-        />
+        >
+          {moving !== undefined && (
+            <animate
+              attributeName="d"
+              dur="7s"
+              repeatCount="indefinite"
+              calcMode="spline"
+              keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"
+              values={[
+                strand(i),
+                strand(i, 55, -27, -64),
+                strand(i, 6, 16, 40),
+                strand(i, -45, 36, -43),
+                strand(i),
+              ].join(';')}
+            />
+          )}
+        </path>
       ))}
     </svg>
   );
-}
+});
 function Player({ episode, onSave }: { episode: Episode; onSave: (position: number) => void }) {
   const ref = useRef<HTMLAudioElement>(null),
     dialog = useRef<HTMLDialogElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const [playing, setPlaying] = useState(false),
     [time, setTime] = useState(episode.position),
     [duration, setDuration] = useState(0),
@@ -159,17 +202,18 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
           save(e.currentTarget.ended ? 0 : e.currentTarget.currentTime);
         }}
         onEnded={() => {
+          setPlaying(false);
           save(0);
           setTime(0);
         }}
-        onError={() => setError('Audio unavailable. Refresh the page.')}
+        onError={() => { setPlaying(false); setError('Audio unavailable. Refresh the page.'); }}
         onTimeUpdate={(e) => {
           const t = e.currentTarget.currentTime;
           setTime(t);
           if (Math.abs(t - last.current) >= 10) save(t);
         }}
       />
-      <button className="nl-expand" onClick={() => dialog.current?.showModal()}>
+      <button className="nl-expand" onClick={() => { dialog.current?.showModal(); setExpanded(true); }}>
         <AudioLines />
         <span>
           <small>
@@ -180,7 +224,7 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
       </button>
       {controls}
       {error && <p role="alert">{error}</p>}
-      <dialog ref={dialog} className="nl-dark">
+      <dialog ref={dialog} className="nl-dark" onClose={() => setExpanded(false)}>
         <div className="nl-between">
           <button aria-label="Minimize player" onClick={() => dialog.current?.close()}>
             <ChevronDown />
@@ -190,7 +234,7 @@ function Player({ episode, onSave }: { episode: Episode; onSave: (position: numb
             <Download />
           </a>
         </div>
-        <Wave cover />
+        <Wave cover moving={expanded && playing} />
         <h2>{episode.title}</h2>
         <p>
           {episode.language} · {episode.format} · AI voices
