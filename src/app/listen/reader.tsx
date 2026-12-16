@@ -1,4 +1,6 @@
 'use client';
+import {Pause,Play} from 'lucide-react';
+import {RadioHeader,RadioNav} from './radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { endpoint,language,rates,splitText,type Reader,type Mode,type Source } from '@/lib/use-reader';
 
@@ -15,21 +17,21 @@ function Narrator({reader}:{reader:Reader}){
   const chunks=useMemo(()=>splitText(reader.source!.text,210),[reader.source]);
   const lang=language(reader.active!.item);
   const [at,seek]=useState(()=>Math.min(chunks.length-1,Math.max(0,Number(get(reader.key))||0)));
-  const [playing,play]=useState(true),[rate,speed]=useState(1);
+  const [playing,play]=useState(true),{rate,speed}=reader;
   const [voices,setVoices]=useState<SpeechSynthesisVoice[]>([]),[voice,choose]=useState(()=>get(reader.key.split(':').slice(0,2).join(':')+':voice:'+lang));
   const [error,report]=useState('');
   const next=useRef(reader.next);
   useEffect(()=>{next.current=reader.next;});
   useEffect(()=>{
-    if(!window.speechSynthesis){report('Device narration is unavailable in this browser.');return;}
+    if(!window.speechSynthesis)return;
     const synth=window.speechSynthesis;
     function refresh(){
       const list=synth.getVoices().filter(v=>v.localService&&(!lang||v.lang.toLowerCase().split(/[-_]/)[0]===lang));
       setVoices(list);
       report(list.length?'':'No local voice found. Install a matching device voice or try another browser.');
     }
-    refresh();synth.addEventListener('voiceschanged',refresh);
-    return ()=>{synth.removeEventListener('voiceschanged',refresh);synth.cancel();};
+    const start=window.setTimeout(refresh,0);synth.addEventListener('voiceschanged',refresh);
+    return ()=>{window.clearTimeout(start);synth.removeEventListener('voiceschanged',refresh);synth.cancel();};
   },[lang]);
   const current=voices.find(v=>v.voiceURI===voice)??voices[0];
   useEffect(()=>{
@@ -60,42 +62,47 @@ function Narrator({reader}:{reader:Reader}){
       window.speechSynthesis.cancel();window.speechSynthesis.speak(sample);
     },80);
   }
-  return <>
-    <div className="nr-actions">
-      <button disabled={!at} onClick={()=>seek(at-1)}>Back</button>
-      <button disabled={!current} onClick={()=>{report('');play(!playing);}}>{playing&&current?'Pause':'Play'}</button>
-      <button disabled={at===chunks.length-1} onClick={()=>seek(at+1)}>Forward</button>
-      <span>{at+1} / {chunks.length}</span>
+  const pause=<button className="air-pause" disabled={!current} aria-label={playing&&current?'Pause':'Play'} onClick={()=>{report('');play(!playing);}}>
+    {reader.station?(playing&&current?<Pause size={32} fill="currentColor"/>:<Play size={32} fill="currentColor"/>):(playing&&current?'Pause':'Play')}
+  </button>;
+  const settings=<div className="nr-actions">
       <select aria-label="Reading speed" value={rate} onChange={e=>speed(Number(e.target.value))}>{rates.map(r=><option value={r} key={r}>{r}×</option>)}</select>
       {!!current&&<><select aria-label="Device voice" value={current.voiceURI} onChange={e=>{choose(e.target.value);save(reader.key.split(':').slice(0,2).join(':')+':voice:'+lang,e.target.value);}}>
         {voices.map(v=><option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
       </select><button id="nr-preview" onClick={preview}>Preview</button></>}
-    </div>
+  </div>;
+  return <>
+    {reader.station&&<RadioNav reader={reader}>{pause}</RadioNav>}
+    {(!reader.station||chunks.length>1)&&<div className="nr-actions">
+      <button disabled={!at} onClick={()=>seek(at-1)}>Back</button>
+      {!reader.station&&pause}
+      <button disabled={at===chunks.length-1} onClick={()=>seek(at+1)}>Forward</button>
+      <span>{at+1} / {chunks.length}</span>
+    </div>}
+    {reader.station?<details><summary>Voice &amp; speed · {rate}×</summary>{settings}</details>:settings}
+    {typeof window!=='undefined'&&!window.speechSynthesis&&<p role="alert">Device narration is unavailable in this browser.</p>}
     {error&&<p role="alert">{error}</p>}
-    <details><summary>Show {reader.active?.mode==='brief'?'AI brief':'article text'}</summary><div className="nr-copy">{chunks.map((c,i)=><span key={i}>{i===at?<mark>{c}</mark>:c} </span>)}</div></details>
+    <details><summary>Show {reader.active?.mode==='brief'?'AI brief':reader.active?.mode==='headline'?'headline':'article text'}</summary><div className="nr-copy">{chunks.map((c,i)=><span key={i}>{i===at?<mark>{c}</mark>:c} </span>)}</div></details>
   </>;
 }
 export function ReaderPanel({reader:r}:{reader:Reader}){
   const panel=useRef<HTMLDivElement>(null);
-  useEffect(()=>{if(r.active)panel.current?.scrollIntoView({block:'start'});},[r.active]);
+  useEffect(()=>{if(r.active)panel.current?.querySelector("section")?.scrollIntoView({block:'start'});},[r.active]);
   return <div ref={panel}>
-    <div className="nr-note">
-      <span><strong>Premium AI Podcast</strong> · GPT script + AI voices</span>
-      <strong className="nr-soon">Coming soon</strong>
-    </div>
-    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
-    {(r.active||r.queue.length>0)&&<section className="nr-player">
+    {(r.active||r.queue.length>0)&&<section className={r.station?'nr-player air-player':'nr-player'}>
+      {r.station&&<RadioHeader reader={r}/>}
       {r.active&&<>
-        <small>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
         {r.error?<p role="alert">{r.error}</p>:r.source?<Narrator key={r.key} reader={r}/>:<p role="status">Preparing narration…</p>}
+        {r.station&&!r.source&&<RadioNav reader={r}/>}
         <div className="nr-actions">
           <a href={r.active.item.url} target="_blank" rel="noopener noreferrer">Original article ↗</a>
-          {!!r.queue.length&&<button onClick={r.next}>Next article</button>}
-          <button onClick={r.close}>Close</button>
+          {!r.station&&!!r.queue.length&&<button onClick={r.next}>Next article</button>}
+          {!r.station&&<button onClick={r.close}>Close</button>}
         </div>
       </>}
-      {!!r.queue.length&&<details><summary>Up next · {r.queue.length}</summary>
+      {!r.station&&!!r.queue.length&&<details><summary>Up next · {r.queue.length}</summary>
         {r.queue.map(i=><div key={i.id} className="nr-actions"><button onClick={()=>r.start(i,'article')}>{i.title}</button><button onClick={()=>r.toggle(i)}>Remove</button></div>)}
       </details>}
     </section>}

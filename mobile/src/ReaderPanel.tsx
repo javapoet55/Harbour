@@ -1,3 +1,4 @@
+import {RadioControls} from './Radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { Text,View,Pressable,Linking,Alert,StyleSheet,ScrollView } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
@@ -13,7 +14,7 @@ export function loadReading(id:string,mode:Mode){
   return getApi().post<Source>(endpoint,{id,mode},{timeoutMs:50000});
 }
 function Button({label,press,active=false}:{label:string;press:()=>void;active?:boolean}){
-  return <Pressable accessibilityRole="button" style={[styles.button,active&&{backgroundColor:'#6044c5'}]} onPress={press}>
+  return <Pressable accessibilityRole="button" style={[styles.button,active&&{backgroundColor:'#6044c5',minHeight:54,paddingHorizontal:19}]} onPress={press}>
     <Text style={{fontWeight:'600',color:active?'white':'#251844'}}>{label}</Text>
   </Pressable>;
 }
@@ -23,8 +24,9 @@ function Narrator({reader:r}:{reader:Reader}){
   const parts=useMemo(()=>splitText(r.source!.text,2400),[r.source]);
   const voiceKey='reader-voice:'+r.source!.owner+':'+language(item);
   const [voices,list]=useState<Voice[]>([]),[voice,select]=useState(''),[at,seek]=useState(0);
-  const [error,report]=useState(''),[preview,sample]=useState(false),[rate,speed]=useState(1);
+  const [error,report]=useState(''),[preview,sample]=useState(false),{rate,speed}=r;
   const [uri,setUri]=useState(''),[generation,retry]=useState(0);
+  const [settings,expand]=useState(false);
   const position=useRef(0);
   useEffect(()=>{
     let live=true;
@@ -63,8 +65,10 @@ function Narrator({reader:r}:{reader:Reader}){
           else if(at+1<parts.length)go(at+1);
           else{void Storage.removeItem(r.key).catch(()=>{});r.next();}
         }}/>}
-    {!!voice&&<>
-      <Text style={styles.white}>Section {at+1} of {parts.length}</Text>
+    {r.station&&<RadioControls reader={r}/>}
+    {!!voice&&r.station&&<Button label={'Voice & speed · '+rate+'× '+(settings?'−':'+')} press={()=>expand(!settings)}/>}
+    {!!voice&&(!r.station||settings)&&<>
+      {parts.length>1&&<Text style={styles.white}>Section {at+1} of {parts.length}</Text>}
       <View style={styles.row}>
         {at>0&&<Button label="Previous section" press={()=>go(at-1)}/>}
         {at+1<parts.length&&<Button label="Next section" press={()=>go(at+1)}/>}
@@ -117,24 +121,25 @@ function Section({uri,title,rate,resume,save,done}:{uri:string;title:string;rate
 export function ReaderPanel({reader:r}:{reader:Reader}){
   useEffect(()=>()=>{void setAudioModeAsync({shouldPlayInBackground:false}).catch(()=>{});},[]);
   return <>
-    <View style={styles.panel}>
-      <Text style={[styles.white,{fontWeight:'700'}]}>Premium AI Podcast · Coming soon</Text>
-      <Text style={{color:'#ded6ff'}}>GPT script + AI voices</Text>
-    </View>
-    <Text style={{color:'#433467'}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
     {(!!r.active||r.queue.length>0)&&<View style={styles.panel}>
+      {r.station&&<>
+        <Text style={{color:'#a5f8df',fontWeight:'800',letterSpacing:1}}>MY AI RADIO · {r.station.index+1} / {r.station.items.length}</Text>
+        <View style={{flexDirection:'row',gap:4}}>{r.station.items.map((v,i)=><View key={v.id} style={{height:4,flex:1,borderRadius:3,backgroundColor:i<=r.station!.index?'#a5f8df':'#ffffff30'}}/>)}</View>
+        {!!r.notice&&<Text style={styles.white}>{r.notice}</Text>}
+      </>}
       {r.active&&<>
-        <Text style={styles.white}>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
+        <Text style={styles.white}>{r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
         <Text style={[styles.white,{fontWeight:'700',fontSize:21}]}>{r.active.item.title}</Text>
         {r.error?<Text style={styles.white}>{r.error}</Text>:r.source?<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>Loading article…</Text>}
+        {r.station&&!r.source&&<RadioControls reader={r}/>}
         <View style={styles.row}>
           <Button label="Original article ↗" press={()=>void Linking.openURL(r.active!.item.url).catch(()=>Alert.alert('Unable to open publisher'))}/>
-          {!!r.queue.length&&<Button label="Next article" press={r.next}/>}
+          {!r.station&&!!r.queue.length&&<Button label="Next article" press={r.next}/>}
           <Button label="Close" press={r.close}/>
         </View>
       </>}
-      {!!r.queue.length&&<Text style={styles.white}>Up next · {r.queue.length}</Text>}
-      {r.queue.map(i=><View key={i.id} style={styles.row}><Button label={i.title} press={()=>r.start(i,'article')}/><Button label="Remove" press={()=>r.toggle(i)}/></View>)}
+      {!r.station&&!!r.queue.length&&<Text style={styles.white}>Up next · {r.queue.length}</Text>}
+      {!r.station&&r.queue.map(i=><View key={i.id} style={styles.row}><Button label={i.title} press={()=>r.start(i,'article')}/><Button label="Remove" press={()=>r.toggle(i)}/></View>)}
     </View>}
   </>;
 }

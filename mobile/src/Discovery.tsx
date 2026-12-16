@@ -1,3 +1,4 @@
+import {RadioCard} from './Radio';
 import type { Reader } from './use-reader';
 import { Alert, Linking, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { getApi } from './api';
@@ -17,7 +18,9 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
   const s=useDiscovery(load,post),dark=useColorScheme()==='dark';
   const rows=library?s.data?.saved??[]:s.items;
   const color=dark?'#f6f3ff':'#251844';
-  return <View style={[styles.panel,{backgroundColor:dark?'#17142b':'#fff'}]}>
+  return <>
+    {!library&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
+    <View style={[styles.panel,{backgroundColor:dark?'#17142b':'#fff'}]}>
     <Text style={[styles.heading,{color}]}>{library?'Saved for later':'Your daily picks'}</Text>
     <View style={styles.row}>
       {!library&&s.data&&<Chip label={s.editing?'Close':'Interests'} press={()=>s.edit(!s.editing)}/>}
@@ -37,6 +40,8 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
       <Text style={{color}}>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text></>}
     </>}
+    <Text style={{color}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
+    {!library&&<Text style={{color,fontWeight:'700'}}>Premium AI Podcast · GPT script + AI voices · Coming soon</Text>}
     {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.empty}</Text>}
     {!library&&s.filter!=='Saved'&&s.filter!=='Trending'&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
       {browseSources(s.current.label,s.data.language).map(source=><Chip key={source.name} label={source.name+' ↗'} press={()=>{void Linking.openURL(source.url).catch(()=>Alert.alert('Unable to open publisher'));}}/>)}
@@ -63,7 +68,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         </View>
       </View>;
     })}
-  </View>;
+  </View></>;
 }
 const styles=StyleSheet.create({
   panel:{padding:16,gap:14,borderRadius:22},
