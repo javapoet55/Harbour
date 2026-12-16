@@ -1,6 +1,6 @@
 'use client';
 import { Bookmark, ExternalLink, SlidersHorizontal, RefreshCw } from 'lucide-react';
-import { topics, discoveryLanguages, openLabel, type DiscoveryData } from '@/lib/listen-discovery';
+import { browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from '@/lib/listen-discovery';
 import { useDiscovery } from '@/lib/use-discovery';
 
 async function request(action?:object){
@@ -33,6 +33,9 @@ export function Discovery({library=false}:{library?:boolean}){
       <p>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</p>
     </>}
     {s.data&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.feed?.items.length?'No matches. Try another language in Interests.':'No recent picks yet. Try another topic or come back later.'}</p>}
+    {!library&&s.current&&s.data&&!rows.length&&<div className="nd-options">
+      {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}
+    </div>}
     {rows.map((item,i)=><div className="nd-card" key={item.id}>
       <div><p>{item.publisher} · {item.publishedAt} · {item.language}</p>
         {i===0&&!library?<h2>{item.title}</h2>:<h3>{item.title}</h3>}

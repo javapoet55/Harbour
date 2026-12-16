@@ -1,6 +1,6 @@
 import { Alert, Linking, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { getApi } from './api';
-import { topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
+import { browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
 import { useDiscovery } from './use-discovery';
 
 const path='/api/listen/discovery';
@@ -36,6 +36,9 @@ export function Discovery({library=false}:{library?:boolean}){
       <Text style={{color}}>{s.feed?.day?'Edition · '+s.feed.day+' UTC · ':''}{s.data.language}</Text>
     </>}
     {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.feed?.items.length?'No matches. Change language in Interests.':'No recent picks yet. Try another topic or come back later.'}</Text>}
+    {!library&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
+      {browseSources(s.current.label,s.data.language).map(source=><Chip key={source.name} label={source.name+' ↗'} press={()=>{void Linking.openURL(source.url).catch(()=>Alert.alert('Unable to open publisher'));}}/>)}
+    </View>}
     {rows.map((item,i)=>{
       const hero=i===0&&!library;
       return <View key={item.id} style={[styles.panel,{backgroundColor:hero?'#32216d':dark?'#292342':'#f3efff'}]}>

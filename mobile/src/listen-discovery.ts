@@ -19,3 +19,9 @@ export type DiscoveryData = {interests:string[];language:string;feeds:DiscoveryF
 export type ListenTab = 'Discover'|'My Library'|'Create';
 export const listenTabs: ListenTab[] = ['Discover','My Library','Create'];
 export const openLabel = (item:DiscoveryItem) => item.kind==='audio'?'Open podcast':item.kind==='video'?'Open video':'Read article';
+
+export function browseSources(topic:string,language:string){
+  const query=encodeURIComponent(topic+' news podcast'+(language==='Any language'?'':' '+language));
+  return [{name:'Search Spotify',url:'https://open.spotify.com/search/'+query},
+    {name:'Search YouTube',url:'https://www.youtube.com/results?search_query='+query}];
+}
