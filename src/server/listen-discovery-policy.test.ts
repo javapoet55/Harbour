@@ -133,6 +133,25 @@ it('batches public YouTube counts, caches them and tolerates outages',async()=>{
 
 import { dailyFeed } from './listen-discovery';
 import { catalog } from '@/lib/listen-discovery';
+it('keeps yesterday below today across midnight even when a previous pick scores higher',()=>{
+  const at=Date.parse('2026-12-17T08:00:00Z');
+  const pick=(id:string,time:string)=>({...sample,category:'markets',id,title:id,
+    url:'https://'+id+'.com/story',publishedAt:time.slice(0,10),publishedTime:time});
+  const older={...pick('wsj','2026-12-16T23:58:00Z'),significant:true,relevance:100};
+  const today={...pick('bloomberg','2026-12-17T00:02:00Z'),relevance:80};
+  const newest={...pick('reuters','2026-12-17T07:00:00Z'),relevance:1};
+  const updated={...newest,kind:'article' as const,title:older.title,publishedTime:undefined};
+  expect(rank([{...older,kind:'article' as const},updated],defaults,at,['wsj'],undefined,'daily')
+    .map(i=>i.id)).toEqual(['reuters']);
+  const runs=[{day:'2026-12-17',category:'markets',items:JSON.stringify([older,today,newest])}];
+  for(const language of ['Any language','English']){
+    const feed=dailyFeed('markets',runs,language,defaults,at,['wsj']);
+    for(const rows of [feed.items,feed.views?.['For You']??feed.items,feed.views!.Latest!,feed.views!['Listen Only']!]){
+      expect(rows.map(i=>i.id)).toEqual(['reuters','bloomberg','wsj']);
+    }
+    expect(feed.views!.Trending![0].id).toBe('wsj');
+  }
+});
 it('combines editions, keeps the most recent day first and falls back without inventing trends',()=>{
   const at=Date.parse('2026-12-16T14:00Z');
   const row=(id:string,hours:number)=>({...sample,id,title:id,url:'https://reuters.com/news/'+id,

@@ -22,7 +22,7 @@ export function dailyFeed(category:string,runs:{day:string;category:string;items
     if (category === 'india' || blockedInput(item.title)) item.aiRestricted = true;
     return true;
   });
-  const ranked=(rows:DiscoveryItem[],order:'ranked'|'latest'|'trending'='ranked')=>
+  const ranked=(rows:DiscoveryItem[],order:'daily'|'latest'|'trending'='daily')=>
     rank(rows,weights,now,trending,history,order,rows.length>=10);
   // Radio can use a different language. Filter daily picks before applying diversity and top ten.
   const items=ranked(candidates);
