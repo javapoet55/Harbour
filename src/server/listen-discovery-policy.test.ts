@@ -215,3 +215,18 @@ it('keeps earlier stories from today, preferring updated metadata for repeated U
   expect(feed.updatedAt).toBe('2026-12-15T06:10:00.000Z');
   expect(feed.windowHour).toBe(6);
 });
+
+it.each(['business','markets'])('searches and accepts fresh cited financial reporting for %s', id => {
+  const topic=topics.find(t=>t.id===id)!;
+  const request=requestFor(topic,'2026-12-15 05:00');
+  for(const [host,path] of [['bloomberg.com','news/articles/2026-12-15/company'],['ft.com','content/company'],['nytimes.com','2026/12/15/business/company.html']]){
+    expect(request.tools[0].filters.allowed_domains).toContain(host);
+    expect(request.input).toContain(host);
+    const article={...item,url:'https://www.'+host+'/'+path,publishedTime:'2026-12-15T04:00:00Z'};
+    expect(curate([article],[article.url],topic,now)).toMatchObject([{url:article.url,kind:'article'}]);
+    expect(curate([article],[],topic,now)).toEqual([]);
+    expect(curate([{...article,publishedAt:'2026-12-12',publishedTime:'2026-12-12T04:59:59Z'}],[article.url],topic,now)).toEqual([]);
+  }
+  expect(request.tools[0].filters.allowed_domains).toContain('reuters.com');
+  expect(requestFor(topics[0],'2026-12-15 05:00').input).not.toContain('bloomberg.com');
+});
