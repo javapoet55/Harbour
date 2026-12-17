@@ -215,3 +215,32 @@ it('keeps earlier stories from today, preferring updated metadata for repeated U
   expect(feed.updatedAt).toBe('2026-12-15T06:10:00.000Z');
   expect(feed.windowHour).toBe(6);
 });
+
+it.each(['business','markets'])('searches and accepts fresh cited financial reporting for %s', id => {
+  const topic=topics.find(t=>t.id===id)!;
+  const request=requestFor(topic,'2026-12-15 05:00');
+  for(const [host,path] of [['bloomberg.com','news/articles/2026-12-15/company'],['ft.com','content/company'],['nytimes.com','2026/12/15/business/company.html']]){
+    expect(request.tools[0].filters.allowed_domains).toContain(host);
+    expect(request.input).toContain(host);
+    const article={...item,url:'https://www.'+host+'/'+path,publishedTime:'2026-12-15T04:00:00Z'};
+    expect(curate([article],[article.url],topic,now)).toMatchObject([{url:article.url,kind:'article'}]);
+    expect(curate([article],[],topic,now)).toEqual([]);
+    expect(curate([{...article,publishedAt:'2026-12-12',publishedTime:'2026-12-12T04:59:59Z'}],[article.url],topic,now)).toEqual([]);
+  }
+  expect(request.tools[0].filters.allowed_domains).toContain('reuters.com');
+  expect(requestFor(topics[0],'2026-12-15 05:00').input).not.toContain('bloomberg.com');
+});
+
+it.each(['world','tech'])('requests Google News and CNN World for %s and rejects landing pages', id => {
+  const topic=topics.find(t=>t.id===id)!;
+  const request=requestFor(topic,'2026-12-15 05:00');
+  expect(request.tools[0].filters.allowed_domains).toEqual(expect.arrayContaining(['news.google.com','cnn.com']));
+  expect(request.input).toContain('Google News');
+  expect(request.input).toContain('CNN World');
+  for (const url of ['https://edition.cnn.com/2026/12/15/world/story','https://news.google.com/read/ABC-123?hl=en','https://news.google.com/rss/articles/ABC_123']){
+    expect(curate([{...item,url}],[url],topic,now)).toMatchObject([{url,kind:'article'}]);
+    expect(curate([{...item,url}],[],topic,now)).toEqual([]);
+  }
+  for (const url of ['https://news.google.com/topics/ABC','https://news.google.com/rss/search?q=world','https://www.cnn.com/world','https://news.google.com.example.org/read/ABC'])
+    expect(curate([{...item,url}],[url],topic,now)).toEqual([]);
+});

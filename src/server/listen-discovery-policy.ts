@@ -34,7 +34,11 @@ export function curate(raw:unknown, sources:string[], topic:typeof topics[number
     if(item.publishedTime?.slice(0,10)!==item.publishedAt)delete item.publishedTime;
     if(!freshness(item,now.getTime()))continue;
     const u=new URL(url); let kind:DiscoveryItem['kind']='article';
-    if(u.hostname==='open.spotify.com') {if(!/^\/episode\/[a-zA-Z0-9]+\/?$/.test(u.pathname)) continue; kind='audio';}
+    if(u.hostname==='news.google.com'||u.hostname.endsWith('.news.google.com')) {
+      // Google News topic and section pages are not individual articles.
+      if(u.hostname!=='news.google.com'||!/^\/(?:read|articles|rss\/articles)\/[\w-]+\/?$/.test(u.pathname)) continue;
+    }
+    else if(u.hostname==='open.spotify.com') {if(!/^\/episode\/[a-zA-Z0-9]+\/?$/.test(u.pathname)) continue; kind='audio';}
     else if(u.hostname==='podcasts.apple.com') {if(!u.searchParams.get('i')) continue; kind='audio';}
     else if(u.hostname==='youtube.com'||u.hostname.endsWith('.youtube.com')) {if(u.pathname!=='/watch'||!u.searchParams.get('v')) continue;kind='video';}
     else if(/\/(audio|podcasts?|episodes)\//i.test(u.pathname)) kind='audio';
