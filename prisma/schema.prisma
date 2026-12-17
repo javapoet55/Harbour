@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  listenPlays ListenPlay[]
   dailyClips DailyClip[]
   radioEntries RadioEntry[]
   listenDiscoveryPreference ListenDiscoveryPreference?
@@ -1186,6 +1187,7 @@ model OnboardingEmail {
 }
 
 model ListenDiscoveryRun {
+  claimedBy String?
   id String @id @default(cuid())
   day String
   category String
@@ -1246,6 +1248,7 @@ model RadioEntry {
 }
 
 model DailyClip {
+  sharedKey String? @unique
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   day String
@@ -1260,4 +1263,26 @@ model DailyClip {
   @@id([userId,day,slot])
   @@unique([userId,day,story])
   @@index([day])
+}
+
+model ListenBudget {
+  period String @id
+  micros BigInt @default(0)
+}
+
+model ListenSpend {
+  id String @id @default(cuid())
+  createdAt DateTime @default(now())
+  feature String
+  category String
+  micros BigInt
+  state String
+  @@index([createdAt])
+}
+
+model ListenPlay {
+  day String
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([day,userId])
 }

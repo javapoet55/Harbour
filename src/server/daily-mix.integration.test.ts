@@ -150,7 +150,7 @@ it('records an independent two-host pick, replays privately and leaves Daily Mix
         body: JSON.stringify({ pick: id }),
       }),
     );
-  const item = { id: ids[0], kind: 'article', title: 'New chips', publisher: 'Example', url: url + '/chips' };
+  const item = { id: ids[0], kind: 'article', category:'tech', title: 'New chips', publisher: 'Example', url: url + '/chips' };
   const feed = { feeds: [{ items: [], views: { Latest: [item] } }], saved: [] };
   m.fetch.mockReset();
   m.data.mockResolvedValue(feed);
@@ -195,6 +195,9 @@ it('records an independent two-host pick, replays privately and leaves Daily Mix
   expect((await pick(item.id)).status).toBe(200);
   expect(m.fetch).toHaveBeenCalledTimes(5);
   expect((await currentVoiceUsage(owner, 'UTC')).usedSeconds).toBe(before + 5);
+  m.user.mockResolvedValueOnce({id:other,timeZone:'UTC'});
+  expect((await pick(item.id)).status).toBe(200);
+  expect(m.fetch).toHaveBeenCalledTimes(5);
   const mix = await post();
   expect((await mix.json()).audio).not.toContain('&pick=1');
 });

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { topics } from '@/lib/listen-discovery';
+import { acquireRecording } from './listen-shared';
 import { blockedInput } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { observedFetch } from './health/telemetry';
@@ -37,7 +40,7 @@ export function makeClip(turns: Uint8Array[]) {
     }
   return { wav: new Uint8Array(wav), seconds: size / bytesPerSecond };
 }
-async function request(endpoint: string, body: object, id: string) {
+async function request(endpoint: string, body: object, id: string, charge:{feature:string;category:string}) {
   const res = await observedFetch(
     'https://api.openai.com/v1/' + endpoint,
     {
@@ -47,7 +50,7 @@ async function request(endpoint: string, body: object, id: string) {
       signal: AbortSignal.timeout(40000),
       body: JSON.stringify(body),
     },
-    id,
+    id, charge,
   );
   if (!res.ok) throw Error('Provider unavailable');
   return res;
@@ -67,6 +70,16 @@ export async function produce(
     blockedInput([item.title, item.publisher, article?.title, article?.text, lens])
   )
     throw Error('Restricted story');
+  const charge={feature:standalone?'Daily Pick':'Daily Mix',category:item.category};
+  if(!lens && topics.some(t=>t.id===item.category)){
+    const key=createHash('sha256').update(JSON.stringify([
+      'coral-ash-v1',new Date().toISOString().slice(0,10),item.id,item.url,item.title,item.publisher,
+      article?.text.slice(0,14000),standalone,slot===0,slot===count-1,
+      process.env.OPENAI_LISTEN_MODEL,process.env.OPENAI_LISTEN_TTS_MODEL,
+    ])).digest('hex');
+    const cached=await acquireRecording(id,key);
+    if(cached)return cached;
+  }
   const cyber = /\b(?:cyber[a-z]*|data breach|ransomware|malware)\b/i.test(item.title);
   const response = await request(
     'responses',
@@ -104,7 +117,7 @@ export async function produce(
         },
       },
     },
-    id,
+    id, charge,
   );
   const payload = await response.json();
   // Keep source text, generated speech and account details out of diagnostics.
@@ -138,7 +151,7 @@ export async function produce(
             (i % 2 ? 'thoughtful male co-host responding to a question' : 'warm, curious female host') +
             ' on a conversational news podcast. Read only the provided words. Keep a consistent, brisk delivery.',
         },
-        id,
+        id, charge,
       );
       if (!/^(audio\/|application\/octet-stream)/i.test(res.headers.get('content-type') ?? '')) throw Error();
       const data = new Uint8Array(await res.arrayBuffer());

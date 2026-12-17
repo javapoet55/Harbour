@@ -1,3 +1,4 @@
+import { listenReport } from '@/server/listen-budget';
 import { rankingSchema, settings } from '@/server/listen-ranking';
 import { requireAdmin } from '@/server/admin-auth';
 import { prisma } from '@/server/db';
@@ -11,7 +12,8 @@ export async function GET(request: Request) {
     const range = adminQueryRange(request);
     if (!range) return invalidRange();
     const where = { createdAt: { gte: range.fromDate, lte: adminRangeEnd(range) } };
-    const [runs,opens,users,saves]=await Promise.all([
+    const [spend,runs,opens,users,saves]=await Promise.all([
+      listenReport(range.fromDate,adminRangeEnd(range)),
       prisma.listenDiscoveryRun.findMany({where,orderBy:[{day:'desc'},{windowHour:'desc'}],select:{category:true,day:true,status:true,itemCount:true,searchCalls:true,tokenCostUsd:true,searchCostUsd:true}}),
       prisma.listenDiscoveryLaunch.groupBy({where,by:['category'],_count:{_all:true}}),
       prisma.listenDiscoveryLaunch.groupBy({where,by:['userId']}),
@@ -26,7 +28,7 @@ export async function GET(request: Request) {
         cost:group.reduce((n,r)=>n+(r.tokenCostUsd??0)+(r.searchCostUsd??0),0)};
     });
     const config=await prisma.listenRanking.findUnique({where:{id:'global'}});
-    return adminJson({ranking:settings(config?.config),youtube:!!process.env.YOUTUBE_API_KEY?.trim(),rows,users:users.length,saves,unknown:runs.filter(r=>r.tokenCostUsd===null||r.searchCostUsd===null).length});
+    return adminJson({spend,ranking:settings(config?.config),youtube:!!process.env.YOUTUBE_API_KEY?.trim(),rows,users:users.length,saves,unknown:runs.filter(r=>r.tokenCostUsd===null||r.searchCostUsd===null).length});
   }catch(e){return adminApiFailure(e);}
 }
 

@@ -71,7 +71,7 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
     } else if (init?.body instanceof FormData) {
       const value = init.body.get('model'); if (typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,79}$/.test(value)) model = value;
     }
-    let usage: ApiUsage = {};
+    let usage: ApiUsage = {}; let searches=0;
     const isSpeechStream = operation === 'Speech generation' && response?.headers.get('content-type')?.includes('text/event-stream');
     if (response?.ok && (isSpeechStream || response.headers.get('content-type')?.includes('application/json'))) {
       const reader = response.clone().body?.getReader();
@@ -86,7 +86,9 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
                 if (!line.startsWith('data:')) continue;
                 try { const event = JSON.parse(line.slice(5)); if (event.type === 'speech.audio.done' || event.type === 'audio.done') usage = numericUsage(event); } catch { /* Ignore non-JSON stream sentinels. */ }
               }
-            } else { const payload = JSON.parse(text); usage = numericUsage(payload); if (payload.service_tier && !['default', 'auto'].includes(payload.service_tier)) standardTier = false; }
+            } else { const payload = JSON.parse(text); usage = numericUsage(payload);
+              if(Array.isArray(payload.output)) searches=payload.output.filter((v:{type:string})=>v.type==='web_search_call').length;
+              if (payload.service_tier && !['default', 'auto'].includes(payload.service_tier)) standardTier = false; }
           } catch { /* Streaming/oversized responses retain unknown usage. */ }
         } catch { usage = {}; } finally { clearTimeout(timeout); void reader.cancel().catch(() => {}); }
       }
@@ -96,6 +98,7 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
     usage.characters = characters;
     const estimate = response?.ok && standardTier ? estimateApiCost(model, operation, usage) : null;
     await prisma.aiApiReceipt.create({ data: { operation, feature, userId, listenRequestId, model, status: response?.status ?? 0, ...usage, ...estimate } });
+    if (estimate) return estimate.costUsd + searches * .01;
   } catch { inc('ai_cost.write_failures'); }
 }
 

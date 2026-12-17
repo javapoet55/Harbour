@@ -1,3 +1,5 @@
+import { customTopic, publicLabels } from './custom-discovery';
+import { validInterest } from '@/lib/custom-interests';
 import { topics } from '@/lib/listen-discovery';
 import { blockedInput } from '@/lib/prompt-policy';
 import { requestFor } from './discovery-request';
@@ -24,7 +26,11 @@ function opaque(value: unknown, depth = 0): boolean {
 function scheduled(body: string, input: unknown) {
   if (typeof input !== 'string') return false;
   const stamp = /^As of (\d{4}-\d\d-\d\d \d\d:\d\d) UTC,/.exec(input)?.[1];
-  return !!stamp && topics.some(t => body === JSON.stringify(requestFor(t, stamp)));
+  if(!stamp)return false;
+  if(topics.some(t => body === JSON.stringify(requestFor(t, stamp))))return true;
+  // Reconstruct only fixed public templates, never free-form user input.
+  return publicLabels.some(label=>input.includes(JSON.stringify(label)) && validInterest('custom:'+label) &&
+    body===JSON.stringify(requestFor(customTopic('public','custom:'+label),stamp)));
 }
 
 export function allowedModelRequest(path: string, body: RequestInit['body']): boolean {

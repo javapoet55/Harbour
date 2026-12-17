@@ -47,7 +47,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- src/server/listen-stations.test.ts src/app/api/listen/reader/route.test.ts src/server/listen-discovery-policy.test.ts src/server/listen-article.test.ts src/server/listen.test.ts src/server/listen-library.test.ts src/app/api/listen/route.test.ts src/server/listen-cost-report.test.ts src/server/ai-api-costs.test.ts src/app/api/admin/listen-costs/route.test.ts
+      - run: npm test -- src/server/listen-budget.test.ts src/server/listen-stations.test.ts src/app/api/listen/reader/route.test.ts src/server/listen-discovery-policy.test.ts src/server/listen-article.test.ts src/server/listen.test.ts src/server/listen-library.test.ts src/app/api/listen/route.test.ts src/server/listen-cost-report.test.ts src/server/ai-api-costs.test.ts src/app/api/admin/listen-costs/route.test.ts
       - name: Verify local AI input policy and adapter behavior
         run: >-
           npm test -- src/server/ai-preflight.test.ts src/app/api/media-policy.test.ts

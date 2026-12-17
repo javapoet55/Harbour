@@ -470,3 +470,19 @@ it('limits topic rotation to five paid custom searches per account and window',a
   expect(fixtures.create).not.toHaveBeenCalled();
   expect(fixtures.fetch).not.toHaveBeenCalled();
 });
+
+it('uses a complete RSS edition without paid search',async()=>{
+  production();
+  vi.useFakeTimers({toFake:['Date']});
+  try{
+    vi.setSystemTime(+now+300000);
+    const topic=topics.find(t=>t.id==='business')!;
+    const xml=topic.domains.map((d,i)=>rss(d,i,1,'Business')).join('');
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
+    fixtures.findMany.mockResolvedValue([]);
+    fixtures.create.mockResolvedValue({id:'rss'});
+    expect(await refreshDiscovery(topic.id)).toMatchObject({status:'SUCCESS',count:10});
+    expect(fixtures.fetch).not.toHaveBeenCalled();
+    expect(fixtures.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({searchCalls:0,tokenCostUsd:0})}));
+  }finally{vi.useRealTimers();}
+});

@@ -1,3 +1,4 @@
+import { RecordingBusy } from '@/server/listen-shared';
 import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -123,7 +124,7 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       lease = randomUUID();
     const claim = await db.updateMany({
       where: { ...key, transcript: null, attempts: { lt: 3 }, OR: [{ until: null }, { until: { lt: now } }] },
-      data: { lease, until: new Date(+now + 130000), attempts: { increment: 1 } },
+      data: { lease, sharedKey:null, until: new Date(+now + 130000), attempts: { increment: 1 } },
     });
     // Preserve the error status for older clients. Only offer local speech for
     // this account's locked mix, never for access, policy or lineup errors.
@@ -166,8 +167,12 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       });
       if (!saved.count) return reply({ error: 'Refresh your mix.' }, 409);
       return result(clip.transcript);
-    } catch {
-      await db.updateMany({ where: { ...key, lease }, data: { lease: null, until: null } });
+    } catch (e) {
+      const busy=e instanceof RecordingBusy;
+      await db.updateMany({ where: { ...key, lease }, data: {
+        lease: null, until: null, sharedKey:null, ...(busy?{attempts:{decrement:1}}:{}),
+      } });
+      if(busy)return unavailable('busy');
       return unavailable('failed');
     }
   } catch (e) {
