@@ -30,14 +30,14 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
   const matches=pool?.filter(i=>data?.language==='Any language'||i.language===data?.language)??[];
   const trending=data?.trending??[];
   const items=filterPicks(filter,matches,data?.saved??[],trending);
-  const fallback=filter==='Trending'&&items.length>0&&!items.some(i=>trending.includes(i.id));
+  const trendCount=filter==='Trending'?items.filter(i=>trending.includes(i.id)).length:0;
   async function reload(library=false){
     if(checking||busy)return;
     setChecking(true);setChecked(false);setError('');
     try{
       const now=new Date();
       const stale=feed?.day!==now.toISOString().slice(0,10)||feed?.windowHour!==Math.floor(now.getUTCHours()/6)*6;
-      if(!library&&current&&filter!=='Saved'&&stale){
+      if(!library&&current&&filter!=='Saved'&&(stale||items.length<10)){
         await post({action:'refresh',category:current.id}).catch(()=>setError('Could not check for a new edition. Showing available picks.'));
       }
       const next=await load();
@@ -51,7 +51,8 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
   }):feed?.day?'Edition · '+feed.day+' UTC':'';
   const labels=(item:DiscoveryItem)=>pickLabels(item,trending);
   const status=checking?'Checking for new picks…':checked&&!error?'Checked for updates.':'';
-  const fallbackNote=fallback?'No trends yet. Showing recent picks for '+current?.label+'.':'';
+  const fallbackNote=filter!=='Trending'||trendCount===items.length?'':trendCount
+    ?'Trending first, followed by recent picks.':'No trends yet. Showing recent picks for '+current?.label+'.';
   const empty=filter==='Saved'?'Bookmark a pick to find it here.':
     filter==='Listen Only'?'No podcasts or videos match this topic and language.':
     feed?.items.length?'No matches. Try another language in Interests.':'No recent picks yet. Try another topic or come back later.';
