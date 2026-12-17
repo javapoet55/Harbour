@@ -32,3 +32,18 @@ it('still screens the selected story before any provider request', async () => {
   await expect(produce(item, 0, 1, undefined, 'test')).rejects.toThrow('Restricted story');
   expect(mocks.provider).not.toHaveBeenCalled();
 });
+
+it('uses incident reporting language and screens every turn before speech', async () => {
+  const pick = {...item, title: 'Example reports outage after cyberattacks'};
+  mocks.article.mockResolvedValueOnce({text: pick.title + ' at several service centers today.'});
+  mocks.provider.mockImplementationOnce(async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    expect(body.instructions).toContain('technical incident report');
+    expect(body.text.format.schema.properties.turns).toMatchObject({minItems:4, maxItems:4});
+    return Response.json({status:'completed', output:[{type:'message',content:[{
+      type:'output_text',text:JSON.stringify({turns:['Welcome','There were attacks.','Why?','Details']})
+    }]}]});
+  });
+  await expect(produce(pick, 1, 2, undefined, 'test')).rejects.toThrow('restricted_dialogue');
+  expect(mocks.provider).toHaveBeenCalledTimes(1);
+});
