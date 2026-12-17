@@ -171,8 +171,9 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
           {!!s.error && <Text style={ui.text}>{s.error}</Text>}
         </>
       )}
+      {!s.daily && <>
       <Text style={ui.text}>
-        {s.daily ? 'Custom playlists use device voice. Choose a length to switch.' : 'How much time do you have?'}
+        Playlist length · Device voice
       </Text>
       <View style={ui.row}>
         {lengths.map((n) => (
@@ -212,6 +213,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
         )}
       </View>
       {!!summary && <Text style={ui.text}>{summary}. Timer includes pauses. Short mixes can end early.</Text>}
+      </>}
     </View>
   );
 }

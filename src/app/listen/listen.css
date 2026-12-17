@@ -571,3 +571,20 @@
 .nl .air-Driving .air-transport,.nl .air-Workout .air-transport{gap:8px}
 .nl .air-Workout{background:radial-gradient(ellipse at top right,#1b7170,transparent 65%),#121f39}
 .nl .air-Driving{background:#080e1e}
+
+/* Keep returning listeners one tap from playback. */
+.nl .air-compact .air-hero{padding:20px clamp(16px,3vw,28px)}
+.nl .air-compact .air-hero h2{margin:7px 0 4px;font-size:clamp(26px,3vw,35px)}
+.air-compact .air-hero .air-row{margin-top:14px}
+.air-compact .air-art{width:min(29%,230px);right:5%}
+.nl .air-compact .air-usage{margin-top:12px;font-size:12px;line-height:1.45;color:#eeeaff}
+.air-compact .air-body{gap:8px;padding-block:10px 18px}
+.air-compact .air-body:empty{display:none}
+.air-compact .air-settings{display:grid;min-width:0;gap:14px;padding-block:8px}
+.nl .air-compact .air-line:first-child{border:0;padding:0}
+.nl .air-compact .air-main,.nl .air-compact .air-tune{min-height:46px}
+@media(max-width:600px){
+  .air-compact .air-art{top:23%;width:28%;right:2%;opacity:.8}
+  .nl .air-compact .air-usage{max-width:100%}
+  .nl .air-compact .air-hero h2{max-width:72%}
+}

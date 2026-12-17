@@ -28,11 +28,12 @@ function Signal() {
 }
 export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader: Reader; tune: () => void }) {
   const s = useRadio(data, reader, storage, send),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(false),
+    [settings, configure] = useState(false);
   const lang = s.studio.profile?.language ?? data.language;
   if (reader.station) return null;
   return (
-    <section className="air" aria-label="My AI Radio">
+    <section className="air air-compact" aria-label="My AI Radio">
       <div className="air-hero">
         <Signal />
         <small>
@@ -40,7 +41,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         </small>
         <h2>{s.title}</h2>
         {s.items.length && s.studio.daily ? (
-          <p>Two AI hosts · American English · Up to 10 min</p>
+          <p>Two AI hosts · Up to 10 min{s.mode !== 'Everyday' && ' · ' + s.mode}</p>
         ) : s.items.length ? (
           <p>
             {s.items.length} {s.items.length === 1 ? 'story' : 'stories'} ·{' '}
@@ -57,12 +58,15 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
               {s.label}
             </button>
           )}
-          <button className="air-tune" onClick={tune}>
-            <SlidersHorizontal size={17} /> Interests
+          <button className="air-tune" aria-expanded={settings} onClick={() => configure(!settings)}>
+            <SlidersHorizontal size={17} /> {settings ? 'Done' : 'Customize'}
           </button>
+          {!s.items.length && <button className="air-tune" onClick={tune}>Interests</button>}
         </div>
+        {s.studio.daily && !!s.items.length && <p className="air-usage">New mixes use voice minutes and send story text and preferences to OpenAI. Replays use saved audio.</p>}
       </div>
       <div className="air-body">
+        {settings && <div className="air-settings" role="group" aria-label="Customize radio">
         <div className="air-row">
           <button aria-pressed={s.studio.daily} onClick={() => s.studio.setDaily(true)}>
             Daily Mix
@@ -70,11 +74,11 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
           <button aria-pressed={!s.studio.daily} onClick={() => s.studio.setDaily(false)}>
             Custom playlist
           </button>
+          <button onClick={tune}>Interests</button>
         </div>
         {s.studio.daily && (
           <p>
-            Coral and Ash host one morning briefing per day. Play sends story text and listening preferences to
-            OpenAI and uses voice minutes. Replays use saved audio.{' '}
+            Coral and Ash host one daily briefing in American English.
             {s.locked && ' Today’s lineup is set. Changes apply tomorrow or in a custom playlist.'}
           </p>
         )}
@@ -106,13 +110,14 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
             )}
           </>
         )}
+        </div>}
         {s.items.length > 0 && (
           <>
             <button className="air-line" aria-expanded={open} onClick={() => setOpen(!open)}>
               <span>
-                {s.finished ? 'Edition complete' : s.offset ? 'Continue with' : 'First up'} · {s.day}
+                {s.finished ? 'Edition complete' : s.offset ? 'Continue with' : 'First up'} · {s.items.length} {s.items.length === 1 ? 'story' : 'stories'}
               </span>
-              <ChevronDown size={18} />
+              <ChevronDown size={18} style={{transform:open?'rotate(180deg)':undefined}} />
             </button>
             {s.items.map((item, i) =>
               !open && i !== (s.finished ? 0 : s.offset) ? null : (
