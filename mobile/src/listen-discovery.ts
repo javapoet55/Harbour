@@ -1,8 +1,22 @@
+export const aiSources = [
+  { domain:'openai.com', path:'/news/', priority:'P0', coverage:'OpenAI News: ChatGPT, Codex, models and agents' },
+  { domain:'anthropic.com', path:'/news', priority:'P0', coverage:'Anthropic News: Claude, agents and safety' },
+  { domain:'deepmind.google', path:'/blog/', priority:'P0', coverage:'Google DeepMind: Gemini, research and scientific AI' },
+  { domain:'blog.google', path:'/technology/ai/', priority:'P0', coverage:'Google AI Blog: products and AI features' },
+  { domain:'blogs.microsoft.com', path:'/ai/', priority:'P0', coverage:'Microsoft AI: Copilot and enterprise AI' },
+  { domain:'blogs.nvidia.com', path:'/', priority:'P0', coverage:'NVIDIA Blog: AI hardware and infrastructure' },
+  { domain:'huggingface.co', path:'/blog', priority:'P0', coverage:'Hugging Face: open-source AI and models' },
+  { domain:'github.blog', path:'/changelog/', priority:'P0', coverage:'GitHub Changelog: Copilot and developer automation' },
+  { domain:'ai.meta.com', path:'/blog/', priority:'P1', coverage:'Meta AI: open models and research' },
+  { domain:'aws.amazon.com', path:'/blogs/machine-learning/', priority:'P1', coverage:'AWS Machine Learning: cloud AI and enterprise architecture' },
+] as const;
+const aiDomains = aiSources.map(source => source.domain);
+
 export const topics = [
-  {id:'ai',label:'Artificial intelligence',icon:'✦',domains:['openai.com','theverge.com','technologyreview.com','techcrunch.com','youtube.com','podcasts.apple.com','open.spotify.com']},
+  {id:'ai',label:'Artificial intelligence',icon:'✦',domains:[...aiDomains,'theverge.com','technologyreview.com','techcrunch.com','youtube.com','podcasts.apple.com','open.spotify.com']},
   {id:'india',label:'India politics',icon:'🇮🇳',domains:['indianexpress.com','thehindu.com','bbc.com','reuters.com','youtube.com','podcasts.apple.com','open.spotify.com']},
   {id:'business',label:'Business',icon:'▥',domains:['wsj.com','ft.com','bloomberg.com','nytimes.com','reuters.com','cnbc.com','youtube.com','podcasts.apple.com','open.spotify.com']},
-  {id:'tech',label:'Technology',icon:'⌘',domains:['news.google.com','cnn.com','theverge.com','wired.com','techcrunch.com','arstechnica.com','youtube.com','podcasts.apple.com','open.spotify.com']},
+  {id:'tech',label:'Technology',icon:'⌘',domains:[...aiDomains,'news.google.com','cnn.com','theverge.com','wired.com','techcrunch.com','arstechnica.com','youtube.com','podcasts.apple.com','open.spotify.com']},
   {id:'world',label:'World news',icon:'🌐',domains:['news.google.com','cnn.com','bbc.com','reuters.com','apnews.com','npr.org','youtube.com','podcasts.apple.com','open.spotify.com']},
   {id:'health',label:'Health & wellness',icon:'♥',domains:['who.int','nih.gov','npr.org','bbc.com','youtube.com','podcasts.apple.com','open.spotify.com']},
   {id:'sports',label:'Sports',icon:'⚽',domains:['espn.com','bbc.com','reuters.com','youtube.com','podcasts.apple.com','open.spotify.com']},

@@ -244,3 +244,24 @@ it.each(['world','tech'])('requests Google News and CNN World for %s and rejects
   for (const url of ['https://news.google.com/topics/ABC','https://news.google.com/rss/search?q=world','https://www.cnn.com/world','https://news.google.com.example.org/read/ABC'])
     expect(curate([{...item,url}],[url],topic,now)).toEqual([]);
 });
+
+it.each(['ai','tech'])('checks all ten first-party AI publishers for %s', id=>{
+  const topic=topics.find(t=>t.id===id)!;
+  const request=requestFor(topic,'2026-12-15 05:00');
+  const posts=['openai.com/index/release','www.anthropic.com/news/claude','deepmind.google/blog/gemini',
+    'blog.google/products/search/feature','blogs.microsoft.com/blog/2026/12/15/copilot','blogs.nvidia.com/blog/chips',
+    'huggingface.co/blog/models','github.blog/changelog/2026-12-15-copilot','ai.meta.com/blog/research',
+    'aws.amazon.com/blogs/machine-learning/new-model'];
+  for(const [i,post] of posts.entries()){
+    const url='https://'+post,domain=new URL(url).hostname.replace(/^www\./,'');
+    expect(request.tools[0].filters.allowed_domains).toContain(domain);
+    expect(request.input).toContain((i<8?'P0 ':'P1 ')+domain);
+    expect(curate([{...item,url,official:true}],[url],topic,now)).toMatchObject([{url,official:true}]);
+  }
+  for(const url of ['https://huggingface.co/someone/model','https://aws.amazon.com/blogs/machine-learning/','https://blog.google/technology/ai/'])
+    expect(curate([{...item,url}],[url],topic,now)).toEqual([]);
+  const p0={...sample,id:'primary',title:'Claude agent',category:id,kind:'article' as const,url:'https://'+posts[1]};
+  const p1={...p0,id:'other',title:'Open model',url:'https://'+posts[8],publishedTime:'2026-12-15T04:00:00Z'};
+  expect(rank([p1,p0],defaults,+now,[])[0].id).toBe('primary');
+  expect(rank([p1,p0],defaults,+now,[],undefined,'latest')[0].id).toBe('other');
+});
