@@ -1,9 +1,10 @@
 import { ReaderPanel, loadReading } from '../src/ReaderPanel';
 import { useReader } from '../src/use-reader';
+import { ListenStations } from '../src/ListenStations';
 import { Discovery } from '../src/Discovery';
 import { listenTabs } from '../src/listen-discovery';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, useColorScheme, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
@@ -174,6 +175,7 @@ export default function Listen() {
   return me.data ? <Library key={me.data.id} owner={me.data.id} /> : <Text>Loading your account…</Text>;
 }
 function Library({ owner }: { owner: string }) {
+  const dark=useColorScheme()==='dark';
   const reader=useReader(loadReading);
   useEffect(()=>{if(reader.active)view.current?.scrollTo({y:0,animated:true});},[reader.active]);
   const [items, setItems] = useState<Episode[]>([]),
@@ -326,10 +328,12 @@ function Library({ owner }: { owner: string }) {
       show(err);
     }
   }
+  const {station,transport}=reader;
   return (
+    <View style={{flex:1}}>
     <ScrollView
       ref={view}
-      style={{ backgroundColor: '#f6f5ff' }}
+      style={{ backgroundColor: dark && tab==='Stations' ? '#151325' : '#f6f5ff' }}
       contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 80 }}
     >
       {current && !reader.active && (
@@ -342,8 +346,14 @@ function Library({ owner }: { owner: string }) {
           }
         />
       )}
-      <Choice items={listenTabs} value={tab} set={setTab}/>
+      <View style={{flexDirection:'row',padding:4,borderRadius:17,backgroundColor:'#eeeafa'}}>
+        {listenTabs.map(label=><Pressable key={label} accessibilityRole="tab" accessibilityState={{selected:tab===label}} onPress={()=>setTab(label)}
+          style={{flex:1,minHeight:46,alignItems:'center',justifyContent:'center',borderRadius:14,backgroundColor:tab===label?'#5634ce':'transparent'}}>
+          <Text style={{textAlign:'center',fontSize:13,fontWeight:'600',color:tab===label?'white':'#382a68'}}>{label}</Text>
+        </Pressable>)}
+      </View>
       <ReaderPanel reader={reader}/>
+      {(tab==='Stations'||tab==='My Library')&&<ListenStations reader={reader} library={tab==='My Library'} owner={owner}/>}
       {tab==='Discover' && <Discovery reader={reader}/>} 
       {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
@@ -387,7 +397,7 @@ function Library({ owner }: { owner: string }) {
           {busy}
         </Text>
       )}
-      {tab!=='Discover' && <>
+      {(tab==='My Library'||tab==='Create') && <>
       <View style={styles.libraryHeader}><Text style={styles.title}>Podcast library</Text><Text style={styles.ink}>{items.length} / {podcastLimit}</Text></View>
       {items.length >= podcastLimit && <Text style={styles.ink}>Library full. Delete a podcast before creating another.</Text>}
       {items.map((e) => (
@@ -421,6 +431,19 @@ function Library({ owner }: { owner: string }) {
       </>}
       {tab==='My Library' && <Discovery library reader={reader}/>}
     </ScrollView>
+    {station?.channelId&&transport&&<View style={{backgroundColor:'#30225c',padding:14,paddingBottom:24,flexDirection:'row',alignItems:'center'}}>
+      <Pressable accessibilityRole="button" onPress={()=>view.current?.scrollTo({y:0,animated:true})} style={{flex:1,minHeight:44}}>
+        <Text style={{fontWeight:'700',color:'white'}}>{station.mode}</Text>
+        <Text style={{color:'#e0d5ff'}}>Story {station.index+1} of {station.items.length}</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={transport.playing?'Pause station':'Resume station'} style={{padding:11}} onPress={transport.toggle}>
+        <Ionicons name={transport.playing?'pause':'play'} color="white" size={24}/>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={station.index+1===station.items.length?'Finish station':'Next story'} style={{padding:11}} onPress={reader.next}>
+        <Ionicons name="play-skip-forward" color="white" size={24}/>
+      </Pressable>
+    </View>}
+    </View>
   );
 }
 const styles = StyleSheet.create({

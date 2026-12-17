@@ -42,8 +42,8 @@ export function catalog(feed:DiscoveryFeed) {
   return [...new Map(rows.map(item=>[item.id,item])).values()];
 }
 export type DiscoveryData = {dailyMix?:DiscoveryItem[];votes?:import('./radio-plan').Vote[];radioProfile?:import('./radio-plan').Profile;owner?:string;trending?:string[];interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
-export type ListenTab = 'Discover'|'My Library'|'Create';
-export const listenTabs: ListenTab[] = ['Discover','My Library','Create'];
+export type ListenTab = 'Discover'|'Stations'|'My Library'|'Create';
+export const listenTabs: ListenTab[] = ['Discover','Stations','My Library','Create'];
 export const openLabel = (item:DiscoveryItem) => item.kind==='audio'?'Open podcast':item.kind==='video'?'Open video':'Read article';
 
 export function browseSources(topic:string,language:string){

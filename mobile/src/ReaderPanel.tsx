@@ -84,7 +84,7 @@ function Narrator({reader:r}:{reader:Reader}){
   }
   return <>
     {error?<Text style={styles.white}>{error}</Text>:!uri?<Text style={styles.white}>Preparing device audio…</Text>:
-      <Section key={uri} uri={uri} title={item.title} rate={rate} resume={preview?0:position.current}
+      <Section setTransport={r.station?.channelId?r.setTransport:undefined} key={uri} uri={uri} title={item.title} rate={rate} resume={preview?0:position.current}
         save={time=>{if(!preview){position.current=time;if(!r.station?.budget)void Storage.setItem(r.key,at+':'+time).catch(()=>{});}}}
         done={()=>{
           if(preview){setUri('');sample(false);}
@@ -111,8 +111,13 @@ function Narrator({reader:r}:{reader:Reader}){
     </>}
   </>;
 }
-function Section({uri,title,rate,resume,save,done}:{uri:string;title:string;rate:number;resume:number;save:(time:number)=>void;done:()=>void}){
+function Section({uri,title,rate,resume,save,done,setTransport}:{setTransport?:Reader['setTransport'];uri:string;title:string;rate:number;resume:number;save:(time:number)=>void;done:()=>void}){
   const player=useAudioPlayer(uri),status=useAudioPlayerStatus(player);
+  useEffect(()=>{
+    if(!setTransport||!status.isLoaded)return;
+    setTransport({playing:status.playing,toggle:()=>player.playing?player.pause():player.play()});
+    return ()=>setTransport(undefined);
+  },[setTransport,player,status.isLoaded,status.playing]);
   const initial=useRef(resume),last=useRef(resume),finished=useRef(false);
   const [failed,setFailed]=useState(false);
   useEffect(()=>{

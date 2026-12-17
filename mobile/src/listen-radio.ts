@@ -12,6 +12,7 @@ export const hints = {
   article: 'Full text read by your device. Listening times vary.',
 };
 export type Station = {
+  channelId?: string;
   daily?: boolean;
   onReady?: () => void;
   owner: string;

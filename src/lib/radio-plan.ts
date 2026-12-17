@@ -82,6 +82,11 @@ function clean(s: string) {
 function hits(tags: string, s: string) {
   return tags.split(/[,;\n]/).filter((t) => t.trim() && s.includes(clean(t))).length;
 }
+export function matchesPreference(item:DiscoveryItem,p:Profile){
+  const text=clean([item.title,item.publisher,item.storyKey,item.url].join(' '));
+  const publisher=clean(item.publisher+' '+item.url.split('/')[2]);
+  return !hits(p.blocked,publisher)&&(!hits(p.avoid,text)||!!hits(p.exceptions,text));
+}
 export function personalized(d: DiscoveryData, p: Profile) {
   const pool = lineup(
     { ...d, interests: [...new Set([...p.topics, ...topics.map((t) => t.id)])], language: p.language },
@@ -92,9 +97,8 @@ export function personalized(d: DiscoveryData, p: Profile) {
       const text = clean([item.title, item.publisher, item.storyKey, item.url].join(' '));
       const focus = hits(p.focus, text);
       if (!p.topics.includes(item.category) && !focus) return [];
-      if (hits(p.avoid, text) && !hits(p.exceptions, text)) return [];
+      if (!matchesPreference(item,p)) return [];
       const publisher = clean(item.publisher + ' ' + item.url.split('/')[2]);
-      if (hits(p.blocked, publisher)) return [];
       const score = focus * 12 + hits(p.sources, publisher) * 5 + hits(p.regions, text) * 3 - i / 150;
       return [{ item, score, focus }];
     })

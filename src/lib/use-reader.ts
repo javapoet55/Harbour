@@ -38,6 +38,7 @@ export function useReader(
   const [answer, setAnswer] = useState<{ text: string; language: string }>();
   const [station, onAir] = useState<Station>();
   const [notice, notify] = useState('');
+  const [transport, setTransport] = useState<{ playing: boolean; toggle: () => void }>();
   const [rate, speed] = useState(1);
   const pending = useRef(0),
     waiting = useRef<DiscoveryItem[]>([]);
@@ -248,6 +249,8 @@ export function useReader(
   );
   return {
     station,
+    transport,
+    setTransport,
     explore,
     setExplore,
     answer,

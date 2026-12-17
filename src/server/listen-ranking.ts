@@ -13,9 +13,9 @@ export function settings(raw?:string){
   try{return rankingSchema.parse(JSON.parse(raw??''));}catch{return defaults;}
 }
 
-export function freshness(item:{publishedAt:string;publishedTime?:string},now:number){
+export function freshness(item:{publishedAt:string;publishedTime?:string},now:number,maxHours=72){
   const hours=(now-Date.parse(item.publishedTime??item.publishedAt))/3600000;
-  if(!Number.isFinite(hours)||hours<0||hours>72)return 0;
+  if(!Number.isFinite(hours)||hours<0||hours>maxHours)return 0;
   return hours<6?100:hours<12?95:hours<24?90:hours<48?70:45;
 }
 
@@ -82,9 +82,9 @@ export function affinity(item:Pick,history?:History){
   return Math.max(0,Math.min(100,value)-(history.opened.has(item.id)?40:0));
 }
 
-export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'latest'|'trending'='ranked',fill=false){
+export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'latest'|'trending'|'weekly'='ranked',fill=false){
   const scored=items.flatMap(item=>{
-    const fresh=freshness(item,now);
+    const fresh=freshness(item,now,order==='weekly'?168:72);
     if(!fresh)return [];
     const index=trending.indexOf(item.id);
     const score=credibility(item)*config.credibility+
@@ -100,6 +100,7 @@ export function rank(items:Pick[],config:Ranking,now:number,trending:string[],hi
     if(order==='trending' && a.index!==b.index)return (a.index<0?Infinity:a.index)-(b.index<0?Infinity:b.index);
     // Keep the configured score within each rolling 24-hour band.
     const band=(time:number)=>Math.floor((now-time)/86400000);
+    if(order==='weekly')return Number(!!b.item.significant)-Number(!!a.item.significant)||b.score-a.score||b.published-a.published;
     return band(a.published)-band(b.published)||b.score-a.score||b.fresh-a.fresh||
       b.published-a.published||a.item.id.localeCompare(b.item.id);
   });
