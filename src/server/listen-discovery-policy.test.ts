@@ -289,14 +289,14 @@ it.each(['ai','tech'])('checks all ten first-party AI publishers for %s', id=>{
 import { parseSupplement, supplement } from './listen-supplement';
 import { publisher } from './listen-ranking';
 
-function rss(domain:string,n:number,hours=1){
-  return '<item><title>Update '+n+' - Publisher '+n+'</title><link>https://news.google.com/rss/articles/story'+n+'?oc=5</link>'+
+function rss(domain:string,n:number,hours=1,subject='AI industry'){
+  return '<item><title>'+subject+' update'+n+' report'+n+' - Publisher '+n+'</title><link>https://news.google.com/rss/articles/story'+n+'?oc=5</link>'+
     '<pubDate>'+new Date(+now-hours*3600000).toUTCString()+'</pubDate><source url="https://'+domain+'">Publisher '+n+'</source></item>';
 }
 it.each(topics.map(t=>t.id))('can deliver ten different publishers for %s, including sparse Trending',async category=>{
   const topic=topics.find(t=>t.id===category)!;
   const domains=topic.domains.filter(d=>!['youtube.com','podcasts.apple.com','open.spotify.com','news.google.com'].includes(d));
-  const xml=domains.map((domain,i)=>rss(domain,i)).join('');
+  const xml=domains.map((domain,i)=>rss(domain,i,1,topic.label)).join('');
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
   const batch=await supplement(topic,[],now);
   expect(new Set(batch.map(publisher)).size).toBe(10);
@@ -312,12 +312,12 @@ it.each(topics.map(t=>t.id))('can deliver ten different publishers for %s, inclu
   expect(feed.views?.['Listen Only']).toEqual([]);
   expect(dailyFeed(category,runs,'Tamil',defaults,+now,trends).views?.['For You']).toEqual([]);
   await supplement(topic,batch,now);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(2*Math.ceil(domains.length/5));
 });
 it('ignores expired, future, unapproved, forged and duplicate supplemental results',async()=>{
   const xml=rss('wired.com',1,73)+rss('wired.com',2,-1)+rss('wired.com.fake.org',3)+
     rss('wired.com',4).replace('news.google.com','news.google.com.example.org')+rss('wired.com',5);
-  expect(parseSupplement(xml,topics[0],now).map(i=>i.title)).toEqual(['Update 5']);
+  expect(parseSupplement(xml,topics[0],now).map(i=>i.title)).toEqual(['AI industry update5 report5']);
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
   expect(await supplement(topics[0],[],now)).toHaveLength(1);
 });
@@ -337,9 +337,63 @@ it('repairs an existing sparse window without another paid search',async()=>{
   fixtures.findMany.mockResolvedValue([{id:'slot',category:'business',status:'SUCCESS',itemCount:1}]);
   fixtures.findUnique.mockResolvedValue({items:JSON.stringify([sample])});
   fixtures.updateMany.mockResolvedValue({count:1});
-  expect(await refreshDiscovery('business')).toEqual({status:'SUCCESS',count:10});
+  expect(await refreshDiscovery('business')).toEqual({status:'SUCCESS',count:11});
   expect(await refreshDiscovery('business')).toEqual({status:'done'});
   expect(fixtures.fetch).not.toHaveBeenCalled();
   expect(fixtures.findUnique).toHaveBeenCalledTimes(1);
-  expect(fixtures.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({itemCount:10})}));
+  expect(fixtures.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({itemCount:11})}));
+});
+
+it('replaces a full older edition with current picks without another paid call', async()=>{
+  production();
+  vi.useFakeTimers({toFake:['Date']});
+  try {
+    vi.setSystemTime(now);
+    const topic=topics[0];
+    const old=parseSupplement(topic.domains.slice(0,10).map((domain,i)=>rss(domain,i,18)).join(''),topic,now);
+    expect(old).toHaveLength(10);
+    const xml=topic.domains.slice(0,10).map((domain,i)=>rss(domain,i+100)).join('');
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
+    fixtures.findMany.mockResolvedValue([{id:'full',category:'ai',status:'SUCCESS',itemCount:10,completedAt:new Date(+now-31*60000)}]);
+    fixtures.findUnique.mockResolvedValue({items:JSON.stringify(old)});
+    fixtures.updateMany.mockResolvedValue({count:1});
+    expect(await refreshDiscovery('ai')).toEqual({status:'SUCCESS',count:10});
+    const update=fixtures.updateMany.mock.calls[0][0];
+    expect(update.where.items).toBe(JSON.stringify(old));
+    expect(JSON.parse(update.data.items).map((i:typeof sample)=>i.publishedAt)).toEqual(Array(10).fill('2026-12-15'));
+    expect(await refreshDiscovery('ai')).toEqual({status:'done'});
+    expect(fixtures.fetch).not.toHaveBeenCalled();
+    expect(fixtures.findUnique).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps current reporting from a second story at the same outlet ahead of yesterday',()=>{
+  const rows=Array.from({length:10},(_,n)=>({...sample,id:String(n),title:'Headline '+n,
+    publishedAt:n<2?'2026-12-15':'2026-12-14',url:'https://'+(n<2?'wired':String(n))+'.com/post/'+n}));
+  const result=rank([...rows,{...sample,title:'Other',publishedAt:'2026-12-14'}],defaults,+now,[],undefined,'daily',true);
+  expect(result.slice(0,2).map(i=>i.publishedAt)).toEqual(['2026-12-15','2026-12-15']);
+});
+
+it('rejects unrelated AWS announcements, community pages and source indexes in AI RSS',()=>{
+  const xml=rss('aws.amazon.com',1,1,'Amazon Aurora now supports savepoints')+
+    rss('community.openai.com',2)+rss('techcrunch.com',3,1,'AI company profile')+
+    rss('theverge.com',4,1,'AI agents gain new capabilities');
+  expect(parseSupplement(xml,topics[0],now).map(i=>i.sourceDomain)).toEqual(['theverge.com']);
+});
+
+it('preserves the current edition and respects RSS throttling across categories', async()=>{
+  vi.useFakeTimers({toFake:['Date']});
+  try{
+    vi.setSystemTime(now);
+    const throttled=vi.fn(async()=>new Response(null,{status:429,headers:{'retry-after':'120'}}));
+    vi.stubGlobal('fetch',throttled);
+    expect(await supplement(topics[0],[sample],now)).toEqual([sample]);
+    throttled.mockClear();
+    vi.setSystemTime(+now+90000);
+    expect(await supplement(topics[1],[],now)).toEqual([]);
+    expect(throttled).not.toHaveBeenCalled();
+    vi.setSystemTime(+now+121000);
+    await supplement(topics[1],[],now);
+    expect(throttled).toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
 });
