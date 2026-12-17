@@ -1,3 +1,4 @@
+import type { SearchTopic } from './custom-discovery';
 import { createHash } from 'node:crypto';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
 import { canonicalUrl } from './listen-discovery-policy';
@@ -20,7 +21,7 @@ function plain(text:string){
 
 // Read only the fixed Google News RSS fields. Never fetch URLs from the feed.
 // The source domain is checked independently of the Google article link.
-export function parseSupplement(xml:string,topic:Topic,now:Date):DiscoveryItem[]{
+export function parseSupplement(xml:string,topic:SearchTopic,now:Date):DiscoveryItem[]{
   const result:DiscoveryItem[]=[];
   for(const chunk of xml.split('<item>',101).slice(1)){
     const end=chunk.indexOf('</item>');
@@ -49,9 +50,10 @@ export function parseSupplement(xml:string,topic:Topic,now:Date):DiscoveryItem[]
   return result;
 }
 
-async function readFeed(topic:Topic,domains:string[],now:Date,signal:AbortSignal){
+async function readFeed(topic:SearchTopic,domains:string[],now:Date,signal:AbortSignal){
   const url=new URL('https://news.google.com/rss/search');
-  const q='('+queries[topic.id]+') ('+domains.map(d=>'site:'+d).join(' OR ')+') when:3d';
+  const subject=topic.id.startsWith('custom:')?JSON.stringify(topic.label):queries[topic.id as Topic['id']];
+  const q='('+subject+') ('+domains.map(d=>'site:'+d).join(' OR ')+') when:3d';
   url.search=new URLSearchParams({q,hl:'en-US',gl:'US',ceid:'US:en'}).toString();
   const response=await fetch(url,{redirect:'error',signal,cache:'no-store'});
   if(!response.ok||!response.body)return [];
@@ -67,13 +69,14 @@ async function readFeed(topic:Topic,domains:string[],now:Date,signal:AbortSignal
   return parseSupplement(Buffer.concat(chunks).toString('utf8'),topic,now);
 }
 
-export async function supplement(topic:Topic,items:DiscoveryItem[],now:Date){
+export async function supplement(topic:SearchTopic,items:DiscoveryItem[],now:Date){
   const unique:DiscoveryItem[]=[];
   for(const item of items)if(!unique.some(other=>sameStory(item,other)))unique.push(item);
   const seen=new Set(unique.map(publisher));
   if(seen.size>=10)return items;
   const domains=topic.domains.filter(d=>!['news.google.com','youtube.com','open.spotify.com','podcasts.apple.com'].includes(d));
-  const groups=[domains.filter((_,i)=>i%2===0),domains.filter((_,i)=>i%2===1)];
+  const count=Math.max(2,Math.ceil(domains.length/18));
+  const groups=Array.from({length:count},(_,group)=>domains.filter((_,i)=>i%count===group));
   const signal=AbortSignal.timeout(8500);
   const extra=(await Promise.all(groups.map(group=>readFeed(topic,group,now,signal).catch(()=>[]))))
     .flat().sort((a,b)=>Date.parse(b.publishedTime!)-Date.parse(a.publishedTime!));
