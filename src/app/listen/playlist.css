@@ -109,7 +109,7 @@
   display: block;
   aspect-ratio: 1;
   width: 100%;
-  background: url('/listen-topics.webp') center/400% 400%;
+  overflow: hidden;
   border-radius: 12px;
 }
 .pick-copy {

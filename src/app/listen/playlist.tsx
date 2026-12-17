@@ -1,3 +1,4 @@
+import { PickThumbnail } from './pick-thumbnail';
 import { useEffect, useRef } from 'react';
 import { AudioLines, Bookmark, Ellipsis, ExternalLink, Play, Sparkles } from 'lucide-react';
 import { openLabel, type DiscoveryItem } from '@/lib/listen-discovery';
@@ -5,27 +6,6 @@ import type { useDiscovery } from '@/lib/use-discovery';
 import type { Reader } from '@/lib/use-reader';
 
 type Props = { state: ReturnType<typeof useDiscovery>; reader: Reader };
-
-// One local sprite keeps browsing private, including for stories without artwork.
-const art: Record<string, number[]> = {
-  ai: [0, 13, 12, 14],
-  india: [1],
-  business: [2, 10, 9],
-  tech: [3, 12, 14, 15, 0],
-  world: [4],
-  health: [5],
-  sports: [6],
-  education: [7],
-  science: [8],
-  leadership: [9],
-  markets: [10, 2],
-  startups: [11],
-};
-function thumbnail(item: DiscoveryItem) {
-  const tiles = art[item.category] ?? [4];
-  const tile = tiles[parseInt(item.id.slice(0, 6), 16) % tiles.length] ?? tiles[0];
-  return ((tile % 4) * 100) / 3 + '% ' + (Math.floor(tile / 4) * 100) / 3 + '%';
-}
 
 function Options({ state: s, reader, item }: Props & { item: DiscoveryItem }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -128,7 +108,7 @@ export function Playlist({ state: s, reader }: Props) {
           const content = (
             <>
               <span className="pick-num">{active ? <AudioLines size={21} /> : i + 1}</span>
-              <span className="pick-thumb" aria-hidden style={{ backgroundPosition: thumbnail(item) }} />
+              <PickThumbnail item={item} />
               <span className="pick-copy">
                 <small>
                   {item.publisher} · {item.publishedAt}{' '}

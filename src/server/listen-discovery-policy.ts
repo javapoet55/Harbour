@@ -1,3 +1,4 @@
+import { subjects } from '@/lib/pick-art';
 import { aiSource, freshness } from './listen-ranking';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -14,6 +15,7 @@ export function canonicalUrl(raw:string, domains:readonly string[]) {
 }
 // Missing or malformed enrichment should never discard a valid link.
 const input = z.object({
+  subject:z.enum(subjects).optional().catch(undefined),
   publishedTime:z.string().datetime().optional().catch(undefined),
   relevance:z.number().int().min(0).max(100).optional().catch(undefined),
   storyKey:z.string().trim().min(8).max(140).regex(/^[a-z0-9-]+$/).optional().catch(undefined),
