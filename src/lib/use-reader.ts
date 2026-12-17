@@ -5,11 +5,13 @@ import { radioLead, type Station, type Format } from './listen-radio';
 export type Mode = 'article' | 'brief';
 export type Reading = { item: DiscoveryItem; mode: Format };
 export type DailyRequest = { ids: string[]; index: number; lens?: Lens };
+export type RecordingRequest = DailyRequest | { pick: string };
 export type Source = { audio?: string; text: string; owner: string };
 export const endpoint = '/api/listen/reader';
 export const rates = [0.75, 1, 1.25, 1.5, 2];
 export const language = (item: DiscoveryItem) =>
-  (({ English: 'en', Tamil: 'ta', Hindi: 'hi', Spanish: 'es' }) as Record<string, string>)[item.language] ?? '';
+  (({ English: 'en', Tamil: 'ta', Hindi: 'hi', Spanish: 'es' }) as Record<string, string>)[item.language] ??
+  '';
 export function splitText(text: string, limit: number) {
   const chunks: string[] = [];
   let rest = text.trim();
@@ -25,7 +27,9 @@ export function splitText(text: string, limit: number) {
   if (rest) chunks.push(rest);
   return chunks;
 }
-export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: DailyRequest) => Promise<Source>) {
+export function useReader(
+  load: (id: string, mode: Mode, lens?: Lens, daily?: RecordingRequest) => Promise<Source>,
+) {
   const [active, setActive] = useState<Reading>(),
     [source, setSource] = useState<Source>(),
     [error, setError] = useState('');
@@ -37,6 +41,7 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
   const [rate, speed] = useState(1);
   const pending = useRef(0),
     waiting = useRef<DiscoveryItem[]>([]);
+  const pickOwners = useRef(new Map<string, string>());
   const cache = useRef(new Map<string, Source>());
   const deadline = station?.budget?.end;
   useEffect(() => {
@@ -76,8 +81,11 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
     notify('');
     onAir(session);
     setActive({ item, mode: format });
-    if (session.daily) {
-      load(item.id, 'article', undefined, { ids: items.map((i) => i.id), index, lens: session.lens })
+    if (session.daily || session.mode === 'Playlist') {
+      const recording = session.daily
+        ? { ids: items.map((i) => i.id), index, lens: session.lens }
+        : { pick: item.id };
+      load(item.id, 'article', undefined, recording)
         .then((value) => {
           if (request !== pending.current) return;
           if (!value.audio || value.owner !== owner) throw Error('Refresh Listen to play your mix.');
@@ -123,6 +131,18 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
     cache.current.clear();
     tuneIn(session);
   }
+  function playPicks(owner: string, items: DiscoveryItem[], index: number, useQueue = false) {
+    if (!owner || !items[index]) return;
+    if (useQueue && waiting.current.length) {
+      const first = items[index];
+      const picks = waiting.current.filter((i) => pickOwners.current.get(i.id) === owner);
+      items = [first, ...picks.filter((i) => i.id !== first.id)];
+      index = 0;
+      update(waiting.current.filter((i) => i.id !== first.id && !picks.includes(i)));
+      for (const item of items) pickOwners.current.delete(item.id);
+    }
+    broadcast({ owner, items, index, mode: 'Playlist', format: 'article', remember: () => {} });
+  }
   function jump(index: number) {
     if (station?.items[index]) tuneIn({ ...station, index });
   }
@@ -130,7 +150,10 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
     waiting.current = list;
     setQueue(list);
   }
-  function toggle(item: DiscoveryItem) {
+  function toggle(item: DiscoveryItem, pickOwner?: string) {
+    if (pickOwner && !waiting.current.some((i) => i.id === item.id))
+      pickOwners.current.set(item.id, pickOwner);
+    else pickOwners.current.delete(item.id);
     const rest = waiting.current.filter((i) => i.id !== item.id);
     update(rest.length === waiting.current.length ? [...rest, item] : rest);
   }
@@ -142,6 +165,9 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
     setError('');
   }
   function start(item: DiscoveryItem, mode: Mode) {
+    const owner = pickOwners.current.get(item.id);
+    if (mode === 'article' && owner) return playPicks(owner, [item], 0, true);
+    pickOwners.current.delete(item.id);
     leave();
     const request = ++pending.current;
     update(waiting.current.filter((i) => i.id !== item.id));
@@ -153,7 +179,8 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
         if (request === pending.current) setSource(value);
       })
       .catch((e) => {
-        if (request === pending.current) setError(e instanceof Error ? e.message : 'Unable to read this article.');
+        if (request === pending.current)
+          setError(e instanceof Error ? e.message : 'Unable to read this article.');
       });
   }
   function next() {
@@ -227,6 +254,7 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
     setAnswer,
     notice,
     broadcast,
+    playPicks,
     jump,
     rate,
     speed,

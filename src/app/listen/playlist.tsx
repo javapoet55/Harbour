@@ -66,9 +66,9 @@ function Options({ state: s, reader, item }: Props & { item: DiscoveryItem }) {
         {s.labels(item).map((label) => (
           <small key={label}>{label}</small>
         ))}
-        {item.kind === 'article' && (
+        {item.kind === 'article' && !item.aiRestricted && item.category !== 'india' && (
           <>
-            <button onClick={() => reader.toggle(item)}>
+            <button onClick={() => reader.toggle(item, s.data?.owner)}>
               {queued ? 'Remove from queue' : 'Add to queue'}
             </button>
             <button onClick={() => reader.start(item, 'brief')}>
@@ -87,25 +87,18 @@ function Options({ state: s, reader, item }: Props & { item: DiscoveryItem }) {
 }
 
 export function Playlist({ state: s, reader }: Props) {
-  const articles = s.items.filter((i) => i.kind === 'article');
+  const articles = s.items.filter((i) => i.kind === 'article' && !i.aiRestricted && i.category !== 'india');
   const owner = s.data?.owner;
-  function play(index: number) {
-    if (owner && articles[index])
-      reader.broadcast({
-        owner,
-        items: articles,
-        index,
-        format: 'article',
-        mode: 'Playlist',
-        remember: () => {},
-      });
-  }
   if (!s.items.length) return null;
   return (
     <>
       <div className="pick-tools">
         {!!articles.length && (
-          <button className="pick-all" disabled={!owner} onClick={() => play(0)}>
+          <button
+            className="pick-all"
+            disabled={!owner}
+            onClick={() => owner && reader.playPicks(owner, articles, 0)}
+          >
             <Play fill="currentColor" size={17} />
             Play all
           </button>
@@ -119,15 +112,17 @@ export function Playlist({ state: s, reader }: Props) {
               : s.items.length === 1
                 ? 'link'
                 : 'links'}
-          {articles.length ? ' · Device voice' : ''}
+          {articles.length ? ' · OpenAI voices · Uses voice minutes' : ''}
         </span>
         <details>
-          <summary>Feed info</summary>Last 72 hours · Up to 10 per topic · {s.data?.language}{' '}
-          {s.filter !== 'Saved' && s.edition}
+          <summary>Feed info</summary>Playing a story sends article text to OpenAI for a two-host podcast and
+          uses voice minutes. Same-day replays use saved audio. <br />
+          Last 72 hours · Up to 10 per topic · {s.data?.language} {s.filter !== 'Saved' && s.edition}
         </details>
       </div>
       <ol>
         {s.items.map((item, i) => {
+          const index = articles.indexOf(item);
           const active = reader.active?.item.id === item.id;
           const saved = s.saved(item);
           const content = (
@@ -140,21 +135,18 @@ export function Playlist({ state: s, reader }: Props) {
                   {item.durationMinutes ? ' · ' + item.durationMinutes + ' min' : ''}
                 </small>
                 <strong>{item.title}</strong>
-                {item.kind !== 'article' && <small>{openLabel(item)} ↗</small>}
+                {index < 0 && <small>{openLabel(item)} ↗</small>}
               </span>
             </>
           );
           return (
             <li key={item.id} aria-current={active || undefined}>
-              {item.kind === 'article' ? (
+              {index >= 0 ? (
                 <button
                   className="pick-story"
                   aria-label={'Play ' + item.title}
-                  onClick={() =>
-                    owner && !reader.queue.length
-                      ? play(articles.indexOf(item))
-                      : reader.start(item, 'article')
-                  }
+                  disabled={!owner}
+                  onClick={() => owner && reader.playPicks(owner, articles, index, true)}
                 >
                   {content}
                 </button>

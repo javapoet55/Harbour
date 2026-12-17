@@ -6,6 +6,7 @@ import { healthRoute } from '@/server/health/telemetry';
 import { requireUser } from '@/server/auth';
 import { quotaDay } from '@/server/ai-quota';
 import { voiceAllowanceResponse, recordVoiceUsage } from '@/server/voice/usage';
+import { catalog } from '@/lib/listen-discovery';
 import { discoveryData } from '@/server/listen-discovery';
 import { previousDay } from '@/server/listen-discovery-policy';
 import { MAX_STORIES, produce } from '@/server/daily-mix';
@@ -13,7 +14,7 @@ import { lens } from '@/server/radio-profile';
 import { jsonError } from '@/lib/http';
 export const maxDuration = 120;
 const story = z.string().regex(/^[a-f0-9]{64}$/);
-const schema = z
+const mixSchema = z
   .object({
     ids: z
       .array(story)
@@ -28,6 +29,10 @@ const schema = z
     lens: lens.optional(),
   })
   .strict();
+const schema = z.union([mixSchema, z.object({ pick: story }).strict()]);
+// Keep each on-demand article out of the fixed Daily Mix lineup. The date
+// prefix lets the existing expiry sweep clean up both kinds of recordings.
+const pickScope = (day: string, id: string) => day + ':pick:' + id;
 const headers = { 'Cache-Control': 'private, no-store' };
 const reply = (value: object, status = 200) => Response.json(value, { status, headers });
 export const POST = healthRoute('POST /api/listen/daily', async (req: Request) => {
@@ -51,13 +56,16 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       }
       chunks.push(value);
     }
-    const a = schema.safeParse(await new Response(Buffer.concat(chunks)).json().catch(() => null)).data;
-    if (!a || !a.ids[a.index]) return reply({ error: 'Invalid daily lineup.' }, 400);
+    const input = schema.safeParse(await new Response(Buffer.concat(chunks)).json().catch(() => null)).data;
+    if (!input) return reply({ error: 'Invalid recording request.' }, 400);
+    const pick = 'pick' in input;
+    const a = pick ? { ids: [input.pick], index: 0, lens: undefined } : input;
+    if (!a.ids[a.index]) return reply({ error: 'Invalid daily lineup.' }, 400);
     if (blockedInput(a.lens)) return blockedResponse();
     if (user.preference?.voiceEnabled === false)
-      return reply({ error: 'Enable voice in Settings to play Daily Mix.' }, 403);
+      return reply({ error: 'Enable voice in Settings to play AI audio.' }, 403);
     const db = prisma.dailyClip,
-      scope = { userId, day };
+      scope = { userId, day: pick ? pickScope(day, a.ids[0]) : day };
     const lineup = () =>
       db.findMany({
         where: scope,
@@ -69,16 +77,27 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       if (!process.env.OPENAI_API_KEY) return reply({ error: 'GPT voice is not configured.' }, 503);
       const blocked = await voiceAllowanceResponse(userId, user.timeZone);
       if (blocked) return blocked;
-      const catalog = (await discoveryData(userId)).feeds
-        .flatMap((f) => f.items)
-        .filter((i) => i.kind === 'article');
-      const entries = a.ids.map((id) => catalog.find((i) => i.id === id));
+      const data = await discoveryData(userId);
+      const pool = pick
+        ? [...data.feeds.flatMap(catalog), ...data.saved]
+        : data.feeds.flatMap((f) => f.items);
+      const entries = a.ids.map((id) => pool.find((i) => i.id === id && i.kind === 'article'));
       if (entries.some((i) => !i)) return reply({ error: 'Refresh your daily picks.' }, 409);
-      if (entries.some(i => i?.category === 'india' || blockedInput(i?.title))) return blockedResponse();
+      if (
+        entries.some(
+          (i) => i?.aiRestricted || i?.category === 'india' || blockedInput([i?.title, i?.publisher]),
+        )
+      )
+        return blockedResponse();
       // Slot zero is unique per account and local day. Competing lineups cannot both commit.
       try {
         await db.createMany({
-          data: entries.map((item, slot) => ({ ...scope, slot, story: item!.id, details: JSON.stringify(item) })),
+          data: entries.map((item, slot) => ({
+            ...scope,
+            slot,
+            story: item!.id,
+            details: JSON.stringify(item),
+          })),
         });
       } catch (e) {
         if ((e as { code?: string }).code !== 'P2002') throw e;
@@ -90,7 +109,11 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       return reply({ error: 'Today’s mix is already set. Refresh Listen to replay it.' }, 409);
     const current = rows[a.index];
     const result = (text: string) =>
-      reply({ owner: userId, text, audio: '/api/listen/daily?day=' + day + '&story=' + current.story });
+      reply({
+        owner: userId,
+        text,
+        audio: '/api/listen/daily?day=' + day + '&story=' + current.story + (pick ? '&pick=1' : ''),
+      });
     if (current.transcript) return result(current.transcript);
     if (!process.env.OPENAI_API_KEY) return reply({ error: 'GPT voice is unavailable.' }, 503);
     const blocked = await voiceAllowanceResponse(userId, user.timeZone);
@@ -104,8 +127,14 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
     if (!claim.count)
       return reply({ error: 'This segment is busy or has reached its retry limit. Try another story.' }, 409);
     try {
-      const clip = await produce(JSON.parse(current.details), a.index, rows.length, a.lens, lease);
-      await recordVoiceUsage(userId, user.timeZone, 'daily-' + day + '-' + a.index, Math.ceil(clip.seconds), now);
+      const clip = await produce(JSON.parse(current.details), a.index, rows.length, a.lens, lease, pick);
+      await recordVoiceUsage(
+        userId,
+        user.timeZone,
+        pick ? 'pick-' + day + '-' + current.story : 'daily-' + day + '-' + a.index,
+        Math.ceil(clip.seconds),
+        now,
+      );
       const saved = await db.updateMany({
         where: { ...key, lease },
         data: { wav: clip.wav, transcript: clip.transcript, lease: null, until: null },
@@ -128,7 +157,13 @@ export const GET = healthRoute('GET /api/listen/daily', async (req: Request) => 
       day = params.get('day');
     if (!id || !day || day !== quotaDay(user.timeZone).day) return reply({ error: 'Mix expired.' }, 404);
     const row = await prisma.dailyClip.findUnique({
-      where: { userId_day_story: { userId: user.id, day, story: id } },
+      where: {
+        userId_day_story: {
+          userId: user.id,
+          day: params.get('pick') === '1' ? pickScope(day, id) : day,
+          story: id,
+        },
+      },
       select: { wav: true },
     });
     if (!row?.wav) return reply({ error: 'Unavailable.' }, 404);
