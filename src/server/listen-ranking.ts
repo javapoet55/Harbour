@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { DiscoveryItem as Pick } from '@/lib/listen-discovery';
+import { aiSources, type DiscoveryItem as Pick } from '@/lib/listen-discovery';
 
 const weight=z.number().int().min(0).max(100);
 export const rankingSchema=z.object({
@@ -24,7 +24,28 @@ export function publisher(item:Pick){
   const host=new URL(item.url).hostname;
   return host.split('.').slice(-2).join('.');
 }
+// Match publication paths, not the publisher name returned by search.
+// Some indexes link to posts under a different path on the same host.
+export function aiSource(category:string, url:URL){
+  if(category!=='ai' && category!=='tech')return;
+  const host=url.hostname.replace(/^www\./,'');
+  const source=aiSources.find(s=>s.domain===host);
+  if(!source)return;
+  const paths:Record<string,string[]>={
+    'openai.com':['/index/'],
+    'blog.google':['/products/','/products-and-platforms/','/innovation/','/technology/','/company-news/'],
+    'blogs.microsoft.com':['/blog/'],
+    'blogs.nvidia.com':['/blog/'],
+  };
+  const prefixes=paths[host]??[];
+  if(source.path!=='/')prefixes.push(source.path.replace(/\/$/,'')+'/');
+  const path=url.pathname.replace(/\/+$/,'');
+  if(path===source.path.replace(/\/$/,''))return;
+  return prefixes.some(prefix=>path.startsWith(prefix)) ? source : undefined;
+}
 function credibility(item:Pick){
+  const source=aiSource(item.category,new URL(item.url));
+  if(source)return source.priority==='P0'?100:95;
   if(item.official)return 100;
   const host=publisher(item);
   if(['youtube.com','spotify.com','apple.com'].includes(host))return 45;

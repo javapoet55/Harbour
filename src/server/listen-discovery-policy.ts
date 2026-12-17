@@ -1,7 +1,7 @@
-import { freshness } from './listen-ranking';
+import { aiSource, freshness } from './listen-ranking';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
+import { aiSources, topics, type DiscoveryItem } from '@/lib/listen-discovery';
 export const dayKey = (date = new Date()) => date.toISOString().slice(0,10);
 export const previousDay = (days:number, now = new Date()) => dayKey(new Date(now.getTime()-days*86400000));
 export function canonicalUrl(raw:string, domains:readonly string[]) {
@@ -43,9 +43,12 @@ export function curate(raw:unknown, sources:string[], topic:typeof topics[number
     else if(u.hostname==='youtube.com'||u.hostname.endsWith('.youtube.com')) {if(u.pathname!=='/watch'||!u.searchParams.get('v')) continue;kind='video';}
     else if(/\/(audio|podcasts?|episodes)\//i.test(u.pathname)) kind='audio';
     else if(u.pathname==='/' || u.pathname.split('/').filter(Boolean).length<2) continue;
+    const source=aiSource(topic.id,u);
+    if((topic.id==='ai'||topic.id==='tech') && !source &&
+       aiSources.some(s=>u.hostname===s.domain||u.hostname.endsWith('.'+s.domain)))continue;
     if(kind==='article') delete item.durationMinutes;
     // Platform pages and third-party reporting cannot confirm first-party authorship.
-    item.official=!!item.official && /^(www\.)?(openai\.com|nasa\.gov|nih\.gov|who\.int)$/.test(u.hostname);
+    item.official=!!item.official && (!!source || /^(www\.)?(nasa\.gov|nih\.gov|who\.int)$/.test(u.hostname));
     seen.add(url);result.push({...item,url,kind,category:topic.id,id:createHash('sha256').update(url).digest('hex')});
   }
   const edition=result.sort((a,b)=>Number(a.kind==='article')-Number(b.kind==='article')||b.publishedAt.localeCompare(a.publishedAt)).slice(0,limit);
