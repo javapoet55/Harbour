@@ -1,4 +1,5 @@
 'use client';
+import { Playlist } from './playlist';
 import { RadioCard } from './radio';
 import type { Reader } from '@/lib/use-reader';
 import { Bookmark, ExternalLink, SlidersHorizontal, RefreshCw } from 'lucide-react';
@@ -15,12 +16,16 @@ const load=():Promise<DiscoveryData>=>request();
 export function Discovery({library=false,reader}:{library?:boolean;reader:Reader}){
   const s=useDiscovery(load,request);
   const rows=library?s.data?.saved??[]:s.items;
-  return <section className="nd">
+  return <section className={library?'nd':'nd picks'}>
+    <div className="picks-heading">
     {!library&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
     <div className="nd-top">
       <div><h2>{library?'Saved for later':'Your daily picks'}</h2>
-        <p>{library?'Original links': 'Last 72 hours · Up to 10 per topic'}</p></div>
-      {!library&&s.data&&<button onClick={()=>s.edit(!s.editing)} aria-expanded={s.editing}><SlidersHorizontal size={17}/>Interests</button>}
+        {library&&<p>Original links</p>}</div>
+      {!library&&s.current&&s.filter!=='Saved'&&<select aria-label="Topic" value={s.current.id} onChange={e=>s.select(e.target.value)}>
+        {s.followed.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+      </select>}
+      {!library&&s.data&&<button onClick={()=>s.edit(!s.editing)} aria-expanded={s.editing} aria-label="Interests" title="Interests"><SlidersHorizontal size={19}/></button>}
       <button aria-label="Refresh picks" disabled={s.busy} onClick={()=>s.reload(library)}><RefreshCw size={17}/></button>
     </div>
     {s.error&&<p role="alert">{s.error}</p>}
@@ -35,16 +40,17 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       <div className="nd-filters" role="group" aria-label="Filter daily picks">
         {discoveryFilters.map(filter=><button key={filter} aria-pressed={s.filter===filter} onClick={()=>s.setFilter(filter)}>{filter}</button>)}
       </div>
-      {s.filter!=='Saved'&&<><div className="nd-options">{s.followed.map(t=><button key={t.id} aria-pressed={t===s.current} onClick={()=>s.select(t.id)}>{t.label}</button>)}</div>
-      <p>{s.edition?s.edition+' · ':''}{s.data.language}</p></>}
     </>}
-    {s.status&&<p role="status">{s.status}</p>}
+    {s.status&&<span className="sr-only" role="status">{s.status}</span>}
     {!library&&s.fallbackNote&&<p role="status">{s.fallbackNote}</p>}
-    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
+    </div>
+    <div className={library?'nd-panel-list':'picks-body'}>
     {s.data&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.empty}</p>}
     {!library&&s.filter!=='Saved'&&s.current&&s.data&&!rows.length&&<div className="nd-options">
       {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}
     </div>}
+    {!library?<Playlist state={s} reader={reader}/>:<>
+    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
     {rows.map((item,i)=><div className="nd-card" key={item.id}>
       <div><p>{item.publisher} · {item.publishedAt} · {item.language}</p>
         {!!s.labels(item).length&&<div className="nd-labels">{s.labels(item).map(label=><span key={label}>{label}</span>)}</div>}
@@ -62,5 +68,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       </div>
       <button aria-label={(s.saved(item)?'Remove ':'Save ')+item.title} aria-pressed={s.saved(item)} disabled={s.busy} onClick={()=>s.save(item)}><Bookmark size={20} fill={s.saved(item)?'currentColor':'none'}/></button>
     </div>)}
+    </>}
+    </div>
   </section>;
 }
