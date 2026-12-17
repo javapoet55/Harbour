@@ -112,16 +112,25 @@ export function rank(items:Pick[],config:Ranking,now:number,trending:string[],hi
   // Only relax the configured cap for a short daily feed. Keep the original
   // ranking order after selecting the most diverse eligible set.
   const positions=new Map(scored.map(({item},i)=>[item.id,i]));
-  for(const cap of [1,config.publisherLimit,...(fill?[10]:[])]){
-    if(result.length===10)break;
-    for(const {item} of scored){
+  // Daily picks exhaust each day's publisher allowance before older
+  // material gets a slot. Other views retain their own global ordering.
+  const groups=order==='daily'
+    ? Array.from(new Set(scored.map(r=>r.item.publishedAt)),day=>scored.filter(r=>r.item.publishedAt===day))
+    : [scored];
+  function take(rows:typeof scored,cap:number){
+    for(const {item} of rows){
+      if(result.length===10)return;
       const key=publisher(item),count=counts.get(key)??0;
       if(count>=cap||result.some(other=>sameStory(item,other)))continue;
       counts.set(key,count+1);
       result.push({...item,editorPick:false});
-      if(result.length===10)break;
     }
   }
+  for(const group of groups){
+    take(group,1);
+    take(group,config.publisherLimit);
+  }
+  if(fill&&result.length<10)take(scored,10);
   result.sort((a,b)=>positions.get(a.id)!-positions.get(b.id)!);
   const best=result.find(i=>(i.quality??0)>=4);
   if(best)best.editorPick=true;
