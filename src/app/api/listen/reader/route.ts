@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { jsonError } from '@/lib/http';
 import { healthRoute, observedFetch } from '@/server/health/telemetry';
+import { stationArticle } from '@/server/listen-stations';
 import { catalog } from '@/lib/listen-discovery';
 import { discoveryData } from '@/server/listen-discovery';
 import { fetchArticle, ArticleError } from '@/server/listen-article';
@@ -36,7 +37,10 @@ export const POST=healthRoute('POST /api/listen/reader',async(request:Request)=>
     const {id,mode}=parsed.data;
     if (blockedInput(parsed.data.lens)) return blockedResponse();
     const data=await discoveryData(user.id);
-    const item=[...data.saved,...data.feeds.flatMap(catalog)].find(i=>i.id===id&&i.kind==='article');
+    let item=[...data.saved,...data.feeds.flatMap(catalog)].find(i=>i.id===id&&i.kind==='article');
+    if(!item && mode==='article'){
+      item=await stationArticle(id);
+    }
     if(!item)return reply({error:'This pick is no longer available. Refresh Discover or open the original.'},404);
     const article=await fetchArticle(item.url);
     if(mode==='article')return reply({text:article.text,owner:user.id});

@@ -20,6 +20,9 @@ on:
       - 'mobile/modules/nexdo-reader/**'
       - 'src/lib/use-reader.ts'
       - 'mobile/src/Discovery.tsx'
+      - 'mobile/src/ListenStations*.tsx'
+      - 'mobile/src/*listen-stations.ts'
+      - 'src/lib/use-listen-stations.ts'
       - 'mobile/src/*discovery.ts'
       - 'src/lib/use-discovery.ts'
       - 'src/app/api/admin/listen-discovery/**'
@@ -43,7 +46,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- src/app/api/listen/reader/route.test.ts src/server/listen-discovery-policy.test.ts src/server/listen-article.test.ts src/server/listen.test.ts src/server/listen-library.test.ts src/app/api/listen/route.test.ts src/server/listen-cost-report.test.ts src/server/ai-api-costs.test.ts src/app/api/admin/listen-costs/route.test.ts
+      - run: npm test -- src/server/listen-stations.test.ts src/app/api/listen/reader/route.test.ts src/server/listen-discovery-policy.test.ts src/server/listen-article.test.ts src/server/listen.test.ts src/server/listen-library.test.ts src/app/api/listen/route.test.ts src/server/listen-cost-report.test.ts src/server/ai-api-costs.test.ts src/app/api/admin/listen-costs/route.test.ts
       - name: Verify local AI input policy and adapter behavior
         run: >-
           npm test -- src/server/ai-preflight.test.ts src/app/api/media-policy.test.ts
@@ -67,6 +70,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test -- --runInBand src/ListenStations.test.tsx
       - name: Check native reader registration
         run: |
           for platform in apple android; do

@@ -447,9 +447,9 @@
 @media (max-width: 480px) { .nl-row { flex-wrap: wrap; } .nl-info { min-width: 100px; } }
 
 .nl .nd-tabs,.nd,.nd-panel{display:grid;gap:14px;margin:16px 0}
-.nl .nd-tabs{grid-template-columns:repeat(3,1fr);background:#eeeafa;padding:5px;border-radius:18px;gap:4px}
+.nl .nd-tabs{grid-template-columns:repeat(4,minmax(0,1fr));background:#eeeafa;padding:5px;border-radius:18px;gap:4px}
 .nl .nd-tabs button,.nl .nd button,.nl .nd select,.nl .nd a{min-height:46px;padding:0 14px;border-radius:14px;color:#382a68;background:#efebff;font-weight:650;border:0}
-.nl .nd-tabs button{padding:0 3px;background:transparent}
+.nl .nd-tabs button{font-size:clamp(12px,3.5vw,15px);padding:0 2px;background:transparent}
 .nl .nd-tabs button[aria-pressed=true],.nl .nd button[aria-pressed=true],.nl .nd .nd-primary{color:white;background:#5634ce}
 .nd-options,.nd-top,.nd-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .nd-top>div,.nd-card>div{flex:1;min-width:150px}

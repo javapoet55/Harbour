@@ -27,6 +27,7 @@ import './listen.css';
 import './playlist.css';
 import { ReaderPanel, loadReading } from './reader';
 import { useReader } from '@/lib/use-reader';
+import { Stations, StationBar } from './stations';
 import { Discovery } from './discovery';
 import { listenTabs, type ListenTab } from '@/lib/listen-discovery';
 
@@ -423,6 +424,7 @@ export default function Listen() {
         </nav>
         <div className={tab==='Discover' ? 'picks-layout' : undefined}>
           <ReaderPanel reader={reader}/>
+          {(tab==='Stations'||tab==='My Library') && <Stations reader={reader} library={tab==='My Library'}/>}
           {tab==='Discover' && <Discovery reader={reader}/>}
         </div>
         {tab==='Create' && <div className="nl-hero">
@@ -491,7 +493,7 @@ export default function Listen() {
             {error}
           </p>
         )}
-        {tab!=='Discover' && <>
+        {(tab==='My Library'||tab==='Create') && <>
         <div className="nl-heading">
           <h2>Your podcast library</h2>
           <span>{library.length} / {podcastLimit}</span>
@@ -573,6 +575,7 @@ export default function Listen() {
             }
           />
         )}
+        <StationBar reader={reader}/>
         <dialog ref={modal} className="nl-create">
           <form
             onSubmit={(e) => {

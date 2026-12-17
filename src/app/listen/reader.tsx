@@ -74,6 +74,13 @@ function Narrator({reader}:{reader:Reader}){
       window.speechSynthesis.cancel();window.speechSynthesis.speak(sample);
     },80);
   }
+  const { setTransport } = reader;
+  const channelId = reader.station?.channelId;
+  useEffect(()=>{
+    if(!channelId || !current)return;
+    setTransport({playing,toggle:()=>{report('');play(value=>!value)}});
+    return ()=>setTransport(undefined);
+  },[channelId,current,playing,setTransport]);
   const pause=<button className="air-pause" disabled={!current} aria-label={playing&&current?'Pause':'Play'} onClick={()=>{report('');play(!playing);}}>
     {reader.station?(playing&&current?<Pause size={32} fill="currentColor"/>:<Play size={32} fill="currentColor"/>):(playing&&current?'Pause':'Play')}
   </button>;

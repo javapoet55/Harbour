@@ -34,6 +34,7 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
   const [answer, setAnswer] = useState<{ text: string; language: string }>();
   const [station, onAir] = useState<Station>();
   const [notice, notify] = useState('');
+  const [transport, setTransport] = useState<{ playing: boolean; toggle: () => void }>();
   const [rate, speed] = useState(1);
   const pending = useRef(0),
     waiting = useRef<DiscoveryItem[]>([]);
@@ -221,6 +222,8 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
   );
   return {
     station,
+    transport,
+    setTransport,
     explore,
     setExplore,
     answer,

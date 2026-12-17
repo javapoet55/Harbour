@@ -73,7 +73,7 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
       return reply({ ok: true });
     }
     if (a.action === 'list') {
-      const entries = await db.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' } });
+      const entries = await db.findMany({ where: { userId, kind: { in: ['station', 'vault', 'vote'] } }, orderBy: { updatedAt: 'desc' } });
       return reply({ entries: entries.map(({ kind, key, value }) => ({ kind, key, ...JSON.parse(value) })) });
     }
     if (a.action === 'delete') {
