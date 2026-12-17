@@ -2,11 +2,12 @@
 import {StoryActions} from '@/lib/radio-actions';
 import type {Lens} from '@/lib/radio-plan';
 import {Pause,Play,X,Sparkles} from 'lucide-react';
+import {PickAudio} from './pick-audio';
 import {RadioHeader,RadioNav} from './radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
-import { endpoint,language,rates,splitText,type Reader,type Mode,type DailyRequest,type Source } from '@/lib/use-reader';
+import { endpoint,language,rates,splitText,type Reader,type Mode,type RecordingRequest,type Source } from '@/lib/use-reader';
 
-export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:DailyRequest):Promise<Source>{
+export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:RecordingRequest):Promise<Source>{
   const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(daily??{id,mode,lens})});
   const body=await res.json();
   if(!res.ok)throw Error(body.error||'Could not load article.');
@@ -119,9 +120,9 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
       </svg>}
       {playlist&&r.notice&&<p role="status">{r.notice}</p>}
       {r.active&&<>
-        <small>{r.answer?'AI ANSWER':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':playlist?'OPENAI VOICES · CORAL + ASH':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
-        {r.explore?null:r.error?<p role="alert">{r.error} {r.station?.daily&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
+        {r.explore?null:r.error?<p role="alert">{r.error} {(playlist||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?playlist?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{playlist||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}
         {playlist&&<details><summary><Sparkles size={16}/> AI Quick Brief</summary>
           <p>This sends article text to OpenAI for summarization and leaves the playlist.</p>

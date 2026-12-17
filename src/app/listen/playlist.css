@@ -274,7 +274,7 @@
     grid-row: span 2;
   }
   .pick-player .pick-wave {
-    display: none;
+    max-height: 52px;
   }
 }
 .nl .pick-tools summary,
@@ -317,4 +317,21 @@
     max-height: 55dvh;
     overflow: auto;
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pick-wave path {
+    transform-origin: center;
+    animation: pick-pulse 1.9s ease-in-out infinite alternate paused;
+  }
+  .pick-wave path:nth-child(3n) { animation-duration: 1.3s; }
+  .pick-wave path:nth-child(even) { animation-duration: 1.6s; }
+  .pick-wave path:nth-child(n+13) { animation-direction: alternate-reverse; }
+  .pick-player:has(audio[data-playing="true"]) .pick-wave path { animation-play-state: running; }
+}
+@keyframes pick-pulse {
+  0% { transform: scaleY(.45); }
+  35% { transform: scaleY(1.45); }
+  68% { transform: scaleY(.78); }
+  100% { transform: scaleY(1.8); }
 }
