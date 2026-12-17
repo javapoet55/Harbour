@@ -7,7 +7,12 @@ import { currentVoiceUsage } from './voice/usage';
 const m = vi.hoisted(() => ({ user: vi.fn(), fetch: vi.fn(), data: vi.fn() }));
 vi.mock('@/server/auth', () => ({ requireUser: m.user }));
 vi.mock('@/server/listen-discovery', () => ({ discoveryData: m.data }));
-vi.mock('@/server/listen-article', () => ({ fetchArticle: async () => ({ text: 'Test story.' }) }));
+vi.mock('@/server/listen-article', () => ({
+  fetchArticle: async (url: string) => {
+    if (url === 'https://techcrunch.com/news/financing/') throw Error('Publisher unavailable');
+    return { text: 'Test story.' };
+  },
+}));
 vi.mock('@/server/health/telemetry', () => ({
   healthRoute: (_: string, fn: unknown) => fn,
   observedFetch: m.fetch,
@@ -200,4 +205,48 @@ it('records an independent two-host pick, replays privately and leaves Daily Mix
   expect(m.fetch).toHaveBeenCalledTimes(5);
   const mix = await post();
   expect((await mix.json()).audio).not.toContain('&pick=1');
+});
+
+it('plays a station-only story with two AI hosts when only the headline is available', async () => {
+  const id = '9'.repeat(64);
+  const record = () => POST(new Request(url, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pick: id, station: true }),
+  }));
+  const now = new Date();
+  const day = now.toISOString().slice(0,10);
+  const story = {
+    id, title: 'A startup expands its energy financing platform', publisher: 'TechCrunch',
+    category: 'startups', kind: 'article', url: 'https://techcrunch.com/news/financing/',
+    publishedAt: day, publishedTime: now.toISOString(),
+  };
+  const run = await prisma.listenDiscoveryRun.create({
+    data: { day, category: 'startups', windowHour: 12, status: 'SUCCESS', items: JSON.stringify([story]) },
+  });
+  try {
+    m.fetch.mockReset();
+    const voices: string[] = [];
+    m.fetch.mockImplementation(async (endpoint: string, init: {body:string}) => {
+      const body = JSON.parse(init.body);
+      if(endpoint.endsWith('/responses')){
+        expect(JSON.parse(body.input).article).toBeNull();
+        expect(body.instructions).toContain('only a headline');
+        return Response.json({status:'completed',output:[{type:'message',content:[{
+          type:'output_text',text:JSON.stringify({turns:['Only a headline is available.','TechCrunch reports expansion.','What else?','No other details are confirmed.']})
+        }]}]});
+      }
+      voices.push(body.voice);
+      return new Response(new Uint8Array(48000),{headers:{'content-type':'audio/pcm'}});
+    });
+    const result = await record();
+    expect(result.status).toBe(200);
+    const clip = await result.json();
+    expect(clip.audio).toContain('&pick=1');
+    expect(clip.text).toContain('Coral — Only a headline');
+    expect(voices).toEqual(['coral','ash','coral','ash']);
+    expect((await record()).status).toBe(200);
+    expect(m.fetch).toHaveBeenCalledTimes(5);
+  } finally {
+    await prisma.listenDiscoveryRun.delete({where:{id:run.id}});
+  }
 });

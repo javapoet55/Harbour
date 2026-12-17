@@ -5,7 +5,7 @@ import { radioLead, type Station, type Format } from './listen-radio';
 export type Mode = 'article' | 'brief';
 export type Reading = { item: DiscoveryItem; mode: Format };
 export type DailyRequest = { ids: string[]; index: number; lens?: Lens };
-export type RecordingRequest = DailyRequest | { pick: string };
+export type RecordingRequest = DailyRequest | { pick: string; station?: true };
 export type Source = { fallback?: 'busy' | 'exhausted' | 'failed'; audio?: string; text: string; owner: string };
 export const endpoint = '/api/listen/reader';
 export const rates = [0.75, 1, 1.25, 1.5, 2];
@@ -82,10 +82,10 @@ export function useReader(
     notify('');
     onAir(session);
     setActive({ item, mode: format });
-    if (session.daily || session.mode === 'Playlist') {
-      const recording = session.daily
+    if (session.daily || session.channelId || session.mode === 'Playlist') {
+      const recording: RecordingRequest = session.daily
         ? { ids: items.map((i) => i.id), index, lens: session.lens }
-        : { pick: item.id };
+        : session.channelId ? { pick: item.id, station: true } : { pick: item.id };
       load(item.id, 'article', undefined, recording)
         .then((value) => {
           if (request !== pending.current) return;
@@ -94,7 +94,7 @@ export function useReader(
             setActive({ item, mode: 'headline' });
             notify((value.fallback === 'busy' ? 'The recording is still being prepared.' :
               'Two-host audio is unavailable for this story.') + ' Reading the headline with your device voice.');
-          } else if (!value.audio) throw Error('Refresh Listen to play your mix.');
+          } else if (!value.audio) throw Error('Podcast unavailable. Retry or skip this story.');
           session.onReady?.();
           setSource(value);
         })

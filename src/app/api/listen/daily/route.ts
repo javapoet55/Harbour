@@ -9,6 +9,7 @@ import { quotaDay } from '@/server/ai-quota';
 import { voiceAllowanceResponse, recordVoiceUsage } from '@/server/voice/usage';
 import { headline } from '@/lib/listen-radio';
 import { catalog } from '@/lib/listen-discovery';
+import { stationArticle } from '@/server/listen-stations';
 import { discoveryData } from '@/server/listen-discovery';
 import { previousDay } from '@/server/listen-discovery-policy';
 import { MAX_STORIES, produce } from '@/server/daily-mix';
@@ -31,7 +32,7 @@ const mixSchema = z
     lens: lens.optional(),
   })
   .strict();
-const schema = z.union([mixSchema, z.object({ pick: story }).strict()]);
+const schema = z.union([mixSchema, z.object({ pick: story, station: z.literal(true).optional() }).strict()]);
 // Keep each on-demand article out of the fixed Daily Mix lineup. The date
 // prefix lets the existing expiry sweep clean up both kinds of recordings.
 const pickScope = (day: string, id: string) => day + ':pick:' + id;
@@ -79,12 +80,17 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       if (!process.env.OPENAI_API_KEY) return reply({ error: 'GPT voice is not configured.' }, 503);
       const blocked = await voiceAllowanceResponse(userId, user.timeZone);
       if (blocked) return blocked;
-      const data = await discoveryData(userId);
-      const pool = pick
-        ? [...data.feeds.flatMap(catalog), ...data.saved]
-        : data.feeds.flatMap((f) => f.items);
-      const entries = a.ids.map((id) => pool.find((i) => i.id === id && i.kind === 'article'));
-      if (entries.some((i) => !i)) return reply({ error: 'Refresh your daily picks.' }, 409);
+      // Stations include weekly and specialist stories outside the daily top ten.
+      // Resolve by trusted ID and reuse the same per-account recording as Daily Picks.
+      const entries = await (async () => {
+        if (pick && input.station) return [await stationArticle(input.pick)];
+        const data = await discoveryData(userId);
+        const pool = pick
+          ? [...data.feeds.flatMap(catalog), ...data.saved]
+          : data.feeds.flatMap((f) => f.items);
+        return a.ids.map((id) => pool.find((i) => i.id === id && i.kind === 'article'));
+      })();
+      if (entries.some((i) => !i)) return reply({ error: pick && input.station ? 'Refresh stations or skip this story.' : 'Refresh your daily picks.' }, 409);
       if (
         entries.some(
           (i) => i?.aiRestricted || i?.category === 'india' || blockedInput([i?.title, i?.publisher]),

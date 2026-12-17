@@ -84,6 +84,7 @@ export function Stations({ reader, library = false }: { reader: Reader; library?
           )}
           <button
             className="station-start"
+            disabled={reader.station?.channelId === id && !reader.source && !reader.error}
             onClick={start}
             aria-label={action + ' ' + title + ' · ' + duration(channel)}
           >
@@ -143,6 +144,9 @@ export function Stations({ reader, library = false }: { reader: Reader; library?
   }
   return (
     <section className="station-page" aria-label={library ? 'Saved stations' : 'Listen stations'}>
+      {data && (!library || list.some(s => s.id !== 'podcasts')) && <p className="station-disclosure">
+        Coral and Ash are AI hosts. Playing a story sends article text to OpenAI and uses voice minutes.
+      </p>}
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading stations…</p>}
       {data && !library && entry(featured, true)}

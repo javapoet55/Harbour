@@ -113,6 +113,7 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
   const open=!!r.active;
   useEffect(()=>{if(open)panel.current?.querySelector("section")?.scrollIntoView({block:'nearest'});},[open]);
   const playlist=r.station?.mode==='Playlist';
+  const podcast=playlist||!!r.station?.channelId;
   const extras=r.active&&<>
     {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
     <div className="nr-actions">
@@ -121,17 +122,17 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
       {!r.station&&<button onClick={r.close}>Close</button>}
     </div>
   </>;
-  return <div ref={panel} className={playlist?'pick-player':undefined}>
+  return <div ref={panel} className={playlist?'pick-player':podcast?'station-podcast':undefined}>
     {(r.active||r.queue.length>0)&&<section className={r.station?"nr-player air-player air-"+r.station.mode:"nr-player"}>
       {playlist?<div className="air-row"><small>NOW PLAYING</small><button aria-label="Close player" onClick={r.close}><X/></button></div>:r.station&&<RadioHeader reader={r}/>}
-      {playlist&&<svg className="pick-wave" aria-hidden="true" viewBox="0 0 320 90">
+      {podcast&&<svg className="pick-wave" aria-hidden="true" viewBox="0 0 320 90">
         {Array.from({length:24},(_,i)=><path key={i} d={`M0 45 Q32 ${i*3} 65 45 T130 45 T195 45 T260 45 T325 45`} fill="none" stroke={i<12?'#99ffe3':'#c6a1ff'} opacity=".65"/>)}
       </svg>}
       {playlist&&r.notice&&<p role="status">{r.notice}</p>}
       {r.active&&<>
-        <small>{r.answer?'AI ANSWER':playlist?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':podcast?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
-        {r.explore?null:r.error?<p role="alert">{r.error} {(playlist||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?playlist?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{playlist||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
+        {r.explore?null:r.error?<p role="alert">{r.error} {(podcast||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?podcast?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{podcast||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}
         {playlist&&<details><summary><Sparkles size={16}/> AI Quick Brief</summary>
           <p>This sends article text to OpenAI for summarization and leaves the playlist.</p>

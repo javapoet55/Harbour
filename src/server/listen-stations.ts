@@ -1,3 +1,4 @@
+import { blockedInput } from '@/lib/prompt-policy';
 import { stations, type StationId, type StationData } from '@/lib/listen-stations';
 import type { DiscoveryItem } from '@/lib/listen-discovery';
 import { prisma } from './db';
@@ -39,8 +40,10 @@ export function stationGroups(items: DiscoveryItem[], now: number, morning: numb
     evening: (item) => ['ai', 'tech'].includes(item.category) && published(item) >= morning,
     weekly: (_, __, ai) => ai,
   };
+  const playable = items.filter(item => item.kind !== 'article' ||
+    (!item.aiRestricted && item.category !== 'india' && !blockedInput([item.title, item.publisher])));
   for (const { id } of stations) {
-    const pool = items.filter((item) => {
+    const pool = playable.filter((item) => {
       if (item.kind !== (id === 'podcasts' ? 'audio' : 'article')) return false;
       const text = (item.title + ' ' + (item.storyKey ?? '')).replaceAll('-', ' ');
       const ai =

@@ -327,7 +327,7 @@
   .pick-wave path:nth-child(3n) { animation-duration: 1.3s; }
   .pick-wave path:nth-child(even) { animation-duration: 1.6s; }
   .pick-wave path:nth-child(n+13) { animation-direction: alternate-reverse; }
-  .pick-player:has(audio[data-playing="true"]) .pick-wave path { animation-play-state: running; }
+  :is(.pick-player,.station-podcast):has(audio[data-playing="true"]) .pick-wave path { animation-play-state: running; }
 }
 @keyframes pick-pulse {
   0% { transform: scaleY(.45); }
