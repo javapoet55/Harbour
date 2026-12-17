@@ -62,6 +62,5 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       </div>
       <button aria-label={(s.saved(item)?'Remove ':'Save ')+item.title} aria-pressed={s.saved(item)} disabled={s.busy} onClick={()=>s.save(item)}><Bookmark size={20} fill={s.saved(item)?'currentColor':'none'}/></button>
     </div>)}
-    {!library&&<div className="nr-note"><span><strong>Premium AI Podcast</strong> · GPT script + AI voices</span><strong className="nr-soon">Coming soon</strong></div>}
   </section>;
 }
