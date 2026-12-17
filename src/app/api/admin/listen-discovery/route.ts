@@ -17,10 +17,11 @@ export async function GET(request: Request) {
       prisma.listenDiscoveryLaunch.groupBy({where,by:['userId']}),
       prisma.listenDiscoverySaved.count({where})
     ]);
-    const rows=topics.map(t=>{
-      const group=runs.filter(r=>r.category===t.id);
+    const rows=[...topics,{id:'custom',label:'Custom interests'}].map(t=>{
+      const matches=(category:string)=>t.id==='custom'?category.startsWith('custom:'):category===t.id;
+      const group=runs.filter(r=>matches(r.category));
       return {topic:t.label,day:group[0]?.day??'—',status:group[0]?.status??'—',
-        items:group.reduce((n,r)=>n+r.itemCount,0),opens:opens.find(o=>o.category===t.id)?._count._all??0,
+        items:group.reduce((n,r)=>n+r.itemCount,0),opens:opens.filter(o=>matches(o.category)).reduce((n,o)=>n+o._count._all,0),
         searches:group.reduce((n,r)=>n+(r.searchCalls??0),0),
         cost:group.reduce((n,r)=>n+(r.tokenCostUsd??0)+(r.searchCostUsd??0),0)};
     });

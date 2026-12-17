@@ -1,7 +1,8 @@
+import type { SearchTopic } from './custom-discovery';
 import { aiSource, freshness } from './listen-ranking';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { aiSources, topics, type DiscoveryItem } from '@/lib/listen-discovery';
+import { aiSources, type DiscoveryItem } from '@/lib/listen-discovery';
 export const dayKey = (date = new Date()) => date.toISOString().slice(0,10);
 export const previousDay = (days:number, now = new Date()) => dayKey(new Date(now.getTime()-days*86400000));
 export function canonicalUrl(raw:string, domains:readonly string[]) {
@@ -22,7 +23,7 @@ const input = z.object({
   significant:z.boolean().optional().catch(undefined),
   official:z.boolean().optional().catch(undefined),
   title:z.string().trim().min(1).max(240),publisher:z.string().trim().min(1).max(100),url:z.string(),language:z.enum(['English','Spanish','Tamil','Hindi','Other']),publishedAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)});
-export function curate(raw:unknown, sources:string[], topic:typeof topics[number], now=new Date(),limit=10):DiscoveryItem[] {
+export function curate(raw:unknown, sources:string[], topic:SearchTopic, now=new Date(),limit=10):DiscoveryItem[] {
   if(!Array.isArray(raw)) return [];
   const allowed = new Set(sources.map(url=>canonicalUrl(url,topic.domains)));
   const seen=new Set<string>(); const result:DiscoveryItem[]=[];
