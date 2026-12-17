@@ -12,7 +12,11 @@ Build fresh Expo binaries for iOS and Android to include background audio config
 
 The existing Expo app (iOS and Android) and web app use /api/listen/discovery. Each signed-in user can follow topics, filter by original language, and keep up to 100 publisher links in My Library independently of their generated episodes. Publisher access conditions apply. Discovery never downloads media or starts an episode conversion.
 
-The moments worker calls the cron-authenticated discovery tick. Production refreshes one unclaimed topic per minute starting at midnight UTC. One database claim per topic/day limits spend across replicas. The worker requests up to two web search tool calls per topic. Set NEXDO_LISTEN_DISCOVERY_ENABLED=false on the backend to pause new paid calls. Failed and uncertain runs stay claimed for the day. The last successful edition within 72 hours remains available with its date. Admin → Reports → Listen Discovery shows costs, searches and daily unique link opens. Opens expire after 90 days. Model token estimates overlap the AI API receipt report.
+The moments worker calls the cron-authenticated discovery tick. Production refreshes one unclaimed topic per minute in six-hour UTC windows beginning at 00, 06, 12 and 18 UTC. One database claim per topic per window limits spend across replicas. The worker requests up to two web search tool calls per topic. Set NEXDO_LISTEN_DISCOVERY_ENABLED=false on the backend to pause new paid calls. Failed and uncertain runs stay claimed for the window. The last successful edition within 72 hours remains available with its date. Admin → Reports → Listen Discovery shows costs, searches and daily unique link opens. Opens expire after 90 days. Model token estimates overlap the AI API receipt report.
+
+Between paid searches the worker checks the oldest eligible completed edition for new Google News RSS articles, even if ten stories are already displayed. Each topic is eligible after 30 minutes per process. Manual refresh uses the same check. Queries cover the last 24 hours in groups of up to five approved domains. Each edition retains direct citations and up to ten supplemental stories. Rate limiting pauses RSS requests across topics in that process. A failed fetch leaves prior coverage available with its original dates.
+
+Daily Picks prioritizes publisher diversity within each publication day before filling remaining places from earlier days. Topic screening uses headline terms and specialist outlets, so relevant stories without clear topic signals can be missed.
 
 ### Filters and labels
 
