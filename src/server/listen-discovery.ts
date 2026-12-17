@@ -1,6 +1,6 @@
 import { customLimit, isCustom, validInterest } from '@/lib/custom-interests';
 import { customTopic, ownerPrefix } from './custom-discovery';
-import { supplement } from './listen-supplement';
+import { eligibleSupplement, rssPaused, supplement } from './listen-supplement';
 import { blockedInput } from '@/lib/prompt-policy';
 import {readProfile} from './radio-profile';
 import { rank, settings, type History, type Ranking } from './listen-ranking';
@@ -19,7 +19,7 @@ export function dailyFeed(category:string,runs:{day:string;category:string;items
   const batches=editions.map(r=>JSON.parse(r.items) as DiscoveryItem[]);
   const seen=new Set<string>();
   const candidates=batches.flat().filter(item=>{
-    if(seen.has(item.id))return false;
+    if(!eligibleSupplement(item)||seen.has(item.id))return false;
     seen.add(item.id);
     if (category === 'india' || blockedInput(item.title)) item.aiRestricted = true;
     return true;
@@ -78,10 +78,10 @@ export function discoveryWindow(now:Date){
   return {day:dayKey(now),windowHour:Math.floor(now.getUTCHours()/6)*6};
 }
 
-// A previously claimed slot can still be short after deployment or a feed outage.
+// Check for new reporting within a previously claimed discovery window.
 // Limit repairs to one per topic per 30 minutes per process. Database writes
 // compare the original snapshot so concurrent workers cannot drop new picks.
-const lastRepair=new Map<string,number>();
+const lastRssCheck=new Map<string,number>();
 export async function refreshDiscovery(category?:string,userId?:string){
   const custom=category && isCustom(category) && userId ? customTopic(userId,category) : undefined;
   const candidates=custom?[custom]:topics;
@@ -89,24 +89,29 @@ export async function refreshDiscovery(category?:string,userId?:string){
   const key=process.env.OPENAI_API_KEY;
   if(!key || process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
   const now=new Date(),slot=discoveryWindow(now),db=prisma.listenDiscoveryRun;
-  const done=await db.findMany({where:{...slot,category:{in:candidates.map(t=>t.id)}},select:{category:true,id:true,status:true,itemCount:true}});
+  const done=await db.findMany({where:{...slot,category:{in:candidates.map(t=>t.id)}},select:{category:true,id:true,status:true,completedAt:true}});
   // Sweep abandoned claims across window boundaries without retrying uncertain paid work.
   if(!category && now.getUTCMinutes()%10===0)
     await db.updateMany({where:{status:'RUNNING',createdAt:{lt:new Date(+now-600000)}},data:{status:'UNCERTAIN',completedAt:now}});
   const topic=candidates.find(t=>(!category||t.id===category)&&!done.some(row=>row.category===t.id));
   if(!topic){
-    if(custom)return {status:done[0]?.status??'done'};
-    const short=done.find(row=>(!category||row.category===category)&&row.itemCount<10&&
-      (row.status==='SUCCESS'||row.status==='EMPTY')&&+now-(lastRepair.get(row.category)??0)>=1800000);
-    const target=topics.find(t=>t.id===short?.category);
-    if(!short||!target)return {status:'done'};
-    lastRepair.set(target.id,+now);
-    const prior=await db.findUnique({where:{id:short.id},select:{items:true}});
+    if(custom && done[0] && !['SUCCESS','EMPTY'].includes(done[0].status))return {status:done[0].status};
+    if(rssPaused())return {status:'done'};
+    // Ten items may all be old. Recheck every completed topic on a
+    // rotating schedule, even when the original edition looked full.
+    const checked=(r:typeof done[number])=>Math.max(r.completedAt?.getTime()??0,lastRssCheck.get(r.category)??0);
+    const due=done.filter(row=>row.id&&(!category||row.category===category)&&
+      (row.status==='SUCCESS'||row.status==='EMPTY')&&+now-checked(row)>=1800000)
+      .sort((a,b)=>checked(a)-checked(b))[0];
+    const target=candidates.find(t=>t.id===due?.category);
+    if(!due||!target)return {status:'done'};
+    lastRssCheck.set(target.id,+now);
+    const prior=await db.findUnique({where:{id:due.id},select:{items:true}});
     if(!prior)return {status:'done'};
     const existing=JSON.parse(prior.items) as DiscoveryItem[];
     const filled=await supplement(target,existing,now).catch(()=>existing);
-    if(filled.length>existing.length){
-      const updated=await db.updateMany({where:{id:short.id,items:prior.items,status:short.status},
+    if(filled.length && JSON.stringify(filled)!==prior.items){
+      const updated=await db.updateMany({where:{id:due.id,items:prior.items,status:due.status},
         data:{items:JSON.stringify(filled),itemCount:filled.length,completedAt:new Date(),status:'SUCCESS'}});
       if(updated.count)return {status:'SUCCESS',count:filled.length};
     }

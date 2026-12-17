@@ -44,7 +44,8 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
     try{
       const now=new Date();
       const stale=feed?.day!==now.toISOString().slice(0,10)||feed?.windowHour!==Math.floor(now.getUTCHours()/6)*6;
-      if(!library&&current&&filter!=='Saved'&&(stale||items.length<10)){
+      const due=!feed?.updatedAt || now.getTime()-Date.parse(feed.updatedAt)>=30*60_000;
+      if(!library&&current&&filter!=='Saved'&&(stale||due||items.length<10)){
         await post({action:'refresh',category:current.id}).catch(e=>setError(e instanceof Error?e.message:'Could not check for updates.'));
       }
       const next=await load();
