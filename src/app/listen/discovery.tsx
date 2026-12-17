@@ -1,4 +1,5 @@
 'use client';
+import { CustomInterests } from './custom-interests';
 import { Playlist } from './playlist';
 import { RadioCard } from './radio';
 import type { Reader } from '@/lib/use-reader';
@@ -33,6 +34,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
     {s.editing&&<div className="nd-panel">
       <h3>Choose at least one topic</h3>
       <div className="nd-options">{topics.map(t=><button key={t.id} aria-pressed={s.interests.includes(t.id)} onClick={()=>s.toggle(t.id)}>{t.label}</button>)}</div>
+      <CustomInterests interests={s.interests} toggle={s.toggle} busy={s.busy}/>
       <label>Original language <select value={s.language} onChange={e=>s.setLanguage(e.target.value)}>{discoveryLanguages.map(l=><option key={l}>{l}</option>)}</select></label>
       <button className="nd-primary" disabled={s.busy||!s.interests.length} onClick={s.apply}>Save interests</button>
     </div>}
@@ -41,12 +43,13 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         {discoveryFilters.map(filter=><button key={filter} aria-pressed={s.filter===filter} onClick={()=>s.setFilter(filter)}>{filter}</button>)}
       </div>
     </>}
+    {s.searching&&<p role="status">Finding fresh stories about {s.current?.label}…</p>}
     {s.status&&<span className="sr-only" role="status">{s.status}</span>}
     {!library&&s.fallbackNote&&<p role="status">{s.fallbackNote}</p>}
     </div>
     <div className={library?'nd-panel-list':'picks-body'}>
-    {s.data&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.empty}</p>}
-    {!library&&s.filter!=='Saved'&&s.current&&s.data&&!rows.length&&<div className="nd-options">
+    {s.data&&!s.searching&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.empty}</p>}
+    {!library&&s.filter!=='Saved'&&s.current&&s.data&&!s.searching&&!rows.length&&<div className="nd-options">
       {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}
     </div>}
     {!library?<Playlist state={s} reader={reader}/>:<>

@@ -22,10 +22,10 @@ it('caps editions and labels video separately',()=>{
 });
 
 import { afterEach,vi } from 'vitest';
-import { discoveryWindow, refreshDiscovery, requestFor } from './listen-discovery';
-const fixtures=vi.hoisted(()=>({fetch:vi.fn(),findMany:vi.fn(),findUnique:vi.fn(),updateMany:vi.fn(),create:vi.fn(),update:vi.fn()}));
+import { discoveryWindow, refreshDiscovery, scheduledDiscovery, requestFor } from './listen-discovery';
+const fixtures=vi.hoisted(()=>({count:vi.fn(),preferences:vi.fn(),fetch:vi.fn(),findMany:vi.fn(),findUnique:vi.fn(),updateMany:vi.fn(),create:vi.fn(),update:vi.fn()}));
 vi.mock('./health/telemetry',()=>({observedFetch:fixtures.fetch}));
-vi.mock('./db',()=>({prisma:{listenDiscoveryRun:fixtures,listenDiscoveryLaunch:{deleteMany:vi.fn()}}}));
+vi.mock('./db',()=>({prisma:{listenDiscoveryPreference:{findMany:fixtures.preferences},$transaction:(fn:(tx:unknown)=>unknown)=>fn({listenDiscoveryRun:fixtures}),listenDiscoveryRun:fixtures,listenDiscoveryLaunch:{deleteMany:vi.fn()}}}));
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.resetAllMocks();});
 function production(){
   vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(null,{status:503})));
@@ -396,4 +396,64 @@ it('preserves the current edition and respects RSS throttling across categories'
     await supplement(topics[1],[],now);
     expect(throttled).toHaveBeenCalled();
   }finally{vi.useRealTimers();}
+});
+
+import {customTopic} from './custom-discovery';
+import {interestError,normalizeLabel,validInterest} from '@/lib/custom-interests';
+
+it('normalizes custom topics, rejects duplicates, restricted content and excess interests',()=>{
+  expect(normalizeLabel('  Space   travel ')).toBe('Space travel');
+  expect(validInterest('custom:Space travel')).toBe(true);
+  expect(validInterest('custom:விண்வெளி')).toBe(true);
+  for(const value of ['custom:', 'custom:Election results','custom:Business','custom:https://example.com', 'other', 'custom:'+'x'.repeat(61)])
+    expect(validInterest(value)).toBe(false);
+  expect(interestError('space Travel',['custom:Space travel'])).toBeTruthy();
+  expect(interestError('Robotics',Array(5).fill('custom:Travel'))).toBeTruthy();
+});
+
+it('isolates private editions by account and applies the trusted news pipeline',()=>{
+  const topic=customTopic('owner','custom:Space travel');
+  expect(topic.id).not.toContain('Space');
+  expect(topic.id).not.toEqual(customTopic('other','custom:Space travel').id);
+  expect(topic.id).toEqual(customTopic('owner','custom:SPACE TRAVEL').id);
+  expect(requestFor(topic,'2026-12-15').input).toContain('"Space travel"');
+  expect(topic.domains.length).toBeLessThanOrEqual(100);
+  const link='https://www.nasa.gov/news/launch';
+  const pick={...item,title:'Space travel news',url:link};
+  expect(curate([pick,pick],[link],topic,now)).toHaveLength(1);
+  expect(curate([pick],[],topic,now)).toHaveLength(0);
+  expect(curate([{...pick,publishedAt:'2026-12-10'}],[link],topic,now)).toHaveLength(0);
+  expect(()=>customTopic('owner','custom:Election results')).toThrow();
+});
+it('does not pay twice for the same private interest in a six-hour window',async()=>{
+  production();
+  const topic=customTopic('owner','custom:Space travel');
+  fixtures.findMany.mockResolvedValue([{category:topic.id,status:'SUCCESS',itemCount:5}]);
+  expect(await refreshDiscovery('custom:Space travel','owner')).toEqual({status:'done'});
+  expect(fixtures.fetch).not.toHaveBeenCalled();
+});
+
+it('refreshes saved custom interests after public categories using the same source and usage checks',async()=>{
+  production();
+  const label='custom:Space travel', topic=customTopic('owner',label);
+  fixtures.findMany.mockResolvedValueOnce(topics.map(t=>({category:t.id,status:'SUCCESS',itemCount:10}))).mockResolvedValue([]);
+  fixtures.preferences.mockResolvedValue([{userId:'owner',interests:JSON.stringify([label])}]);
+  fixtures.count.mockResolvedValue(0);
+  fixtures.create.mockResolvedValue({id:'private'});
+  const link='https://www.nasa.gov/news/launch';
+  fixtures.fetch.mockResolvedValue(Response.json({usage:{input_tokens:100,output_tokens:20},output:[
+    {type:'web_search_call',action:{sources:[{url:link}]}},
+    {type:'message',content:[{text:JSON.stringify({items:[{...item,url:link,title:'Space travel',publishedAt:new Date().toISOString().slice(0,10)}]})}]}
+  ]}));
+  expect(await scheduledDiscovery()).toEqual({status:'SUCCESS',count:1});
+  expect(fixtures.create).toHaveBeenCalledWith({data:expect.objectContaining({category:topic.id})});
+  expect(fixtures.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({inputTokens:100,searchCalls:1})}));
+});
+it('limits topic rotation to five paid custom searches per account and window',async()=>{
+  production();
+  fixtures.findMany.mockResolvedValue([]);
+  fixtures.count.mockResolvedValue(5);
+  expect(await refreshDiscovery('custom:Space travel','owner')).toEqual({status:'limit'});
+  expect(fixtures.create).not.toHaveBeenCalled();
+  expect(fixtures.fetch).not.toHaveBeenCalled();
 });
