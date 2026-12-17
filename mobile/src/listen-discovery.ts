@@ -27,7 +27,7 @@ export const topics = [
   {id:'startups',label:'Entrepreneurship',icon:'🚀',domains:['techcrunch.com','inc.com','hbr.org','entrepreneur.com','venturebeat.com','sifted.eu','crunchbase.com','businessinsider.com','fastcompany.com','forbes.com','fortune.com','geekwire.com','yourstory.com','tech.eu','youtube.com','podcasts.apple.com','open.spotify.com']},
 ] as const;
 export const discoveryLanguages = ['Any language','English','Spanish','Tamil','Hindi'] as const;
-export type DiscoveryItem = {sourceDomain?:string;aiRestricted?:boolean;id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string;
+export type DiscoveryItem = {subject?:import('./pick-art').Subject;sourceDomain?:string;aiRestricted?:boolean;id:string;category:string;title:string;publisher:string;url:string;kind:'audio'|'video'|'article';language:string;publishedAt:string;
   publishedTime?:string; storyKey?:string; relevance?:number; youtubeViews?:string; youtubeLikes?:string;
   durationMinutes?:number; official?:boolean; significant?:boolean; quality?:number; editorPick?:boolean;
 };
