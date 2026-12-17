@@ -27,6 +27,10 @@ export const fields = {
 export const fieldKeys = Object.keys(fields) as (keyof typeof fields)[];
 export const routines = ['On demand', 'Daily', 'Weekdays', 'Weekends'];
 export type Profile = Record<keyof typeof fields, string> & {
+  daily?: boolean;
+  format?: Format;
+  count?: number;
+  mode?: 'Everyday' | 'Driving' | 'Workout';
   topics: string[];
   language: string;
   minutes: number;
@@ -88,8 +92,12 @@ export function matchesPreference(item:DiscoveryItem,p:Profile){
   return !hits(p.blocked,publisher)&&(!hits(p.avoid,text)||!!hits(p.exceptions,text));
 }
 export function personalized(d: DiscoveryData, p: Profile) {
+  // Custom feeds have an account-specific storage ID, but preferences use their public label.
+  const feeds = d.feeds.map(feed => feed.category.startsWith('custom:')
+    ? { ...feed, items: feed.items.map(item => ({ ...item, category: feed.category })) }
+    : feed);
   const pool = lineup(
-    { ...d, interests: [...new Set([...p.topics, ...topics.map((t) => t.id)])], language: p.language },
+    { ...d, feeds, interests: [...new Set([...p.topics, ...topics.map((t) => t.id)])], language: p.language },
     150,
   );
   return pool

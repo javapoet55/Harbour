@@ -1,3 +1,4 @@
+import { validInterest, customLimit, isCustom } from '@/lib/custom-interests';
 import { z } from 'zod';
 import { discoveryLanguages, topics } from '@/lib/listen-discovery';
 import { routines, type Profile } from '@/lib/radio-plan';
@@ -6,15 +7,20 @@ const field = z.string().trim().max(240);
 export const lens = z.object({ role: field, level: field, style: field, focus: field }).strict();
 export const profile = lens
   .extend({
+    daily: z.boolean().optional(),
+    format: z.enum(['headline', 'brief', 'article']).optional(),
+    count: z.union([z.literal(3), z.literal(5), z.literal(8)]).optional(),
+    mode: z.enum(['Everyday', 'Driving', 'Workout']).optional(),
     sources: field,
     blocked: field,
     avoid: field,
     exceptions: field,
     regions: field,
     topics: z
-      .array(z.enum(topics.map((t) => t.id)))
+      .array(z.string().refine(validInterest))
       .min(1)
-      .max(topics.length)
+      .max(topics.length + customLimit)
+      .refine(ids => ids.filter(isCustom).length <= customLimit)
       .refine((ids) => new Set(ids).size === ids.length),
     language: z.enum(discoveryLanguages),
     minutes: z.number().int().min(0).max(60),

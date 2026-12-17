@@ -112,6 +112,21 @@ it('previews without persistence then saves only the signed-in profile and clear
     (await prisma.listenDiscoveryPreference.findUniqueOrThrow({ where: { userId: owner } })).radioProfile,
   ).toBeNull();
 });
+it('keeps a preferred Daily Mix separate from a named custom station', async () => {
+  const daily = { ...p, daily: true, minutes: 0, mode: 'Driving', topics: ['custom:Voice AI'] };
+  const station = { ...p, daily: false, mode: 'Workout', format: 'brief', count: 5 };
+  expect((await req({ action: 'save', profile: daily }, profileRoute)).status).toBe(200);
+  expect((await req({ action: 'saveStation', profile: station, name: 'Run' })).status).toBe(200);
+  try {
+    const stored = await prisma.listenDiscoveryPreference.findUniqueOrThrow({ where: { userId: owner } });
+    expect(JSON.parse(stored.radioProfile!)).toEqual(daily);
+    const { entries } = await (await req({ action: 'list' })).json();
+    expect(entries).toContainEqual({ kind: 'station', key: 'Run', profile: station });
+  } finally {
+    await req({ action: 'delete', kind: 'station', key: 'Run' });
+    await req({ action: 'clear' }, profileRoute);
+  }
+});
 it('rejects invalid profiles and malformed AI output', async () => {
   for (const diff of [{ topics: [] }, { topics: ['bad'] }, { time: '25:70' }, { minutes: 61 }, { limit: -1 }])
     expect((await req({ action: 'save', profile: { ...p, ...diff } }, profileRoute)).status).toBe(400);

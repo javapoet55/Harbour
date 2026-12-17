@@ -25,17 +25,12 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
   const studio = useStudio(data, send);
   const [locked, lock] = useState(data.dailyMix ?? []);
   const { profile, minutes, daily } = studio;
-  const { count, format: normal, edition, cursor } = preset ?? defaults;
-  const [chosen, choose] = useState<{ minutes: number; format: Format }>();
-  const format = minutes
-    ? chosen?.minutes === minutes
-      ? chosen.format
-      : minutes <= 2
-        ? 'headline'
-        : 'article'
-    : normal;
+  const { edition, cursor } = preset ?? defaults;
+  const count = studio.playback.count ?? profile?.count ?? preset?.count ?? defaults.count;
+  const format = studio.playback.format ?? (minutes === profile?.minutes ? profile.format : undefined)
+    ?? (minutes ? (minutes <= 2 ? 'headline' : 'article') : preset?.format ?? defaults.format);
   const ranked = profile ? personalized(data, profile) : undefined;
-  const [mode, setMode] = useState('Everyday');
+  const { mode, setMode } = studio;
   const [calendar, prioritize] = useState<string[]>([]);
   const [votes, vote] = useState(data.votes ?? []);
   const base = ranked
@@ -87,10 +82,8 @@ export function useRadio(data: DiscoveryData, reader: Reader, store: Store, send
     void store.setItem(key, JSON.stringify(value)).catch(() => {});
   }
   function tune(n: number, f: Format) {
-    if (minutes) {
-      choose({ minutes, format: f });
-      return;
-    }
+    studio.tune({ count: n, format: f });
+    if (minutes) return;
     if (n !== count || f !== format) save({ ...defaults, count: n, format: f });
   }
   function play(index = finished ? 0 : offset) {
