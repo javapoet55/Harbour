@@ -4,7 +4,9 @@ export const model='gpt-5.4-mini';
 export function requestFor(topic:typeof topics[number],day:string) {
   const priority = topic.id === 'business' || topic.id === 'markets'
     ? 'Search Bloomberg (bloomberg.com), Financial Times (ft.com) and The New York Times (nytimes.com) for fresh reporting on this topic. Include a direct, dated article from each when available alongside other publishers and podcasts. Skip sponsored content and duplicate stories. Never substitute stale or unrelated results.'
-    : 'Prioritize original podcast episodes, then official YouTube videos, then articles from reputable publishers.';
+    : topic.id === 'world' || topic.id === 'tech'
+      ? 'Search Google News (news.google.com) and CNN World (cnn.com/world) for the latest '+(topic.id === 'tech' ? 'technology developments, including international technology reporting' : 'world news')+'. Include fresh relevant articles from both when available alongside other sources. Prefer the original publisher URL when cited and allowed. Otherwise use a cited single-story Google News link and name the actual publisher. Skip section, topic, search and live index pages. Avoid duplicate coverage.'
+      : 'Prioritize original podcast episodes, then official YouTube videos, then articles from reputable publishers.';
   return {model,store:false,max_tool_calls:2,max_output_tokens:5200,reasoning:{effort:'low'},
     tools:[{type:'web_search',filters:{allowed_domains:topic.domains}}],tool_choice:'required',
     include:['web_search_call.action.sources'],
