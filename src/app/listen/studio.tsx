@@ -253,9 +253,10 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
           {s.error && <p role="alert">{s.error}</p>}
         </div>
       )}
+      {!s.daily && <>
       <strong className="air-row">
         <Clock3 size={17} />{' '}
-        {s.daily ? 'Custom playlists use device voice. Choose a length to switch.' : 'How much time do you have?'}
+        Playlist length · Device voice
       </strong>
       <div className="air-row mix-time">
         {lengths.map((n) => (
@@ -305,6 +306,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
           </p>
         </div>
       )}
+      </>}
     </div>
   );
 }

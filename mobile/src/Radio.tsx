@@ -35,7 +35,8 @@ function Action({
 }
 export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader: Reader; tune: () => void }) {
   const s = useRadio(data, reader, Storage, send),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(false),
+    [settings, configure] = useState(false);
   const lang = s.studio.profile?.language ?? data.language;
   if (reader.station) return null;
   return (
@@ -70,7 +71,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
       <Text style={css.light}>
         {s.items.length
           ? s.studio.daily
-            ? 'Two AI hosts · American English · Up to 10 min'
+            ? 'Two AI hosts · Up to 10 min' + (s.mode === 'Everyday' ? '' : ' · '+s.mode)
             : s.items.length +
               (s.items.length === 1 ? ' story' : ' stories') +
               ' · ' +
@@ -83,17 +84,22 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         {!!s.items.length && (
           <Action selected disabled={!s.ready} title={'▶  ' + s.label} press={() => s.play()} />
         )}
-        <Action title="Interests" press={tune} />
+        <Pressable accessibilityRole="button" accessibilityState={{expanded:settings}} style={css.button} onPress={()=>configure(!settings)}>
+          <Text style={css.white}>{settings?'Done':'Customize'}</Text>
+        </Pressable>
+        {!s.items.length && <Action title="Interests" press={tune} />}
       </View>
+      {s.studio.daily && !!s.items.length && <Text style={[css.light,{fontSize:12,lineHeight:17}]}>New mixes use voice minutes and send story text and preferences to OpenAI. Replays use saved audio.</Text>}
+      {settings && <View style={{gap:12}}>
       <View style={css.row}>
+        <Action title="Interests" press={tune} />
         <Action title="Daily Mix" selected={s.studio.daily} press={() => s.studio.setDaily(true)} />
         <Action title="Custom playlist" selected={!s.studio.daily} press={() => s.studio.setDaily(false)} />
       </View>
       {s.studio.daily && (
         <Text style={css.light}>
-          Coral and Ash host one morning briefing per day. Play sends story text and listening preferences to
-          OpenAI and uses voice minutes. Replays use saved audio.{' '}
-          {s.locked && ' Today’s lineup is set. Changes apply tomorrow or in a custom playlist.'}
+          Coral and Ash host one daily briefing in American English.
+            {s.locked && ' Today’s lineup is set. Changes apply tomorrow or in a custom playlist.'}
         </Text>
       )}
       <StudioPanel s={s.studio} summary={s.summary} matched={s.matched} />
@@ -123,6 +129,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
           )}
         </>
       )}
+      </View>}
       {!!s.items.length && (
         <>
           <Pressable
@@ -132,7 +139,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
             style={{ paddingVertical: 12 }}
           >
             <Text style={css.brand}>
-              {s.finished ? 'Edition complete' : s.offset ? 'Resume' : 'First up'} · {s.day} {open ? '−' : '+'}
+              {s.finished ? 'Edition complete' : s.offset ? 'Resume' : 'First up'} · {s.items.length} {s.items.length === 1 ? 'story' : 'stories'} {open ? '−' : '+'}
             </Text>
           </Pressable>
           {s.items.map((item, i) =>
