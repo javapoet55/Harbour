@@ -40,17 +40,21 @@ const specialist:Partial<Record<Topic['id'],string[]>>={
 export function eligibleSupplement(item:DiscoveryItem){
   if(!item.sourceDomain)return true;
   const category=item.category as Topic['id'];
-  if(/^(?:help|community|support|forum|forums|academy|store|marketplace|jobs|careers|markets)\./i.test(item.sourceDomain) ||
+  if(/^(?:help|community|support|forum|forums|academy|store|marketplace|jobs|careers|markets|brandstories|sponsored|advertorial|partners|advertising)\./i.test(item.sourceDomain) ||
     /help center|developer community|community forum|^OpenAI Academy$/i.test(item.publisher))return false;
   if(/^(?:platform|developers|docs|status)\./i.test(item.sourceDomain)||/^(?:OpenAI Platform|ChatGPT) .{0,50}settings$/i.test(item.title))return false;
   if(item.title.length<16 || /^[^\p{L}\p{N}]*-/u.test(item.title) ||
     /(?:latest news today|news headlines|home page|paper page -|company profile|game log|scores & fixtures|^marketwatch: stock market news|\/R E P E A T|· discussions| archives$|^director - |^breaking news today|^.{1,45} - custom ai models)/i.test(item.title))return false;
   if(category==='india'&&!/\b(india[n]?|delhi|lok sabha|rajya sabha|modi|bjp|gandhi|kerala|karnataka|maharashtra|tamil nadu|bengal|punjab|gujarat|uttar pradesh|rajasthan|bihar|telangana|assam)\b/i.test(item.title))return false;
   if(category==='leadership'&&/\b(asset|investment|capital|wealth|portfolio|fund) management\b/i.test(item.title))return false;
+  // A publisher landing page can carry today's crawl date and topical words.
+  if(/\|\s*(?:breaking|latest) (?:international |world |business )?news\b|^(?:ownership and editorial independence|editorial guidelines|about us|our editorial policies|privacy policy|terms of use|contact us)$/i.test(item.title))return false;
+  if(item.sourceDomain==='huggingface.co'&&/(?:[-–—·|]\s*(?:datasets?|models?|spaces?|discussions|files and versions)|a hugging face space)$/i.test(item.title))return false;
   // Private RSS items are matched against the label at ingestion, before the
   // query is discarded from the shared runs table.
   if(item.category.startsWith('custom:'))return true;
-  return specialist[category]?.includes(item.sourceDomain)||signals[category]?.test(item.title)===true;
+  const title=category==='business'?item.title.replace(/\bWest Bank\b/gi,''):item.title;
+  return specialist[category]?.includes(item.sourceDomain)||signals[category]?.test(title)===true;
 }
 
 function plain(text:string){

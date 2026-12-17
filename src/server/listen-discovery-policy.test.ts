@@ -381,6 +381,17 @@ it('rejects unrelated AWS announcements, community pages and source indexes in A
   expect(parseSupplement(xml,topics[0],now).map(i=>i.sourceDomain)).toEqual(['theverge.com']);
 });
 
+it.each([
+  ['ai','huggingface.co','AI research hub – Datasets'],
+  ['world','reuters.com','Reuters | Breaking International News & Views'],
+  ['education','chronicle.com','Ownership and Editorial Independence'],
+  ['tech','brandstories.cnn.com','Global Challenges, Tech Solutions'],
+  ['business','apnews.com','Approval for more homes in the West Bank'],
+])('excludes irrelevant RSS results from %s even on approved domains',(category,domain,title)=>{
+  const xml=rss(domain,1).replace('AI industry update1 report1',title);
+  expect(parseSupplement(xml,topics.find(t=>t.id===category)!,now)).toEqual([]);
+});
+
 it('preserves the current edition and respects RSS throttling across categories', async()=>{
   vi.useFakeTimers({toFake:['Date']});
   try{
