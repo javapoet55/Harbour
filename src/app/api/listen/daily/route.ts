@@ -1,4 +1,4 @@
-import { RecordingBusy } from '@/server/listen-shared';
+import { RecordingBusy, acquireRecording } from '@/server/listen-shared';
 import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -153,7 +153,7 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
         ? 'exhausted' : 'busy');
     }
     try {
-      const clip = await produce(JSON.parse(current.details), a.index, rows.length, a.lens, lease, pick);
+      const clip = await produce(JSON.parse(current.details), a.index, rows.length, a.lens, lease, pick, acquireRecording);
       await recordVoiceUsage(
         userId,
         user.timeZone,

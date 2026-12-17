@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { topics } from '@/lib/listen-discovery';
-import { acquireRecording } from './listen-shared';
+import type { acquireRecording } from './listen-shared';
 import { blockedInput } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { observedFetch } from './health/telemetry';
@@ -62,6 +62,7 @@ export async function produce(
   lens: Lens | undefined,
   id: string,
   standalone = false,
+  reuse?: typeof acquireRecording,
 ) {
   const article = await dailySource(item).catch(() => null);
   if (
@@ -71,13 +72,13 @@ export async function produce(
   )
     throw Error('Restricted story');
   const charge={feature:standalone?'Daily Pick':'Daily Mix',category:item.category};
-  if(!lens && topics.some(t=>t.id===item.category)){
+  if(reuse && !lens && topics.some(t=>t.id===item.category)){
     const key=createHash('sha256').update(JSON.stringify([
       'coral-ash-v1',new Date().toISOString().slice(0,10),item.id,item.url,item.title,item.publisher,
       article?.text.slice(0,14000),standalone,slot===0,slot===count-1,
       process.env.OPENAI_LISTEN_MODEL,process.env.OPENAI_LISTEN_TTS_MODEL,
     ])).digest('hex');
-    const cached=await acquireRecording(id,key);
+    const cached=await reuse(id,key);
     if(cached)return cached;
   }
   const cyber = /\b(?:cyber[a-z]*|data breach|ransomware|malware)\b/i.test(item.title);
