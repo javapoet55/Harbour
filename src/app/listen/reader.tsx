@@ -1,7 +1,7 @@
 'use client';
 import {StoryActions} from '@/lib/radio-actions';
 import type {Lens} from '@/lib/radio-plan';
-import {Pause,Play} from 'lucide-react';
+import {Pause,Play,X,Sparkles} from 'lucide-react';
 import {RadioHeader,RadioNav} from './radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
 import { endpoint,language,rates,splitText,type Reader,type Mode,type DailyRequest,type Source } from '@/lib/use-reader';
@@ -84,8 +84,9 @@ function Narrator({reader}:{reader:Reader}){
       </select><button id="nr-preview" onClick={preview}>Preview</button></>}
   </div>;
   return <>
+    {reader.station?.mode==='Playlist'&&<input type="range" aria-label="Reading position" min={0} max={Math.max(0,chunks.length-1)} value={at} onChange={e=>seek(Number(e.target.value))}/>}
     {reader.station&&<RadioNav reader={reader}>{pause}</RadioNav>}
-    {(!reader.station||chunks.length>1)&&<div className="nr-actions">
+    {reader.station?.mode!=='Playlist'&&(!reader.station||chunks.length>1)&&<div className="nr-actions">
       <button disabled={!at} onClick={()=>seek(at-1)}>Back</button>
       {!reader.station&&pause}
       <button disabled={at===chunks.length-1} onClick={()=>seek(at+1)}>Forward</button>
@@ -99,21 +100,34 @@ function Narrator({reader}:{reader:Reader}){
 }
 export function ReaderPanel({reader:r}:{reader:Reader}){
   const panel=useRef<HTMLDivElement>(null);
-  useEffect(()=>{if(r.active)panel.current?.querySelector("section")?.scrollIntoView({block:'start'});},[r.active]);
-  return <div ref={panel}>
+  const open=!!r.active;
+  useEffect(()=>{if(open)panel.current?.querySelector("section")?.scrollIntoView({block:'nearest'});},[open]);
+  const playlist=r.station?.mode==='Playlist';
+  const extras=r.active&&<>
+    {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
+    <div className="nr-actions">
+      <a href={r.active.item.url} target="_blank" rel="noopener noreferrer">Original article ↗</a>
+      {!r.station&&!!r.queue.length&&<button onClick={r.next}>Next article</button>}
+      {!r.station&&<button onClick={r.close}>Close</button>}
+    </div>
+  </>;
+  return <div ref={panel} className={playlist?'pick-player':undefined}>
     {(r.active||r.queue.length>0)&&<section className={r.station?"nr-player air-player air-"+r.station.mode:"nr-player"}>
-      {r.station&&<RadioHeader reader={r}/>}
+      {playlist?<div className="air-row"><small>NOW PLAYING</small><button aria-label="Close player" onClick={r.close}><X/></button></div>:r.station&&<RadioHeader reader={r}/>}
+      {playlist&&<svg className="pick-wave" aria-hidden="true" viewBox="0 0 320 90">
+        {Array.from({length:24},(_,i)=><path key={i} d={`M0 45 Q32 ${i*3} 65 45 T130 45 T195 45 T260 45 T325 45`} fill="none" stroke={i<12?'#99ffe3':'#c6a1ff'} opacity=".65"/>)}
+      </svg>}
+      {playlist&&r.notice&&<p role="status">{r.notice}</p>}
       {r.active&&<>
         <small>{r.answer?'AI ANSWER':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
         {r.explore?null:r.error?<p role="alert">{r.error} {r.station?.daily&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}
-        {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
-        <div className="nr-actions">
-          <a href={r.active.item.url} target="_blank" rel="noopener noreferrer">Original article ↗</a>
-          {!r.station&&!!r.queue.length&&<button onClick={r.next}>Next article</button>}
-          {!r.station&&<button onClick={r.close}>Close</button>}
-        </div>
+        {playlist&&<details><summary><Sparkles size={16}/> AI Quick Brief</summary>
+          <p>This sends article text to OpenAI for summarization and leaves the playlist.</p>
+          <button onClick={()=>r.start(r.active!.item,'brief')}>Start brief</button>
+        </details>}
+        {playlist?<details><summary>More story actions</summary>{extras}</details>:extras}
       </>}
       {!r.station&&!!r.queue.length&&<details><summary>Up next · {r.queue.length}</summary>
         {r.queue.map(i=><div key={i.id} className="nr-actions"><button onClick={()=>r.start(i,'article')}>{i.title}</button><button onClick={()=>r.toggle(i)}>Remove</button></div>)}

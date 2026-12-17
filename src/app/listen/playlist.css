@@ -1,0 +1,320 @@
+.nd-panel-list,
+.picks-heading {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.picks-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  container-type: inline-size;
+}
+.picks-layout > div:empty {
+  display: none;
+}
+.nl .nd.picks {
+  display: contents;
+}
+.picks-heading {
+  grid-column: 1/-1;
+}
+.picks-heading > * {
+  min-width: 0;
+}
+.nl .picks .nd-top h2 {
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -0.04em;
+}
+.nl .picks .nd-top :is(select, button) {
+  background: transparent;
+  color: inherit;
+  border: 1px solid #968dc577;
+  padding-inline: 11px;
+  max-width: 100%;
+}
+.picks option {
+  background: Canvas;
+  color: CanvasText;
+}
+.nl .picks .nd-filters {
+  flex-wrap: nowrap;
+  overflow: auto;
+  padding: 4px;
+  gap: clamp(0px, 1vw, 14px);
+}
+.nl .picks .nd-filters button {
+  white-space: nowrap;
+  padding-inline: 7px;
+}
+.picks-body {
+  min-width: 0;
+}
+.pick-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+.pick-tools details {
+  margin-left: auto;
+  max-width: 100%;
+}
+.pick-tools summary {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.nl .nd .pick-all {
+  background: #95f6db;
+  color: #102b38;
+  border-radius: 30px;
+  padding-inline: 20px;
+  font-weight: 750;
+}
+.picks-body ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.picks-body li {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #9988bb52;
+  padding: 10px 0;
+}
+.picks-body li:is(:hover, :focus-within, [aria-current]) {
+  background: #8760e51a;
+  border-radius: 16px;
+}
+.picks-body li[aria-current] {
+  background: #8862ef32;
+}
+.nl .picks :is(button.pick-story, a.pick-story) {
+  display: grid;
+  grid-template-columns: 26px 64px minmax(0, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  padding: 10px 6px;
+  white-space: normal;
+}
+.pick-thumb {
+  display: block;
+  aspect-ratio: 1;
+  width: 100%;
+  background: url('/listen-topics.webp') center/400% 400%;
+  border-radius: 12px;
+}
+.pick-copy {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.pick-copy strong {
+  font-size: clamp(16px, 1.65vw, 20px);
+  letter-spacing: -0.02em;
+}
+.pick-copy small,
+.pick-tools {
+  font-weight: 500;
+  color: #62587d;
+  font-size: 13px;
+}
+.pick-num {
+  text-align: center;
+}
+.pick-num svg {
+  color: #573abc;
+}
+.nl .picks button.pick-save,
+.pick-options summary {
+  color: inherit;
+  display: grid;
+  place-items: center;
+  background: none;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+  padding: 0;
+  list-style: none;
+}
+.pick-options summary::-webkit-details-marker {
+  display: none;
+}
+.pick-options {
+  position: relative;
+}
+.pick-options > div {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: 100%;
+  width: min(245px, 78vw);
+  padding: 14px;
+  box-shadow: 0 12px 40px #0004;
+  background: #241d42;
+  color: white;
+  display: grid;
+  gap: 8px;
+  border-radius: 16px;
+}
+.pick-options small {
+  line-height: 1.4;
+}
+.pick-player {
+  min-width: 0;
+  grid-row: 2;
+}
+.nl .pick-player .air-player {
+  padding: 18px;
+  gap: 9px;
+  overflow-wrap: anywhere;
+  background: radial-gradient(ellipse at 90% 5%, #39205b, transparent 65%), #191334;
+  border: 1px solid #51406e;
+}
+.nl .pick-player .air-player h2 {
+  font-size: 21px;
+}
+.nl .pick-player .air-row small {
+  color: #cbaaff;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+.nl .pick-player .air-row button {
+  background: none;
+  min-height: 40px;
+  padding: 6px;
+}
+.pick-player .pick-wave {
+  width: 100%;
+  max-height: 108px;
+}
+.pick-player input[type='range'] {
+  width: 100%;
+  accent-color: #9df8e0;
+}
+.nl .pick-player .air-player .air-transport {
+  gap: 16px;
+}
+.nl .pick-player .air-player .air-transport .air-pause {
+  width: 68px;
+  height: 68px;
+  min-width: 68px;
+}
+.nl .pick-player .air-player :is(button, a, select) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pick-player summary svg {
+  display: inline;
+}
+@media (prefers-color-scheme: dark) {
+  .picks-layout {
+    background: #100f24;
+    color: #f8f6ff;
+    padding: 16px;
+    border-radius: 20px;
+  }
+  .pick-copy small,
+  .pick-tools {
+    color: #cec8ea;
+  }
+  .pick-num svg,
+  .pick-save[aria-pressed='true'] {
+    color: #91f7df;
+  }
+}
+@container (min-width:820px) {
+  .picks-layout:has(> .pick-player) .picks-heading {
+    grid-column: 1 / span 2;
+  }
+  .picks-layout:has(> .pick-player) .picks-body {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .pick-player {
+    grid-column: 2;
+    width: clamp(320px, 35cqw, 390px);
+    position: sticky;
+    top: 14px;
+    max-height: calc(100dvh - 28px);
+    overflow: auto;
+    border-radius: 22px;
+  }
+}
+@container (max-width:560px) {
+  .nl .picks .nd-top > div {
+    flex-basis: 100%;
+  }
+  .nl .picks .nd-top select {
+    flex: 1;
+    min-width: 0;
+  }
+  .nl .picks :is(button.pick-story, a.pick-story) {
+    grid-template-columns: 46px minmax(0, 1fr);
+    gap: 9px;
+    padding-inline: 0;
+  }
+  .pick-num {
+    display: none;
+  }
+  .picks-body li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .pick-story {
+    grid-row: span 2;
+  }
+  .pick-player .pick-wave {
+    display: none;
+  }
+}
+.nl .pick-tools summary,
+.nl .pick-options summary {
+  color: inherit;
+  padding: 0;
+}
+.nl .pick-tools summary {
+  line-height: 44px;
+}
+.nl .pick-player .air-player summary {
+  min-height: 36px;
+  padding: 6px 0;
+}
+.pick-player .air-player .air-next {
+  margin: 0;
+}
+.picks-heading .nd-panel {
+  min-width: 0;
+}
+.picks-heading .nd-panel select {
+  max-width: 100%;
+}
+.nl .picks .pick-options[open] summary {
+  background: #8663e733;
+  border-radius: 50%;
+}
+@container (max-width:560px) {
+  .nl .pick-player .air-player {
+    gap: 4px;
+    padding: 12px;
+  }
+  .nl .pick-player .air-player .air-transport {
+    margin-block: 4px;
+  }
+  .nl .pick-player .air-player h2 {
+    font-size: 18px;
+  }
+  .pick-options > div {
+    max-height: 55dvh;
+    overflow: auto;
+  }
+}

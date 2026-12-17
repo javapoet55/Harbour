@@ -31,7 +31,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
     [open, setOpen] = useState(false),
     [settings, configure] = useState(false);
   const lang = s.studio.profile?.language ?? data.language;
-  if (reader.station) return null;
+  if (reader.station && reader.station.mode !== 'Playlist') return null;
   return (
     <section className="air air-compact" aria-label="My AI Radio">
       <div className="air-hero">
@@ -187,7 +187,7 @@ export function RadioNav({ reader: r, children }: { reader: Reader; children?: R
       {s.items[s.index + 1] && <p className="air-next">Up next · {s.items[s.index + 1].title}</p>}
       {s.mode !== 'Driving' && (
         <details>
-          <summary>Station lineup · {s.items.length}</summary>
+          <summary>{s.mode === 'Playlist' ? 'Playlist' : 'Station lineup'} · {s.items.length}</summary>
           {s.items.map((v, i) => (
             <button
               key={v.id}

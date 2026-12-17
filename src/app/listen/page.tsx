@@ -24,6 +24,7 @@ import {
 import { Authed } from '@/components/authed';
 import { formats, languages, pdfLimit, podcastLimit, type Episode } from '@/lib/listen';
 import './listen.css';
+import './playlist.css';
 import { ReaderPanel, loadReading } from './reader';
 import { useReader } from '@/lib/use-reader';
 import { Discovery } from './discovery';
@@ -420,8 +421,10 @@ export default function Listen() {
         <nav className="nd-tabs" aria-label="Listen">
           {listenTabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
         </nav>
-        <ReaderPanel reader={reader}/>
-        {tab==='Discover' && <Discovery reader={reader}/>}
+        <div className={tab==='Discover' ? 'picks-layout' : undefined}>
+          <ReaderPanel reader={reader}/>
+          {tab==='Discover' && <Discovery reader={reader}/>}
+        </div>
         {tab==='Create' && <div className="nl-hero">
           <Wave />
           <div>
