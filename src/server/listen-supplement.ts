@@ -37,8 +37,12 @@ const specialist:Partial<Record<Topic['id'],string[]>>={
   health:['who.int','nih.gov','health.harvard.edu','medicalnewstoday.com','healthline.com','statnews.com','medscape.com','mayoclinic.org','everydayhealth.com'],
   world:['france24.com','aljazeera.com','dw.com','euronews.com'],
 };
+// Google News hides the publisher path. Only direct, cited links can
+// distinguish these publishers' blogs from marketplaces and model hubs.
+const directOnly = (host:string) => /(^|\.)(aws\.amazon\.com|huggingface\.co)$/.test(host);
 export function eligibleSupplement(item:DiscoveryItem){
   if(!item.sourceDomain)return true;
+  if(directOnly(item.sourceDomain))return false;
   const category=item.category as Topic['id'];
   if(/^(?:help|community|support|forum|forums|academy|store|marketplace|jobs|careers|markets|brandstories|sponsored|advertorial|partners|advertising)\./i.test(item.sourceDomain) ||
     /help center|developer community|community forum|^OpenAI Academy$/i.test(item.publisher))return false;
@@ -49,7 +53,6 @@ export function eligibleSupplement(item:DiscoveryItem){
   if(category==='leadership'&&/\b(asset|investment|capital|wealth|portfolio|fund) management\b/i.test(item.title))return false;
   // A publisher landing page can carry today's crawl date and topical words.
   if(/\|\s*(?:breaking|latest) (?:international |world |business )?news\b|^(?:ownership and editorial independence|editorial guidelines|about us|our editorial policies|privacy policy|terms of use|contact us)$/i.test(item.title))return false;
-  if(item.sourceDomain==='huggingface.co'&&/(?:[-–—·|]\s*(?:datasets?|models?|spaces?|discussions|files and versions)|a hugging face space)$/i.test(item.title))return false;
   // Private RSS items are matched against the label at ingestion, before the
   // query is discarded from the shared runs table.
   if(item.category.startsWith('custom:'))return true;
@@ -123,7 +126,7 @@ export const rssPaused=()=>Date.now()<resumeAt;
 
 export async function supplement(topic:SearchTopic,items:DiscoveryItem[],now:Date){
   if(rssPaused())return items;
-  const domains=topic.domains.filter(d=>!['news.google.com','youtube.com','open.spotify.com','podcasts.apple.com'].includes(d));
+  const domains=topic.domains.filter(d=>!directOnly(d)&&!['news.google.com','youtube.com','open.spotify.com','podcasts.apple.com'].includes(d));
   // Large OR queries lose outlets to the 100-result RSS limit. Keep each
   // group small, with one shared deadline and no publisher URL fetches.
   const groups:string[][]=[];
