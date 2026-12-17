@@ -10,6 +10,8 @@ import { endpoint,language,rates,splitText,type Reader,type Mode,type RecordingR
 export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:RecordingRequest):Promise<Source>{
   const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(daily??{id,mode,lens})});
   const body=await res.json();
+  if(daily && 'ids' in daily && ((res.status===409 && ['busy','exhausted'].includes(body.fallback)) ||
+    (res.status===502 && body.fallback==='failed'))) return body;
   if(!res.ok)throw Error(body.error||'Could not load article.');
   return body;
 }
@@ -127,7 +129,7 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
       </svg>}
       {playlist&&r.notice&&<p role="status">{r.notice}</p>}
       {r.active&&<>
-        <small>{r.answer?'AI ANSWER':playlist?'OPENAI VOICES · CORAL + ASH':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':playlist?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
         {r.explore?null:r.error?<p role="alert">{r.error} {(playlist||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?playlist?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{playlist||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}

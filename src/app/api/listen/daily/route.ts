@@ -6,6 +6,7 @@ import { healthRoute } from '@/server/health/telemetry';
 import { requireUser } from '@/server/auth';
 import { quotaDay } from '@/server/ai-quota';
 import { voiceAllowanceResponse, recordVoiceUsage } from '@/server/voice/usage';
+import { headline } from '@/lib/listen-radio';
 import { catalog } from '@/lib/listen-discovery';
 import { discoveryData } from '@/server/listen-discovery';
 import { previousDay } from '@/server/listen-discovery-policy';
@@ -124,8 +125,32 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       where: { ...key, transcript: null, attempts: { lt: 3 }, OR: [{ until: null }, { until: { lt: now } }] },
       data: { lease, until: new Date(+now + 130000), attempts: { increment: 1 } },
     });
-    if (!claim.count)
-      return reply({ error: 'This segment is busy or has reached its retry limit. Try another story.' }, 409);
+    // Preserve the error status for older clients. Only offer local speech for
+    // this account's locked mix, never for access, policy or lineup errors.
+    function unavailable(reason: 'busy' | 'exhausted' | 'failed') {
+      const error = {
+        busy: 'This recording is still being prepared.',
+        exhausted: 'This recording is unavailable for today.',
+        failed: 'Could not record this conversation.',
+      }[reason];
+      const item = JSON.parse(current.details);
+      const fallback = !pick && item.id === current.story && !item.aiRestricted &&
+        item.category !== 'india' && !blockedInput([item.title, item.publisher])
+        ? { owner: userId, text: headline(item), fallback: reason }
+        : undefined;
+      return reply({ error, ...fallback }, reason === 'failed' ? 502 : 409);
+    }
+    if (!claim.count) {
+      // A concurrent request may have finished since the initial lineup read.
+      const latest = await db.findFirst({
+        where: { ...key, story: current.story },
+        select: { transcript: true, until: true, attempts: true },
+      });
+      if (!latest) return reply({ error: 'Refresh your mix.' }, 409);
+      if (latest.transcript) return result(latest.transcript);
+      return unavailable(latest.attempts >= 3 && (!latest.until || latest.until <= new Date())
+        ? 'exhausted' : 'busy');
+    }
     try {
       const clip = await produce(JSON.parse(current.details), a.index, rows.length, a.lens, lease, pick);
       await recordVoiceUsage(
@@ -143,7 +168,7 @@ export const POST = healthRoute('POST /api/listen/daily', async (req: Request) =
       return result(clip.transcript);
     } catch {
       await db.updateMany({ where: { ...key, lease }, data: { lease: null, until: null } });
-      return reply({ error: 'Could not record this conversation. Retry or skip to the next story.' }, 502);
+      return unavailable('failed');
     }
   } catch (e) {
     return jsonError(e);
