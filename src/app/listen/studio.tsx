@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Clock3, Sparkles, X } from 'lucide-react';
+import { isCustom, labelOf } from '@/lib/custom-interests';
 import { topics, discoveryLanguages } from '@/lib/listen-discovery';
 import { lengths, examples, fields, fieldKeys, routines, profilePath, schedule } from '@/lib/radio-plan';
 import type { Studio } from '@/lib/use-studio';
@@ -89,15 +90,15 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
     valid = Number.isInteger(custom) && custom > 0 && custom <= 60;
   return (
     <div className="mix-setup">
-      <button className="mix-builder" onClick={s.edit}>
+      <button className="mix-builder" disabled={s.busy} onClick={s.opened ? () => s.open(false) : s.edit}>
         <Sparkles size={18} />
-        {s.profile ? 'Edit listening profile' : 'Tell NexDo what you want to hear'}
+        {s.opened ? 'Close editor' : s.profile ? 'Edit listening profile' : 'Tell NexDo what you want to hear'}
       </button>
       {s.profile && (
         <div className="mix-active">
           <strong>
             {s.once ? 'Just this time' : 'My profile'} ·{' '}
-            {s.profile.focus || s.profile.topics.map((id) => topics.find((t) => t.id === id)?.label).join(', ')}
+            {s.profile.focus || s.profile.topics.map((id) => isCustom(id) ? labelOf(id) : topics.find((t) => t.id === id)?.label).join(', ')}
           </strong>
           <p>
             {[
@@ -137,7 +138,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
             onChange={(e) => s.write(e.target.value)}
           />
           <p>
-            Dictation uses your browser’s speech service. Preview sends your request and draft to OpenAI. Only
+            Dictation uses your browser’s speech service. Preview and Save send typed instructions and your draft to OpenAI. Only
             saved settings persist across devices.
           </p>
           <div className="air-row">
@@ -227,11 +228,8 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
                 routine, then add a recurring reminder if you want a notification.
               </p>
               <div className="air-row">
-                <button className="nd-primary" disabled={!s.valid} onClick={() => s.apply(p)}>
+                <button className="nd-primary" disabled={!s.valid || !!s.prompt.trim()} onClick={() => s.apply({ ...p, mode: s.mode, daily: s.daily && !p.minutes })}>
                   Use once
-                </button>
-                <button disabled={!s.valid} onClick={() => s.submit('save')}>
-                  Save daily profile
                 </button>
                 {s.saved && (
                   <button
@@ -250,7 +248,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
               Select a topic, check the time and use whole numbers up to 60 minutes and 30 stories.
             </p>
           )}
-          {s.error && <p role="alert">{s.error}</p>}
+
         </div>
       )}
       {!s.daily && <>

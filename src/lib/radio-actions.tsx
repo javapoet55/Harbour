@@ -28,6 +28,7 @@ function useRequest() {
 }
 export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
   const [expanded, expand] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [view, select] = useState(''),
     [entries, list] = useState<Saved[]>([]),
     [name, rename] = useState(''),
@@ -76,12 +77,29 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
       }),
     );
   }
-  const routine = s.studio.saved;
+  const studio = s.studio;
+  const routine = studio.saved;
+  const options = { format: s.format, count: s.count };
+  const saving = busy || studio.busy;
+  const disabled = saving || (studio.opened && !studio.valid);
+  function saveStation() {
+    const key = name.trim();
+    if (!key || disabled) return;
+    void studio.submit('save', async (profile) => {
+      const { entries } = await post<{ entries: Saved[] }>({ action: 'list' });
+      if (entries.some(e => e.kind === 'station' && e.key === key) && !confirm('Replace this station?')) return '';
+      await post({ action: 'saveStation', name: key, profile });
+      list([{ kind: 'station', key, profile }, ...entries.filter(e => e.kind !== 'station' || e.key !== key)]);
+      rename('');
+      setNaming(false);
+      return key;
+    }, options);
+  }
   return (
     <>
       <Row>
-        {['Everyday', 'Driving', 'Workout'].map((mode) => (
-          <Action title={mode} active={mode === s.mode} press={() => s.setMode(mode)} key={mode} />
+        {(['Everyday', 'Driving', 'Workout'] as const).map((mode) => (
+          <Action title={mode} disabled={saving} active={mode === s.mode} press={() => s.setMode(mode)} key={mode} />
         ))}
       </Row>
       {s.mode !== 'Everyday' && (
@@ -91,6 +109,24 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
             : 'Continuous playback with large skip controls and a compact lineup.'}
         </Label>
       )}
+      <Row>
+        <button className="nd-primary" disabled={disabled} onClick={() => studio.submit('save', undefined, options)}>
+          {studio.busy ? 'Working…' : studio.daily && !(studio.opened && studio.draft.minutes) ? 'Save Daily Mix' : 'Save playlist preferences'}
+        </button>
+        <button disabled={saving} aria-expanded={naming} onClick={() => setNaming(!naming)}>
+          {naming ? 'Cancel' : 'Save as station'}
+        </button>
+        <Action title="My stations" disabled={saving} active={view === 'My stations'} press={() => toggle('My stations')} />
+      </Row>
+      {naming && <Panel>
+        <label>Station name
+          <input style={{ minWidth: 0, padding: 10, borderRadius: 10, border: '1px solid #c9bfef', fontSize: 16 }} disabled={saving} maxLength={80} value={name} onChange={e => rename(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveStation(); } }} />
+        </label>
+        <button className="nd-primary" disabled={disabled || !name.trim()} onClick={saveStation}>Save station</button>
+      </Panel>}
+      {studio.error && <p role="alert">{studio.error}</p>}
+      {studio.notice && <p role="status">{studio.notice}</p>}
       <Action
         title={expanded ? 'Close station tools' : 'Station tools · Vault, calendar & more'}
         active={expanded}
@@ -102,7 +138,7 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
       />
       {expanded && (
         <Row>
-          {['My stations', 'Since yesterday', 'Calendar', 'Knowledge Vault', 'Feedback'].map((tab) => (
+          {['Since yesterday', 'Calendar', 'Knowledge Vault', 'Feedback'].map((tab) => (
             <Action title={tab} key={tab} active={view === tab} press={() => toggle(tab)} />
           ))}
         </Row>
@@ -132,23 +168,6 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
         <Panel>
           {view === 'My stations' && (
             <>
-              <Entry title="Name this mix" value={name} set={rename} limit={80} />
-              <Action
-                title="Save station"
-                disabled={busy || !name.trim()}
-                press={() => {
-                  const save = () =>
-                    run(async () => {
-                      await post({ action: 'saveStation', name: name.trim(), profile: s.current });
-                      rename('');
-                      await load();
-                      return 'Saved. Select a station to use it for this session.';
-                    });
-                  if (entries.some((e) => e.kind === 'station' && e.key === name.trim()))
-                    approve('Replace this station?', save);
-                  else void save();
-                }}
-              />
               <Label>
                 Sharing includes topics, focus, preferred sources, duration, story limit and language. Check your
                 focus for private information.
