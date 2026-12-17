@@ -1,3 +1,4 @@
+import { customLimit, isCustom, validInterest } from '@/lib/custom-interests';
 import { quotaDay } from '@/server/ai-quota';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
@@ -17,8 +18,8 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
     return reply({...await discoveryData(id,true),owner:id,dailyMix:clips.map(row=>JSON.parse(row.details)),votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
 });
 const action=z.union([
-  z.object({action:z.literal('refresh'),category:z.string().refine(v=>topics.some(t=>t.id===v))}),
-  z.object({action:z.literal('preferences'),interests:z.array(z.string().refine(v=>topics.some(t=>t.id===v))).min(1).max(topics.length),language:z.enum(discoveryLanguages)}),
+  z.object({action:z.literal('refresh'),category:z.string().refine(validInterest)}),
+  z.object({action:z.literal('preferences'),interests:z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit),customEditor:z.boolean().optional(),language:z.enum(discoveryLanguages)}),
   z.object({action:z.enum(['save','remove','launch']),id:z.string().regex(/^[a-f0-9]{64}$/)})
 ]);
 export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
@@ -52,10 +53,22 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
       const followed:string[]=prefs?JSON.parse(prefs.interests):['ai','india','business','tech'];
       if(!followed.includes(a.category))return reply({error:'Choose a followed topic.'},400);
       // Same atomic six-hour topic claim as the worker. Repeated refreshes never repeat a paid search.
-      return reply(await refreshDiscovery(a.category));
+      const result=await refreshDiscovery(a.category,userId);
+      if(result.status==='limit')return reply({error:'Five custom searches already ran this window. New topics will refresh next window.'},429);
+      if(isCustom(a.category)&&['UNCERTAIN','FAILED','paused'].includes(result.status))
+        return reply({error:'Search is temporarily unavailable. Your topic is saved.'},503);
+      return reply(result);
     }
     if(a.action==='preferences'){
-      const data={interests:JSON.stringify(Array.from(new Set(a.interests))),language:a.language};
+      const interests=[...a.interests];
+      // Older app versions only submit built-in categories.
+      if(!a.customEditor&&!interests.some(isCustom)){
+        const prior=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
+        if(prior)interests.push(...(JSON.parse(prior.interests) as string[]).filter(i=>isCustom(i)&&validInterest(i)));
+      }
+      if(interests.filter(isCustom).length>customLimit || new Set(interests.map(i=>i.toLowerCase())).size!==interests.length)
+        return reply({error:'Choose unique topics and up to five custom interests.'},400);
+      const data={interests:JSON.stringify(interests),language:a.language};
       await prisma.listenDiscoveryPreference.upsert({where:{userId},create:{userId,...data},update:data});
     }else{
       const itemId=a.id;

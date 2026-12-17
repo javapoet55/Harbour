@@ -1,3 +1,5 @@
+import { customLimit, isCustom, validInterest } from '@/lib/custom-interests';
+import { customTopic, ownerPrefix } from './custom-discovery';
 import { eligibleSupplement, rssPaused, supplement } from './listen-supplement';
 import { blockedInput } from '@/lib/prompt-policy';
 import {readProfile} from './radio-profile';
@@ -44,10 +46,12 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
   const now=Date.now();
   const consent=await prisma.userPreference.findUnique({where:{userId},select:{personalizationEnabled:true,personalizationConsentAt:true}});
   const since=consent?.personalizationEnabled?consent.personalizationConsentAt:null;
-  const [prefs,saved,runs,opens,config,played,personalOpens]=await Promise.all([
-    prisma.listenDiscoveryPreference.findUnique({where:{userId}}),
+  const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId}});
+  const interests:string[]=prefs?JSON.parse(prefs.interests).filter(validInterest):['ai','india','business','tech'];
+  const choices=[...topics.map(t=>({id:t.id,category:t.id})),...interests.filter(isCustom).map(id=>({id,category:customTopic(userId,id).id}))];
+  const [saved,runs,opens,config,played,personalOpens]=await Promise.all([
     prisma.listenDiscoverySaved.findMany({where:{userId},orderBy:{createdAt:'desc'}}),
-    prisma.listenDiscoveryRun.findMany({where:{day:{gte:previousDay(3)},status:'SUCCESS'},orderBy:[{day:'desc'},{windowHour:'desc'}],select:{day:true,windowHour:true,completedAt:true,category:true,items:true}}),
+    prisma.listenDiscoveryRun.findMany({where:{category:{in:choices.map(t=>t.category)},day:{gte:previousDay(3)},status:'SUCCESS'},orderBy:[{day:'desc'},{windowHour:'desc'}],select:{day:true,windowHour:true,completedAt:true,category:true,items:true}}),
     prisma.listenDiscoveryLaunch.findMany({where:{createdAt:{gte:new Date(now-12*3600000)}},select:{itemId:true,userId:true,createdAt:true}}),
     prisma.listenRanking.findUnique({where:{id:'global'}}),
     since?prisma.listenEpisode.findMany({where:{userId,createdAt:{gte:since},position:{gt:0}},select:{position:true,title:true,language:true,minutes:true}}):[],
@@ -56,9 +60,9 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
   const trending=risingLinks(opens,now),weights=settings(config?.config);
   const history=since?{played,opened:new Set(personalOpens.map(o=>o.itemId)),
     saved:saved.filter(s=>s.createdAt>=since).map(s=>JSON.parse(s.item) as DiscoveryItem)}:undefined;
-  const interests:string[]=prefs?JSON.parse(prefs.interests):['ai','india','business','tech'];
-  const feeds=topics.map(({id})=>{
-    const feed=dailyFeed(id,runs,prefs?.language??'Any language',weights,now,trending,history);
+  const feeds=choices.map(({id,category})=>{
+    const feed=dailyFeed(category,runs,prefs?.language??'Any language',weights,now,trending,history);
+    feed.category=id;
     // Other topics still supply radio candidates, without extra tab-specific payloads.
     if(!interests.includes(id))delete feed.views;
     return feed;
@@ -78,16 +82,20 @@ export function discoveryWindow(now:Date){
 // Limit repairs to one per topic per 30 minutes per process. Database writes
 // compare the original snapshot so concurrent workers cannot drop new picks.
 const lastRssCheck=new Map<string,number>();
-export async function refreshDiscovery(category?:string){
+export async function refreshDiscovery(category?:string,userId?:string){
+  const custom=category && isCustom(category) && userId ? customTopic(userId,category) : undefined;
+  const candidates=custom?[custom]:topics;
+  if(custom)category=custom.id;
   const key=process.env.OPENAI_API_KEY;
   if(!key || process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
   const now=new Date(),slot=discoveryWindow(now),db=prisma.listenDiscoveryRun;
-  const done=await db.findMany({where:slot,select:{category:true,id:true,status:true,completedAt:true}});
+  const done=await db.findMany({where:{...slot,category:{in:candidates.map(t=>t.id)}},select:{category:true,id:true,status:true,completedAt:true}});
   // Sweep abandoned claims across window boundaries without retrying uncertain paid work.
   if(!category && now.getUTCMinutes()%10===0)
     await db.updateMany({where:{status:'RUNNING',createdAt:{lt:new Date(+now-600000)}},data:{status:'UNCERTAIN',completedAt:now}});
-  const topic=topics.find(t=>(!category||t.id===category)&&!done.some(row=>row.category===t.id));
+  const topic=candidates.find(t=>(!category||t.id===category)&&!done.some(row=>row.category===t.id));
   if(!topic){
+    if(custom && done[0] && !['SUCCESS','EMPTY'].includes(done[0].status))return {status:done[0].status};
     if(rssPaused())return {status:'done'};
     // Ten items may all be old. Recheck every completed topic on a
     // rotating schedule, even when the original edition looked full.
@@ -95,7 +103,7 @@ export async function refreshDiscovery(category?:string){
     const due=done.filter(row=>row.id&&(!category||row.category===category)&&
       (row.status==='SUCCESS'||row.status==='EMPTY')&&+now-checked(row)>=1800000)
       .sort((a,b)=>checked(a)-checked(b))[0];
-    const target=topics.find(t=>t.id===due?.category);
+    const target=candidates.find(t=>t.id===due?.category);
     if(!due||!target)return {status:'done'};
     lastRssCheck.set(target.id,+now);
     const prior=await db.findUnique({where:{id:due.id},select:{items:true}});
@@ -110,7 +118,18 @@ export async function refreshDiscovery(category?:string){
     return {status:'done'};
   }
   let id:string;
-  try { ({id}=await db.create({data:{...slot,category:topic.id}})); }
+  try {
+    if(custom && userId){
+      // Keep delete/re-add cycles from bypassing the per-window search budget.
+      const claim=await prisma.$transaction(async tx=>{
+        const count=await tx.listenDiscoveryRun.count({where:{...slot,category:{startsWith:ownerPrefix(userId)}}});
+        if(count>=customLimit)return null;
+        return tx.listenDiscoveryRun.create({data:{...slot,category:topic.id}});
+      },{isolationLevel:'Serializable'});
+      if(!claim)return {status:'limit'};
+      id=claim.id;
+    }else ({id}=await db.create({data:{...slot,category:topic.id}}));
+  }
   catch(e){if(isConflict(e,'P2002'))return {status:'claimed'};throw e;}
   let status='UNCERTAIN',items:DiscoveryItem[]=[];
   let receipt={};
@@ -141,4 +160,32 @@ export async function refreshDiscovery(category?:string){
   await db.update({where:{id},data:{...receipt,status,items:JSON.stringify(items),itemCount:items.length,completedAt:new Date()}});
   if(slot.windowHour===0&&topic.id===topics[0].id)await prisma.listenDiscoveryLaunch.deleteMany({where:{createdAt:{lt:new Date(Date.now()-90*86400000)}}});
   return {status,count:items.length};
+}
+
+// The existing worker calls this endpoint repeatedly. Keep the twelve public
+// editions first, then take one outstanding private search per tick.
+export async function scheduledDiscovery(){
+  const result=await refreshDiscovery();
+  if(result.status!=='done')return result;
+  const slot=discoveryWindow(new Date());
+  const prefs=await prisma.listenDiscoveryPreference.findMany({
+    where:{interests:{contains:'"custom:'}},select:{userId:true,interests:true}
+  });
+  if(!prefs.length)return result;
+  const runs=await prisma.listenDiscoveryRun.findMany({where:{...slot,category:{startsWith:'custom:'}},select:{category:true}});
+  const claimed=new Set(runs.map(r=>r.category));
+  const counts=new Map<string,number>();
+  for(const {category} of runs){
+    const key=category.slice(0,category.lastIndexOf(':')+1);
+    counts.set(key,(counts.get(key)??0)+1);
+  }
+  for(const pref of prefs){
+    if((counts.get(ownerPrefix(pref.userId))??0)>=customLimit)continue;
+    const ids:string[]=JSON.parse(pref.interests);
+    for(const id of ids){
+      if(isCustom(id)&&validInterest(id)&&!claimed.has(customTopic(pref.userId,id).id))
+        return refreshDiscovery(id,pref.userId);
+    }
+  }
+  return result;
 }

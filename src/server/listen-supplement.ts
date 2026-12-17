@@ -1,3 +1,4 @@
+import type { SearchTopic } from './custom-discovery';
 import { createHash } from 'node:crypto';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
 import { canonicalUrl } from './listen-discovery-policy';
@@ -46,6 +47,9 @@ export function eligibleSupplement(item:DiscoveryItem){
     /(?:latest news today|news headlines|home page|paper page -|company profile|game log|scores & fixtures|^marketwatch: stock market news|\/R E P E A T|· discussions| archives$|^director - |^breaking news today|^.{1,45} - custom ai models)/i.test(item.title))return false;
   if(category==='india'&&!/\b(india[n]?|delhi|lok sabha|rajya sabha|modi|bjp|gandhi|kerala|karnataka|maharashtra|tamil nadu|bengal|punjab|gujarat|uttar pradesh|rajasthan|bihar|telangana|assam)\b/i.test(item.title))return false;
   if(category==='leadership'&&/\b(asset|investment|capital|wealth|portfolio|fund) management\b/i.test(item.title))return false;
+  // Private RSS items are matched against the label at ingestion, before the
+  // query is discarded from the shared runs table.
+  if(item.category.startsWith('custom:'))return true;
   return specialist[category]?.includes(item.sourceDomain)||signals[category]?.test(item.title)===true;
 }
 
@@ -56,7 +60,7 @@ function plain(text:string){
 
 // Read only the fixed Google News RSS fields. Never fetch URLs from the feed.
 // The source domain is checked independently of the Google article link.
-export function parseSupplement(xml:string,topic:Topic,now:Date):DiscoveryItem[]{
+export function parseSupplement(xml:string,topic:SearchTopic,now:Date):DiscoveryItem[]{
   const result:DiscoveryItem[]=[];
   for(const chunk of xml.split('<item>',101).slice(1)){
     const end=chunk.indexOf('</item>');
@@ -71,6 +75,7 @@ export function parseSupplement(xml:string,topic:Topic,now:Date):DiscoveryItem[]
     const name=plain(source[2]);
     const title=plain(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]??'');
     const headline=title.endsWith(' - '+name)?title.slice(0,-name.length-3).trim():title;
+    if(topic.id.startsWith('custom:') && !headline.normalize('NFKC').toLowerCase().includes(topic.label.toLowerCase()))continue;
     if(!headline||headline.length>240||!name||name.length>100)continue;
     const url=canonicalUrl(plain(entry.match(/<link>([^<]+)<\/link>/)?.[1]??''),['news.google.com']);
     if(!url||!/^https:\/\/news\.google\.com\/rss\/articles\/[\w-]+(?:\?|$)/.test(url))continue;
@@ -86,9 +91,10 @@ export function parseSupplement(xml:string,topic:Topic,now:Date):DiscoveryItem[]
 
 // All searches share one RSS origin. Back off across categories if throttled.
 let resumeAt=0;
-async function readFeed(topic:Topic,domains:string[],now:Date,signal:AbortSignal){
+async function readFeed(topic:SearchTopic,domains:string[],now:Date,signal:AbortSignal){
   const url=new URL('https://news.google.com/rss/search');
-  const q='('+queries[topic.id]+') ('+domains.map(d=>'site:'+d).join(' OR ')+') when:1d';
+  const subject=topic.id.startsWith('custom:')?JSON.stringify(topic.label):queries[topic.id as Topic['id']];
+  const q='('+subject+') ('+domains.map(d=>'site:'+d).join(' OR ')+') when:1d';
   url.search=new URLSearchParams({q,hl:'en-US',gl:'US',ceid:'US:en'}).toString();
   const response=await fetch(url,{redirect:'error',signal,cache:'no-store'});
   if(response.status===429){
@@ -111,13 +117,14 @@ async function readFeed(topic:Topic,domains:string[],now:Date,signal:AbortSignal
 
 export const rssPaused=()=>Date.now()<resumeAt;
 
-export async function supplement(topic:Topic,items:DiscoveryItem[],now:Date){
+export async function supplement(topic:SearchTopic,items:DiscoveryItem[],now:Date){
   if(rssPaused())return items;
   const domains=topic.domains.filter(d=>!['news.google.com','youtube.com','open.spotify.com','podcasts.apple.com'].includes(d));
   // Large OR queries lose outlets to the 100-result RSS limit. Keep each
   // group small, with one shared deadline and no publisher URL fetches.
   const groups:string[][]=[];
-  for(let i=0;i<domains.length;i+=5)groups.push(domains.slice(i,i+5));
+  const size=topic.id.startsWith('custom:')?18:5;
+  for(let i=0;i<domains.length;i+=size)groups.push(domains.slice(i,i+size));
   const signal=AbortSignal.timeout(8500);
   const extra=(await Promise.all(groups.map(group=>readFeed(topic,group,now,signal).catch(()=>[])))).flat();
   if(!extra.length)return items;
