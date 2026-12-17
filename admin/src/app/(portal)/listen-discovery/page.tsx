@@ -9,15 +9,30 @@ import { rangeQuery } from '@/lib/admin-api-paths';
 import { adminData } from '@/server/admin-data';
 
 
+const costs=z.array(z.object({name:z.string(),cost:z.number()}));
+const money=(value:number)=>'$'+value.toFixed(4);
+function breakdown(title:string,rows:z.infer<typeof costs>){
+  return <div style={{minWidth:0,overflowX:'auto'}}>
+    <h3>{title}</h3>
+    {rows.length?<table className="admin-table">
+      <thead><tr><th>{title}</th><th>Estimated USD</th></tr></thead>
+      <tbody>{rows.map(r=><tr key={r.name}><td>{r.name}</td><td>{money(r.cost)}</td></tr>)}</tbody>
+    </table>:<p>No priced requests in this period.</p>}
+  </div>;
+}
+
 export default async function DiscoveryPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; page?: string; result?: string }> }) {
   const params = await searchParams;
   const range = parseAdminDateRange(params.from, params.to);
   const report=await adminData('/api/admin/listen-discovery?'+rangeQuery(range),z.object({
+    spend:z.object({spent:z.number(),held:z.number(),estimates:z.number(),listeners:z.number(),
+      categories:costs,features:costs,budgets:z.array(z.object({period:z.string(),limit:z.number(),used:z.number()}))}).optional(),
     ranking:z.record(z.string(),z.number()).optional(),youtube:z.boolean().optional(),
     users:z.number(),saves:z.number(),unknown:z.number(),rows:z.array(z.object({
       topic:z.string(),day:z.string(),status:z.string(),items:z.number(),opens:z.number(),searches:z.number(),cost:z.number()
     }))
   }));
+  const spend=report.spend;
   async function update(form:FormData){
     'use server';
     const token=await sessionToken();
@@ -32,6 +47,28 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
     <PageHeading title="Listen Discovery" description="Daily editions and publisher link activity">
       <AdminDateRangeFilter key={range.from+'-'+range.to} from={range.from} to={range.to} today={new Date().toISOString().slice(0,10)} label={adminDateRangeLabel(range)} pathname="/listen-discovery"/>
     </PageHeading>
+    {spend&&<section className="admin-card">
+      <h2>Listen AI costs</h2>
+      <p>Selected period · Tracking starts when cost controls are deployed.</p>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:16}}>
+        <div>Estimated spend<h2>{money(spend.spent)}</h2></div>
+        <div>Active listeners<h2>{spend.listeners}</h2></div>
+        <div>Per active listener<h2>{spend.listeners?money(spend.spent/spend.listeners):'—'}</h2></div>
+        <div>Reserved or unpriced<h2>{money(spend.held)}</h2></div>
+      </div>
+      <p>Counts unique accounts served audio, including replays and downloads. Costs include search fees and {spend.estimates} duration-based speech estimates. Unresolved reservations count toward limits.</p>
+      <h3>Current UTC budgets</h3>
+      {spend.budgets.map(b=><div key={b.period} style={{marginBlock:12}}>
+        <strong>{b.period} · {money(b.used)} of ${b.limit.toFixed(2)}</strong>
+        <progress aria-label={b.period+' budget used'} style={{display:'block',width:'100%',accentColor:b.used>=b.limit*.9?'#d97706':'#5536c9'}}
+          max={b.limit||1} value={b.limit?Math.min(b.used,b.limit):1}/>
+        <span>{b.used>=b.limit?'Limit reached':b.used>=b.limit*.9?'Near limit':money(b.limit-b.used)+' available'}</span>
+      </div>)}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,290px),1fr))',gap:24}}>
+        {breakdown('Feature',spend.features)}{breakdown('Category',spend.categories)}
+      </div>
+      <p>Both tables break down the same spend. Other covers work without a news category.</p>
+    </section>}
     {report.ranking&&<section className="admin-card">
       <h2>Ranking settings</h2>
       <p>Weights must total 100%. The publisher limit applies to each topic. Changes apply on refresh for all accounts.</p>
@@ -52,7 +89,7 @@ export default async function DiscoveryPage({ searchParams }: { searchParams: Pr
     </section>}
     <section className="admin-card"><h2>{report.users} people opened links · {report.saves} links still saved from this period</h2>
       <p>Opens count once per person, link and UTC day for the last 90 days. Playback happens externally.</p>
-      <h2>${report.rows.reduce((n,r)=>n+r.cost,0).toFixed(4)} estimated spend</h2>
+      <h2>${report.rows.reduce((n,r)=>n+r.cost,0).toFixed(4)} estimated discovery spend only</h2>
       <p>Includes model tokens and estimated search fees. {report.unknown} runs have incomplete costs.</p>
     </section>
     <section className="admin-card" style={{overflowX:'auto'}}><table className="admin-table">

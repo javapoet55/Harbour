@@ -3,7 +3,7 @@ import { customTopic, ownerPrefix } from './custom-discovery';
 import { eligibleSupplement, rssPaused, supplement } from './listen-supplement';
 import { blockedInput } from '@/lib/prompt-policy';
 import {readProfile} from './radio-profile';
-import { rank, settings, type History, type Ranking } from './listen-ranking';
+import { publisher, rank, settings, type History, type Ranking } from './listen-ranking';
 import { attachStats } from './listen-youtube';
 import { prisma } from './db';
 import { observedFetch } from './health/telemetry';
@@ -87,7 +87,7 @@ export async function refreshDiscovery(category?:string,userId?:string){
   const candidates=custom?[custom]:topics;
   if(custom)category=custom.id;
   const key=process.env.OPENAI_API_KEY;
-  if(!key || process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
+  if(process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
   const now=new Date(),slot=discoveryWindow(now),db=prisma.listenDiscoveryRun;
   const done=await db.findMany({where:{...slot,category:{in:candidates.map(t=>t.id)}},select:{category:true,id:true,status:true,completedAt:true}});
   // Sweep abandoned claims across window boundaries without retrying uncertain paid work.
@@ -122,9 +122,11 @@ export async function refreshDiscovery(category?:string,userId?:string){
     if(custom && userId){
       // Keep delete/re-add cycles from bypassing the per-window search budget.
       const claim=await prisma.$transaction(async tx=>{
-        const count=await tx.listenDiscoveryRun.count({where:{...slot,category:{startsWith:ownerPrefix(userId)}}});
+        const owner=ownerPrefix(userId);
+        const count=await tx.listenDiscoveryRun.count({where:{...slot,OR:[{category:{startsWith:owner}},{claimedBy:owner}]}});
         if(count>=customLimit)return null;
-        return tx.listenDiscoveryRun.create({data:{...slot,category:topic.id}});
+        return tx.listenDiscoveryRun.create({data:{...slot,category:topic.id,
+          ...(topic.id.startsWith('custom:public:')?{claimedBy:owner}:{})}});
       },{isolationLevel:'Serializable'});
       if(!claim)return {status:'limit'};
       id=claim.id;
@@ -132,12 +134,19 @@ export async function refreshDiscovery(category?:string,userId?:string){
   }
   catch(e){if(isConflict(e,'P2002'))return {status:'claimed'};throw e;}
   let status='UNCERTAIN',items:DiscoveryItem[]=[];
+  const rss=await supplement(topic,[],now).catch(()=>[]);
+  const enough=new Set(rss.filter(i=>i.kind==='article').map(publisher)).size>=10;
+  const free={inputTokens:0,outputTokens:0,searchCalls:0,searchCostUsd:0,tokenCostUsd:0};
   let receipt={};
-  try {
+  if(enough || !key) {
+    receipt=free;
+    status=rss.length?'SUCCESS':'EMPTY';
+  } else try {
     const res=await observedFetch('https://api.openai.com/v1/responses',{
       method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
       signal:AbortSignal.timeout(45000),body:JSON.stringify(requestFor(topic,now.toISOString().slice(0,16).replace('T',' ')))
-    });
+    },undefined,{feature:'Discovery',category:topic.id});
+    if([422,429].includes(res.status))receipt=free;
     status='FAILED';
     const body=await res.json();
     if(res.ok && Array.isArray(body.output)){
@@ -154,7 +163,8 @@ export async function refreshDiscovery(category?:string,userId?:string){
     }
   } catch { /* Preserve an unknown outcome. Never retry the paid request for this six-hour window. */ }
   // Reuse the slot claim so refresh taps never cause extra paid searches.
-  const combined=await supplement(topic,items,new Date()).catch(()=>items);
+  const ids=new Set(items.map(i=>i.id));
+  const combined=[...items,...rss.filter(i=>!ids.has(i.id))];
   if(combined.length)status='SUCCESS';
   items=combined;
   await db.update({where:{id},data:{...receipt,status,items:JSON.stringify(items),itemCount:items.length,completedAt:new Date()}});
@@ -172,11 +182,11 @@ export async function scheduledDiscovery(){
     where:{interests:{contains:'"custom:'}},select:{userId:true,interests:true}
   });
   if(!prefs.length)return result;
-  const runs=await prisma.listenDiscoveryRun.findMany({where:{...slot,category:{startsWith:'custom:'}},select:{category:true}});
+  const runs=await prisma.listenDiscoveryRun.findMany({where:{...slot,category:{startsWith:'custom:'}},select:{category:true,claimedBy:true}});
   const claimed=new Set(runs.map(r=>r.category));
   const counts=new Map<string,number>();
-  for(const {category} of runs){
-    const key=category.slice(0,category.lastIndexOf(':')+1);
+  for(const {category,claimedBy} of runs){
+    const key=claimedBy??category.slice(0,category.lastIndexOf(':')+1);
     counts.set(key,(counts.get(key)??0)+1);
   }
   for(const pref of prefs){
