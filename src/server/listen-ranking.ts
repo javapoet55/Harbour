@@ -82,7 +82,7 @@ export function affinity(item:Pick,history?:History){
   return Math.max(0,Math.min(100,value)-(history.opened.has(item.id)?40:0));
 }
 
-export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'latest'|'trending'|'weekly'='ranked',fill=false){
+export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'daily'|'latest'|'trending'|'weekly'='ranked',fill=false){
   const scored=items.flatMap(item=>{
     const fresh=freshness(item,now,order==='weekly'?168:72);
     if(!fresh)return [];
@@ -96,6 +96,9 @@ export function rank(items:Pick[],config:Ranking,now:number,trending:string[],hi
     const published=Date.parse(item.publishedTime??item.publishedAt);
     return [{item,score,fresh,published,index}];
   }).sort((a,b)=>{
+    // Prefer the newer publication day before deduplication and the ten-pick cut.
+    if(order==='daily' && a.item.publishedAt!==b.item.publishedAt)
+      return b.item.publishedAt.localeCompare(a.item.publishedAt);
     if(order==='latest' && a.published!==b.published)return b.published-a.published;
     if(order==='trending' && a.index!==b.index)return (a.index<0?Infinity:a.index)-(b.index<0?Infinity:b.index);
     // Keep the configured score within each rolling 24-hour band.
@@ -122,5 +125,9 @@ export function rank(items:Pick[],config:Ranking,now:number,trending:string[],hi
   result.sort((a,b)=>positions.get(a.id)!-positions.get(b.id)!);
   const best=result.find(i=>(i.quality??0)>=4);
   if(best)best.editorPick=true;
+  // Keep personalization for selection and ties. Display and play the selected
+  // stories newest first, using the printed date when a time is unavailable.
+  if(order==='daily')result.sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt)||
+    Date.parse(b.publishedTime??b.publishedAt)-Date.parse(a.publishedTime??a.publishedAt));
   return result;
 }
