@@ -1,4 +1,5 @@
 import { it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { loadReading } from '@/app/listen/reader';
 import { prisma } from './db';
 import { GET, POST } from '@/app/api/listen/daily/route';
 import { makeClip, MAX_STORIES } from './daily-mix';
@@ -104,7 +105,40 @@ it('locks a single lineup, alternates hosts and serves private replays without e
   expect((await GET(new Request(url + body.audio))).status).toBe(404);
   m.fetch.mockRejectedValue(new Error('offline'));
   for (let i = 0; i < 3; i++) expect((await post(ids, 1)).status).toBe(502);
-  expect((await post(ids, 1)).status).toBe(409);
+  const exhausted = await post(ids, 1);
+  expect(exhausted.status).toBe(409);
+  expect(await exhausted.json()).toMatchObject({ owner, fallback: 'exhausted', text: 'Example. Test' });
+});
+
+it('plays the locked headline on busy, failed and spent slots without re-recording or charging replays', async () => {
+  const calls = m.fetch.mock.calls.length;
+  const used = (await currentVoiceUsage(owner, 'UTC')).usedSeconds;
+  const where = { userId: owner, slot: 2 };
+  await prisma.dailyClip.updateMany({
+    where, data: { attempts: 3, lease: 'other-worker', until: new Date(Date.now() + 60000) },
+  });
+  const client = (index: number) => loadReading(ids[index], 'article', undefined, { ids, index });
+  const network = vi.fn();
+  vi.stubGlobal('fetch', network);
+  try {
+    network.mockResolvedValueOnce(await post(ids, 2));
+    expect(await client(2)).toMatchObject({ owner, fallback: 'busy', text: 'Example. Test' });
+    network.mockResolvedValueOnce(await post(ids, 1));
+    expect(await client(1)).toMatchObject({ owner, fallback: 'exhausted' });
+    expect(m.fetch).toHaveBeenCalledTimes(calls);
+    expect((await prisma.dailyClip.findFirst({ where }))?.lease).toBe('other-worker');
+    network.mockResolvedValueOnce(await post(ids, 3));
+    expect(await client(3)).toMatchObject({ owner, fallback: 'failed' });
+    network.mockResolvedValueOnce(await post([...ids].reverse()));
+    await expect(client(0)).rejects.toThrow('already set');
+    network.mockResolvedValueOnce(Response.json({error:'Forbidden',fallback:'failed'}, {status:403}));
+    await expect(client(0)).rejects.toThrow('Forbidden');
+    network.mockResolvedValueOnce(await post());
+    expect((await client(0)).audio).toContain('/api/listen/daily');
+    expect((await currentVoiceUsage(owner, 'UTC')).usedSeconds).toBe(used);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('records an independent two-host pick, replays privately and leaves Daily Mix intact', async () => {

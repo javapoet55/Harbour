@@ -6,7 +6,7 @@ export type Mode = 'article' | 'brief';
 export type Reading = { item: DiscoveryItem; mode: Format };
 export type DailyRequest = { ids: string[]; index: number; lens?: Lens };
 export type RecordingRequest = DailyRequest | { pick: string };
-export type Source = { audio?: string; text: string; owner: string };
+export type Source = { fallback?: 'busy' | 'exhausted' | 'failed'; audio?: string; text: string; owner: string };
 export const endpoint = '/api/listen/reader';
 export const rates = [0.75, 1, 1.25, 1.5, 2];
 export const language = (item: DiscoveryItem) =>
@@ -89,7 +89,12 @@ export function useReader(
       load(item.id, 'article', undefined, recording)
         .then((value) => {
           if (request !== pending.current) return;
-          if (!value.audio || value.owner !== owner) throw Error('Refresh Listen to play your mix.');
+          if (value.owner !== owner) throw Error('Refresh Listen to play your mix.');
+          if (session.daily && value.fallback && !value.audio && value.text) {
+            setActive({ item, mode: 'headline' });
+            notify((value.fallback === 'busy' ? 'The recording is still being prepared.' :
+              'Two-host audio is unavailable for this story.') + ' Reading the headline with your device voice.');
+          } else if (!value.audio) throw Error('Refresh Listen to play your mix.');
           session.onReady?.();
           setSource(value);
         })
