@@ -21,7 +21,8 @@ export function freshness(item:{publishedAt:string;publishedTime?:string},now:nu
 
 const trusted=['reuters.com','apnews.com','bbc.com','nature.com','science.org','npr.org','wsj.com','ft.com','thehindu.com','indianexpress.com'];
 export function publisher(item:Pick){
-  const host=new URL(item.url).hostname;
+  const host=item.sourceDomain??new URL(item.url).hostname;
+  if(host.endsWith('.co.uk'))return host.split('.').slice(-3).join('.');
   return host.split('.').slice(-2).join('.');
 }
 // Match publication paths, not the publisher name returned by search.
@@ -81,7 +82,7 @@ export function affinity(item:Pick,history?:History){
   return Math.max(0,Math.min(100,value)-(history.opened.has(item.id)?40:0));
 }
 
-export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'latest'|'trending'='ranked'){
+export function rank(items:Pick[],config:Ranking,now:number,trending:string[],history?:History,order:'ranked'|'latest'|'trending'='ranked',fill=false){
   const scored=items.flatMap(item=>{
     const fresh=freshness(item,now);
     if(!fresh)return [];
@@ -96,20 +97,28 @@ export function rank(items:Pick[],config:Ranking,now:number,trending:string[],hi
     return [{item,score,fresh,published,index}];
   }).sort((a,b)=>{
     if(order==='latest' && a.published!==b.published)return b.published-a.published;
-    if(order==='trending' && a.index!==b.index)return a.index-b.index;
+    if(order==='trending' && a.index!==b.index)return (a.index<0?Infinity:a.index)-(b.index<0?Infinity:b.index);
     // Keep the configured score within each rolling 24-hour band.
     const band=(time:number)=>Math.floor((now-time)/86400000);
     return band(a.published)-band(b.published)||b.score-a.score||b.fresh-a.fresh||
       b.published-a.published||a.item.id.localeCompare(b.item.id);
   });
   const result:Pick[]=[],counts=new Map<string,number>();
-  for(const {item} of scored){
-    const key=publisher(item),count=counts.get(key)??0;
-    if(count>=config.publisherLimit||result.some(other=>sameStory(item,other)))continue;
-    counts.set(key,count+1);
-    result.push({...item,editorPick:false});
+  // Choose one story per publisher first, then allow repeat publishers.
+  // Only relax the configured cap for a short daily feed. Keep the original
+  // ranking order after selecting the most diverse eligible set.
+  const positions=new Map(scored.map(({item},i)=>[item.id,i]));
+  for(const cap of [1,config.publisherLimit,...(fill?[10]:[])]){
     if(result.length===10)break;
+    for(const {item} of scored){
+      const key=publisher(item),count=counts.get(key)??0;
+      if(count>=cap||result.some(other=>sameStory(item,other)))continue;
+      counts.set(key,count+1);
+      result.push({...item,editorPick:false});
+      if(result.length===10)break;
+    }
   }
+  result.sort((a,b)=>positions.get(a.id)!-positions.get(b.id)!);
   const best=result.find(i=>(i.quality??0)>=4);
   if(best)best.editorPick=true;
   return result;

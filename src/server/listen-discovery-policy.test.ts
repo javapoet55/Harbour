@@ -23,11 +23,12 @@ it('caps editions and labels video separately',()=>{
 
 import { afterEach,vi } from 'vitest';
 import { discoveryWindow, refreshDiscovery, requestFor } from './listen-discovery';
-const fixtures=vi.hoisted(()=>({fetch:vi.fn(),findMany:vi.fn(),updateMany:vi.fn(),create:vi.fn(),update:vi.fn()}));
+const fixtures=vi.hoisted(()=>({fetch:vi.fn(),findMany:vi.fn(),findUnique:vi.fn(),updateMany:vi.fn(),create:vi.fn(),update:vi.fn()}));
 vi.mock('./health/telemetry',()=>({observedFetch:fixtures.fetch}));
 vi.mock('./db',()=>({prisma:{listenDiscoveryRun:fixtures,listenDiscoveryLaunch:{deleteMany:vi.fn()}}}));
-afterEach(()=>{vi.unstubAllEnvs();vi.resetAllMocks();});
+afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();vi.resetAllMocks();});
 function production(){
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(null,{status:503})));
   vi.stubEnv('OPENAI_API_KEY','fixture');
   vi.stubEnv('NEXDO_LISTEN_DISCOVERY_ENABLED','true');
   vi.stubEnv('RAILWAY_ENVIRONMENT_ID','ae671585-c210-4f49-b8f8-9047e9f38182');
@@ -73,7 +74,7 @@ it('keeps saved links across topics and does not reorder the original feed',()=>
   const picks=[audio,video,article];
   expect(filterPicks('Latest',picks,[],[])[0]).toEqual(article);
   expect(filterPicks('Listen Only',picks,[],[])).toEqual([audio,video]);
-  expect(filterPicks('Trending',picks,[],['article','video'])).toEqual([article,video]);
+  expect(filterPicks('Trending',picks,[],['article','video'])).toEqual([article,video,audio]);
   expect(filterPicks('Saved',[],[audio],[])).toEqual([audio]);
   expect(filterPicks('For You',picks,[],[])).toEqual([audio,video,article]);
 });
@@ -264,4 +265,62 @@ it.each(['ai','tech'])('checks all ten first-party AI publishers for %s', id=>{
   const p1={...p0,id:'other',title:'Open model',url:'https://'+posts[8],publishedTime:'2026-12-15T04:00:00Z'};
   expect(rank([p1,p0],defaults,+now,[])[0].id).toBe('primary');
   expect(rank([p1,p0],defaults,+now,[],undefined,'latest')[0].id).toBe('other');
+});
+
+import { parseSupplement, supplement } from './listen-supplement';
+import { publisher } from './listen-ranking';
+
+function rss(domain:string,n:number,hours=1){
+  return '<item><title>Update '+n+' - Publisher '+n+'</title><link>https://news.google.com/rss/articles/story'+n+'?oc=5</link>'+
+    '<pubDate>'+new Date(+now-hours*3600000).toUTCString()+'</pubDate><source url="https://'+domain+'">Publisher '+n+'</source></item>';
+}
+it.each(topics.map(t=>t.id))('can deliver ten different publishers for %s, including sparse Trending',async category=>{
+  const topic=topics.find(t=>t.id===category)!;
+  const domains=topic.domains.filter(d=>!['youtube.com','podcasts.apple.com','open.spotify.com','news.google.com'].includes(d));
+  const xml=domains.map((domain,i)=>rss(domain,i)).join('');
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
+  const batch=await supplement(topic,[],now);
+  expect(new Set(batch.map(publisher)).size).toBe(10);
+  const trends=[batch[7].id,batch[2].id];
+  const runs=[{day:'2026-12-15',category,items:JSON.stringify(batch)}];
+  const feed=dailyFeed(category,runs,'Any language',defaults,+now,trends);
+  expect(feed.items).toHaveLength(10);
+  expect(feed.views?.Latest).toHaveLength(10);
+  const picks=filterPicks('Trending',feed.views!.Trending!,[],trends);
+  expect(picks).toHaveLength(10);
+  expect(picks.slice(0,2).map(i=>i.id)).toEqual(trends);
+  expect(pickLabels(picks[2],trends)).not.toContain('🔥 Trending');
+  expect(feed.views?.['Listen Only']).toEqual([]);
+  expect(dailyFeed(category,runs,'Tamil',defaults,+now,trends).views?.['For You']).toEqual([]);
+  await supplement(topic,batch,now);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+it('ignores expired, future, unapproved, forged and duplicate supplemental results',async()=>{
+  const xml=rss('wired.com',1,73)+rss('wired.com',2,-1)+rss('wired.com.fake.org',3)+
+    rss('wired.com',4).replace('news.google.com','news.google.com.example.org')+rss('wired.com',5);
+  expect(parseSupplement(xml,topics[0],now).map(i=>i.title)).toEqual(['Update 5']);
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
+  expect(await supplement(topics[0],[],now)).toHaveLength(1);
+});
+it('fills ten from fewer publishers without repeating a story or losing distinct publishers',()=>{
+  const rows=Array.from({length:12},(_,i)=>({...sample,id:String(i),title:'Story '+i,kind:'article' as const,
+    url:'https://'+(i<10?'wired.com':'theverge.com')+'/articles/'+i}));
+  const feed=dailyFeed('ai',[{day:'2026-12-15',category:'ai',items:JSON.stringify([...rows,rows[0]])}],'Any language',defaults,+now,[]);
+  expect(new Set(feed.items.map(i=>i.id)).size).toBe(10);
+  expect(new Set(feed.items.map(publisher)).size).toBe(2);
+});
+
+it('repairs an existing sparse window without another paid search',async()=>{
+  production();
+  const topic=topics.find(t=>t.id==='business')!;
+  const xml=topic.domains.slice(0,12).map((d,i)=>rss(d,i).replace(new Date(+now-3600000).toUTCString(),new Date(Date.now()-60000).toUTCString())).join('');
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
+  fixtures.findMany.mockResolvedValue([{id:'slot',category:'business',status:'SUCCESS',itemCount:1}]);
+  fixtures.findUnique.mockResolvedValue({items:JSON.stringify([sample])});
+  fixtures.updateMany.mockResolvedValue({count:1});
+  expect(await refreshDiscovery('business')).toEqual({status:'SUCCESS',count:10});
+  expect(await refreshDiscovery('business')).toEqual({status:'done'});
+  expect(fixtures.fetch).not.toHaveBeenCalled();
+  expect(fixtures.findUnique).toHaveBeenCalledTimes(1);
+  expect(fixtures.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({itemCount:10})}));
 });

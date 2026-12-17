@@ -1,3 +1,4 @@
+import { supplement } from './listen-supplement';
 import { blockedInput } from '@/lib/prompt-policy';
 import {readProfile} from './radio-profile';
 import { rank, settings, type History, type Ranking } from './listen-ranking';
@@ -22,12 +23,12 @@ export function dailyFeed(category:string,runs:{day:string;category:string;items
     return true;
   });
   const ranked=(rows:DiscoveryItem[],order:'ranked'|'latest'|'trending'='ranked')=>
-    rank(rows,weights,now,trending,history,order);
+    rank(rows,weights,now,trending,history,order,rows.length>=10);
   // Radio can use a different language. Filter daily picks before applying diversity and top ten.
   const items=ranked(candidates);
   const matches=language==='Any language'?candidates:candidates.filter(i=>i.language===language);
   const picks=matches===candidates?items:ranked(matches);
-  const rising=ranked(matches.filter(i=>trending.includes(i.id)),'trending');
+  const rising=matches.some(i=>trending.includes(i.id))?ranked(matches,'trending'):[];
   return {category,day,status:day===dayKey(new Date(now))?'Today':'Earlier',items,
     updatedAt:editions[0]?.completedAt?.toISOString(),windowHour:editions[0]?.windowHour,
     editionIds:[...new Set(batches.flatMap((batch,i)=>editions[i].day===day?batch.map(item=>item.id):[]))],
@@ -73,16 +74,36 @@ export function discoveryWindow(now:Date){
   return {day:dayKey(now),windowHour:Math.floor(now.getUTCHours()/6)*6};
 }
 
+// A previously claimed slot can still be short after deployment or a feed outage.
+// Limit repairs to one per topic per 30 minutes per process. Database writes
+// compare the original snapshot so concurrent workers cannot drop new picks.
+const lastRepair=new Map<string,number>();
 export async function refreshDiscovery(category?:string){
   const key=process.env.OPENAI_API_KEY;
   if(!key || process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
   const now=new Date(),slot=discoveryWindow(now),db=prisma.listenDiscoveryRun;
-  const done=await db.findMany({where:slot,select:{category:true}});
+  const done=await db.findMany({where:slot,select:{category:true,id:true,status:true,itemCount:true}});
   // Sweep abandoned claims across window boundaries without retrying uncertain paid work.
   if(!category && now.getUTCMinutes()%10===0)
     await db.updateMany({where:{status:'RUNNING',createdAt:{lt:new Date(+now-600000)}},data:{status:'UNCERTAIN',completedAt:now}});
   const topic=topics.find(t=>(!category||t.id===category)&&!done.some(row=>row.category===t.id));
-  if(!topic)return {status:'done'};
+  if(!topic){
+    const short=done.find(row=>(!category||row.category===category)&&row.itemCount<10&&
+      (row.status==='SUCCESS'||row.status==='EMPTY')&&+now-(lastRepair.get(row.category)??0)>=1800000);
+    const target=topics.find(t=>t.id===short?.category);
+    if(!short||!target)return {status:'done'};
+    lastRepair.set(target.id,+now);
+    const prior=await db.findUnique({where:{id:short.id},select:{items:true}});
+    if(!prior)return {status:'done'};
+    const existing=JSON.parse(prior.items) as DiscoveryItem[];
+    const filled=await supplement(target,existing,now).catch(()=>existing);
+    if(filled.length>existing.length){
+      const updated=await db.updateMany({where:{id:short.id,items:prior.items,status:short.status},
+        data:{items:JSON.stringify(filled),itemCount:filled.length,completedAt:new Date(),status:'SUCCESS'}});
+      if(updated.count)return {status:'SUCCESS',count:filled.length};
+    }
+    return {status:'done'};
+  }
   let id:string;
   try { ({id}=await db.create({data:{...slot,category:topic.id}})); }
   catch(e){if(isConflict(e,'P2002'))return {status:'claimed'};throw e;}
@@ -108,6 +129,10 @@ export async function refreshDiscovery(category?:string){
       status=items.length?'SUCCESS':'EMPTY';
     }
   } catch { /* Preserve an unknown outcome. Never retry the paid request for this six-hour window. */ }
+  // Reuse the slot claim so refresh taps never cause extra paid searches.
+  const combined=await supplement(topic,items,new Date()).catch(()=>items);
+  if(combined.length)status='SUCCESS';
+  items=combined;
   await db.update({where:{id},data:{...receipt,status,items:JSON.stringify(items),itemCount:items.length,completedAt:new Date()}});
   if(slot.windowHour===0&&topic.id===topics[0].id)await prisma.listenDiscoveryLaunch.deleteMany({where:{createdAt:{lt:new Date(Date.now()-90*86400000)}}});
   return {status,count:items.length};
