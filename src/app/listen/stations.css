@@ -244,3 +244,18 @@
     --station-bg: #201c32;
   }
 }
+
+.station-podcast .pick-wave {
+  width: min(100%, 460px);
+  max-height: 76px;
+  justify-self: center;
+}
+.station-podcast input[type=range] {
+  width: 100%;
+  accent-color: #9df8e0;
+}
+.nl .station-page .station-disclosure {
+  font-size: 14px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}

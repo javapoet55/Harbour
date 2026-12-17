@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Pause } from 'lucide-react';
 import { rates, type Reader } from '@/lib/use-reader';
 import { RadioNav } from './radio';
@@ -21,6 +21,21 @@ export function PickAudio({ reader: r }: { reader: Reader }) {
       audio?.pause();
     };
   }, []);
+  const toggle = useCallback(() => {
+    const audio = ref.current;
+    if (!audio) return;
+    if (!audio.paused) audio.pause();
+    else void audio.play().catch(err => {
+      if (err.name !== 'AbortError') fail(true);
+    });
+  }, []);
+  const {setTransport} = r;
+  const channel = r.station?.channelId;
+  useEffect(() => {
+    if (!channel) return;
+    setTransport({playing,toggle});
+    return () => setTransport(undefined);
+  }, [channel, playing, toggle, setTransport]);
   function remember(seconds: number) {
     try {
       localStorage.setItem(key, String(Math.floor(seconds)));
@@ -105,14 +120,7 @@ export function PickAudio({ reader: r }: { reader: Reader }) {
         <button
           className="air-pause"
           aria-label={playing ? 'Pause' : 'Play'}
-          onClick={() => {
-            const a = ref.current;
-            if (a?.paused)
-              void a.play().catch((err) => {
-                if (err.name !== 'AbortError') fail(true);
-              });
-            else a?.pause();
-          }}
+          onClick={toggle}
         >
           {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
         </button>
