@@ -69,7 +69,6 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         </View>
       </View>;
     })}
-    {!library&&<Text style={{color,fontWeight:'700'}}>Premium AI Podcast · GPT script + AI voices · Coming soon</Text>}
   </View></>;
 }
 const styles=StyleSheet.create({
