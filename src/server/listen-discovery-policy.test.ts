@@ -295,7 +295,7 @@ function rss(domain:string,n:number,hours=1,subject='AI industry'){
 }
 it.each(topics.map(t=>t.id))('can deliver ten different publishers for %s, including sparse Trending',async category=>{
   const topic=topics.find(t=>t.id===category)!;
-  const domains=topic.domains.filter(d=>!['youtube.com','podcasts.apple.com','open.spotify.com','news.google.com'].includes(d));
+  const domains=topic.domains.filter(d=>!['aws.amazon.com','huggingface.co','youtube.com','podcasts.apple.com','open.spotify.com','news.google.com'].includes(d));
   const xml=domains.map((domain,i)=>rss(domain,i,1,topic.label)).join('');
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
   const batch=await supplement(topic,[],now);
@@ -350,9 +350,10 @@ it('replaces a full older edition with current picks without another paid call',
   try {
     vi.setSystemTime(now);
     const topic=topics[0];
-    const old=parseSupplement(topic.domains.slice(0,10).map((domain,i)=>rss(domain,i,18)).join(''),topic,now);
+    const outlets=topic.domains.filter(d=>!['aws.amazon.com','huggingface.co'].includes(d));
+    const old=parseSupplement(outlets.slice(0,10).map((domain,i)=>rss(domain,i,18)).join(''),topic,now);
     expect(old).toHaveLength(10);
-    const xml=topic.domains.slice(0,10).map((domain,i)=>rss(domain,i+100)).join('');
+    const xml=outlets.slice(0,10).map((domain,i)=>rss(domain,i+100)).join('');
     vi.stubGlobal('fetch',vi.fn(async()=>new Response(xml)));
     fixtures.findMany.mockResolvedValue([{id:'full',category:'ai',status:'SUCCESS',itemCount:10,completedAt:new Date(+now-31*60000)}]);
     fixtures.findUnique.mockResolvedValue({items:JSON.stringify(old)});
@@ -383,6 +384,7 @@ it('rejects unrelated AWS announcements, community pages and source indexes in A
 
 it.each([
   ['ai','huggingface.co','AI research hub – Datasets'],
+  ['ai','aws.amazon.com','AI security tools marketplace listing'],
   ['world','reuters.com','Reuters | Breaking International News & Views'],
   ['education','chronicle.com','Ownership and Editorial Independence'],
   ['tech','brandstories.cnn.com','Global Challenges, Tech Solutions'],
