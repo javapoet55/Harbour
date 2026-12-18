@@ -6,6 +6,8 @@ on:
       - 'src/app/api/admin/listen-costs/**'
       - 'src/server/ai-api-costs*'
       - 'src/server/daily-*.ts'
+      - 'src/server/nutrition/**'
+      - 'src/app/api/nutrition-calls/**'
       - 'src/server/ai-preflight*'
       - 'src/server/discovery-request.ts'
       - 'src/lib/prompt-policy.ts'
@@ -54,7 +56,7 @@ jobs:
           src/app/api/assistant/route.test.ts src/lib/llm-guard.test.ts
           src/app/api/realtime/task-session/route.test.ts src/app/api/realtime/transcription-session/route.test.ts
           src/app/api/transcribe/route.test.ts src/app/api/shopping/recognize/route.test.ts
-          src/server/health/health.test.ts src/server/nutrition/nutrition.integration.test.ts
+          src/server/health/health.test.ts src/server/nutrition/nutrition.integration.test.ts src/server/nutrition/keypad.test.ts
           src/server/listen.integration.test.ts src/server/daily-source.test.ts src/server/daily-mix.integration.test.ts src/server/radio.integration.test.ts
   mobile:
     runs-on: ubuntu-latest
