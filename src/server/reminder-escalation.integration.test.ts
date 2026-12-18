@@ -257,3 +257,58 @@ describe('a reminder moved to a new time starts a fresh occurrence', () => {
     expect(await attempts()).toHaveLength(2 * firstRows);
   });
 });
+
+describe('exclusive reminder dispatch', () => {
+  async function scan() {
+    return prisma.reminder.findMany({
+      where: { id: reminderId },
+      include: { attempts: true, user: { include: { preference: true } }, task: true },
+    });
+  }
+
+  it('lets only one worker send on concurrent ticks, including on a permitted retry', async () => {
+    const send = vi.spyOn(pushProvider, 'send')
+      .mockResolvedValueOnce({ id: '', status: 'FAILED', reason: 'temporary' })
+      .mockResolvedValue({ id: 'ok', status: 'SENT' });
+    for (const now of [at(0), new Date(+at(0) + backoffMs(1))]) {
+      const workers = await Promise.all([tickReminders(now, { userId }), tickReminders(now, { userId })]);
+      expect(workers.map(w => w.processed).sort()).toEqual([0, 1]);
+    }
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await channels()).toEqual(['push:FAILED', 'push:SENT']);
+  });
+
+  it('rejects a competing fallback from a stale scan while push is in flight', async () => {
+    await prisma.reminder.update({ where: { id: reminderId }, data: { critical: true } });
+    const stale = await scan();
+    Object.assign(stale[0].user.preference!, { pushEnabled: false, smsEnabled: true, phoneNumber: '+12025550123' });
+    const sms = vi.spyOn(smsProvider, 'send').mockResolvedValue({ id: 'unexpected', status: 'SENT' });
+    const push = vi.spyOn(pushProvider, 'send').mockImplementationOnce(async () => {
+      // Prisma resolves delegate methods dynamically, so restore the actual function.
+      const original = prisma.reminder.findMany;
+      prisma.reminder.findMany = vi.fn().mockResolvedValue(stale) as unknown as typeof original;
+      try {
+        await tickReminders(at(0), { userId });
+      } finally {
+        prisma.reminder.findMany = original;
+      }
+      return { id: 'ok', status: 'SENT' };
+    });
+    await tickReminders(at(0), { userId });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(sms).not.toHaveBeenCalled();
+    expect(await channels()).toEqual(['push:SENT']);
+  });
+
+  it('never retries an expired claim or accepts a late failure as permission to retry', async () => {
+    const send = vi.spyOn(pushProvider, 'send').mockImplementationOnce(async () => {
+      await tickReminders(at(6), { userId });
+      return { id: '', status: 'FAILED', reason: 'timeout' };
+    });
+    await tickReminders(at(0), { userId });
+    await tickReminders(at(10), { userId });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await channels()).toEqual(['push:UNKNOWN']);
+    expect((await reminder()).status).toBe('FAILED');
+  });
+});
