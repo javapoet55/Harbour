@@ -17,8 +17,8 @@
     "db:reset": "tsx prisma/assert-local-sqlite.ts && prisma db push --force-reset --schema=prisma/sqlite/schema.prisma && tsx prisma/seed.ts",
     "postinstall": "prisma generate --schema=prisma/schema.prisma",
     "support:index": "node scripts/build-support-content.mjs",
-    "prebuild": "npm run support:index",
-    "predev": "npm run support:index",
+    "prebuild": "npm run support:index && node scripts/build-listen-voice.mjs",
+    "predev": "npm run support:index && node scripts/build-listen-voice.mjs",
     "test:support": "vitest run --config support-vitest.config.ts"
   },
   "dependencies": {
@@ -40,12 +40,15 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
+    "@echogarden/flite-wasi": "0.1.1",
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/web-push": "^3.6.4",
+    "esbuild": "0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "jsdom": "^26.1.0",
