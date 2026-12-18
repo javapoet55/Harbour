@@ -119,13 +119,16 @@ async function writableConnection(userId: string) {
 export async function pushTaskToExternal(userId: string, taskId: string) {
   const task = await prisma.task.findFirst({ where: { id: taskId, userId } });
   if (!task) return null;
+  const removing = task.deletedAt !== null || task.status === 'CANCELLED';
+  // No export to remove before first sync or after a successful deletion.
+  if (removing && !task.externalEventId) return null;
   const matches = task.externalEventId ? await prisma.calendarEvent.findMany({ where: { userId, externalId: task.externalEventId, ...(task.calendarEventId ? { id: task.calendarEventId } : {}) }, include: { connection: true } }) : [];
   if (task.externalEventId && (matches.length !== 1 || !matches[0].connection || matches[0].connection.userId !== userId)) throw new Error('CALENDAR_LINK_UNRESOLVED');
   const connection = task.externalEventId ? matches[0].connection : await writableConnection(userId);
   if (!connection) return null;
   if (!connection.writeEnabled || connection.status !== 'connected') throw new Error('CALENDAR_WRITE_DISABLED');
   const provider = await calendarProviderFor(connection);
-  if ((task.deletedAt || task.status === 'CANCELLED') && task.externalEventId) {
+  if (removing && task.externalEventId) {
     await provider.remove(task.externalEventId);
     await prisma.calendarEvent.updateMany({ where: { userId, id: matches[0].id }, data: { deletedAt: new Date() } });
     await prisma.task.update({ where: { id: task.id }, data: { externalEventId: null, calendarEventId: null } });
