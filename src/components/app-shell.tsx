@@ -23,7 +23,7 @@ const DESKTOP = [
   { href: '/', label: 'My Day', icon: Home },
   { href: '/tasks', label: 'Tasks', icon: CircleCheck },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
-  { href: '/execution-center', label: 'AI Execution Center', icon: CircleCheck },
+  { href: '/execution-center', label: 'AI Activity & Execution Center', icon: CircleCheck },
   { href: '/shopping', label: 'Shopping', icon: ShoppingCart },
   { href: '/moments', label: 'Moments', icon: CalendarHeart },
   { href: '/settings', label: 'Settings', icon: Settings },
