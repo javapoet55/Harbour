@@ -7,17 +7,26 @@ export async function GET(request: Request) {
   const token = new URL(request.url).searchParams.get('token');
   if (!validToken(token)) return page('<p>This link is invalid.</p>', 400);
   // Link scanners must not unsubscribe users. Only an explicit form submission changes preferences.
-  return page('<p>Stop receiving Nexdo product onboarding emails? Account security and task notifications are unaffected.</p><form method="post" action="/api/onboarding/unsubscribe"><input type="hidden" name="token" value="' + token + '"><button type="submit">Unsubscribe</button></form>');
+  return page('<p>Stop receiving Nexdo product emails? Account security and task notifications are unaffected.</p><form method="post" action="/api/onboarding/unsubscribe"><input type="hidden" name="token" value="' + token + '"><button type="submit">Unsubscribe</button></form>');
 }
 export async function POST(request: Request) {
   let token: unknown;
   try { token = (await request.formData()).get('token'); } catch { return page('<p>This link is invalid.</p>', 400); }
   if (!validToken(token)) return page('<p>This link is invalid.</p>', 400);
-  const job = await prisma.onboardingEmail.findUnique({ where: { unsubscribeTokenHash: tokenHash(token) }, select: { id: true, status: true, unsubscribedAt: true } });
+  const where = { unsubscribeTokenHash: tokenHash(token) };
+  const select = { userId: true };
+  const job = await prisma.onboardingEmail.findUnique({ where, select })
+    ?? await prisma.featureEmail.findUnique({ where, select });
   if (!job) return page('<p>This link is invalid or has expired.</p>', 400);
-  if (!job.unsubscribedAt) await prisma.$transaction([
-    prisma.onboardingEmail.updateMany({ where: { id: job.id, unsubscribedAt: null }, data: { unsubscribedAt: new Date() } }),
-    prisma.onboardingEmail.updateMany({ where: { id: job.id, status: { in: ['PENDING','RETRY'] } }, data: { status: 'SKIPPED', failureCode: 'UNSUBSCRIBED' } }),
+  const active = { userId: job.userId, unsubscribedAt: null };
+  const pending = { userId: job.userId, status: { in: ['PENDING','RETRY'] } };
+  const data = { unsubscribedAt: new Date() };
+  const skip = { status: 'SKIPPED', failureCode: 'UNSUBSCRIBED' };
+  await prisma.$transaction([
+    prisma.onboardingEmail.updateMany({ where: active, data }),
+    prisma.featureEmail.updateMany({ where: active, data }),
+    prisma.onboardingEmail.updateMany({ where: pending, data: skip }),
+    prisma.featureEmail.updateMany({ where: pending, data: skip }),
   ]);
-  return page('<p>You are unsubscribed from Nexdo product onboarding emails.</p>');
+  return page('<p>You are unsubscribed from Nexdo product emails.</p>');
 }
