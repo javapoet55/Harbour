@@ -677,7 +677,7 @@ private struct SignUpView: View {
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 28))
                         .overlay(RoundedRectangle(cornerRadius: 28).stroke(Color.nexdoIndigo.opacity(0.10), lineWidth: 1))
                         .shadow(color: .black.opacity(0.04), radius: 16, y: 6)
-                        Label("We protect your password and never store a readable copy.", systemImage: "lock.shield")
+                        Label(NewPasswordPolicy.hint, systemImage: "lock.shield")
                             .font(.footnote).foregroundStyle(Color.nexdoSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let localError {
@@ -752,7 +752,7 @@ private struct SignUpView: View {
     }
     @State private var verification: PendingEmailVerification?
     private var canCreate: Bool {
-        !model.busy && !checkingSignup && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && email.contains("@") && !password.isEmpty && password.utf8.count <= 72 && password == confirmation
+        !model.busy && !checkingSignup && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && email.contains("@") && NewPasswordPolicy.accepts(password) && password == confirmation
     }
     private func closeSignUp() {
         dismiss()
@@ -826,13 +826,14 @@ struct PasswordResetView: View {
                             }
                         RevealablePasswordField(title: "New password", text: $password)
                         RevealablePasswordField(title: "Confirm new password", text: $confirmation)
+                        Text(NewPasswordPolicy.hint).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 if let localError { Section { Text(localError).foregroundStyle(.red) } }
                 Section {
                     if codeSent {
                         Button(model.busy ? "Updating…" : "Update Password") { confirm() }
-                            .disabled(model.busy || code.count != 6 || password.isEmpty || password.utf8.count > 72)
+                            .disabled(model.busy || code.count != 6 || !NewPasswordPolicy.accepts(password))
                         Button("Send a new code") { requestCode() }.disabled(model.busy)
                     } else {
                         Button(model.busy ? "Sending…" : "Send Verification Code") { requestCode() }

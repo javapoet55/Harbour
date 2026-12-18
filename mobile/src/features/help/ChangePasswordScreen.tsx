@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GradientButton } from '../../components/GradientButton';
 import { InlineNavBar } from '../../components/InlineNavBar';
 import { closePresentedScreens, replaceWithSignIn } from '../../lib/sessionNavigation';
+import { isValidNewPassword, PASSWORD_HINT } from '../../schemas/passwordPolicy';
 import { useChangePassword } from '../../query/useAuth';
 import { useTheme } from '../../theme';
 import { FormButton, FormField, FormRow, FormScroll, FormSection, FormText } from '../moments/form';
@@ -16,19 +17,8 @@ import { useSecureScreen } from '../bugReport/coordinator';
  * out and Sign in opens, for the new password. A failure keeps the session and shows the server's text.
  */
 
-/** UTF-8 bytes, as `new.utf8.count` (bcrypt reads at most 72). */
-export function utf8Length(value: string): number {
-  let bytes = 0;
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes;
-}
-
-/** `valid` (:158-160): a current password, a non-empty new one and ≤ 72 bytes, confirmed, and different. */
 export function passwordChangeValid(current: string, next: string, confirmation: string): boolean {
-  return current !== '' && next !== '' && utf8Length(next) <= 72 && next === confirmation && next !== current;
+  return current !== '' && isValidNewPassword(next) && next === confirmation && next !== current;
 }
 
 export function ChangePasswordScreen({ onBack, onForgotPassword }: { onBack: () => void; onForgotPassword: () => void }) {
@@ -72,7 +62,7 @@ export function ChangePasswordScreen({ onBack, onForgotPassword }: { onBack: () 
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.fill, { backgroundColor: theme.colors.groupedBackground }]} testID="change-password-screen">
       <InlineNavBar backHidden={saving} onBack={onBack} testID="change-password-nav" title="Change password" />
       <FormScroll>
-        <FormSection disabled={saving} footer="Choose a password (72 bytes maximum). You’ll need to sign in again after changing your password.">
+        <FormSection disabled={saving} footer={`${PASSWORD_HINT} You’ll need to sign in again after changing your password.`}>
           <FormRow>
             <FormField autoCapitalize="none" autoComplete="current-password" autoCorrect={false} onChangeText={setCurrent} placeholder="Current password" secureTextEntry testID="change-password-current" textContentType="password" value={current} />
           </FormRow>

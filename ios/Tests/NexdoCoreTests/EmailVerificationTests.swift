@@ -2,6 +2,16 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func newPasswordPolicyChecksUnicodeLengthAndByteLimit() {
+    for value in ["a", String(repeating: " ", count: 15), "              a", String(repeating: "🔒", count: 14),
+                  String(repeating: "🔒", count: 19), String(repeating: "a", count: 73)] {
+        #expect(!NewPasswordPolicy.accepts(value))
+    }
+    #expect(NewPasswordPolicy.accepts(String(repeating: "a", count: 15)))
+    #expect(NewPasswordPolicy.accepts(String(repeating: "🔒", count: 18)))
+    #expect(NewPasswordPolicy.accepts("  a new passphrase  "))
+}
+
 @Test func verificationCodeKeepsExactlySixDigits() {
     #expect(VerificationCode.sanitized(" 12a3-45 678") == "123456")
     #expect(VerificationCode.sanitized("١٢٣٤٥٦") == "")

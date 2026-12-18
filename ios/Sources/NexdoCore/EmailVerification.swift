@@ -1,5 +1,14 @@
 import Foundation
 
+/// Applies only to new passwords. Check the length without changing what is sent.
+public enum NewPasswordPolicy {
+    public static let hint = "Use at least 15 characters, excluding spaces at either end (72 bytes maximum)."
+    public static func accepts(_ value: String) -> Bool {
+        let padding = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}\u{200B}"))
+        return value.utf8.count <= 72 && value.trimmingCharacters(in: padding).unicodeScalars.count >= 15
+    }
+}
+
 public struct RegistrationResponse: Decodable, Sendable {
     public let email: String
     public let verificationProof: String?

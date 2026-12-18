@@ -47,7 +47,7 @@ async function renderSignUp() {
 
 const submitState = () => screen.getByTestId('sign-up-submit').props.accessibilityState;
 
-async function fillIn({ password = 'a', confirmation }: { password?: string; confirmation?: string } = {}) {
+async function fillIn({ password = 'a new passphrase', confirmation }: { password?: string; confirmation?: string } = {}) {
   confirmation ??= password;
   await fireEvent.changeText(screen.getByLabelText('Full name'), 'Sri Ram');
   await fireEvent.changeText(screen.getByLabelText('Email address'), 'person@example.com');
@@ -81,7 +81,7 @@ describe('the layout (sign-up-v4)', () => {
     for (const caption of ['Full name', 'Email address', 'Password', 'Confirm password']) expect(screen.getByText(caption, { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByPlaceholderText('Your name')).toBeTruthy();
     expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
-    expect(screen.getByText('We protect your password and never store a readable copy.')).toBeTruthy();
+    expect(screen.getByText('Use at least 15 characters, excluding spaces at either end (72 bytes maximum).')).toBeTruthy();
     expect(screen.getByLabelText('Already have an account? Sign In')).toBeTruthy();
   });
 
@@ -100,12 +100,18 @@ describe('the layout (sign-up-v4)', () => {
   // `sign-up-v4-passwords-mismatch`: a mismatch only keeps the button grey; no message (the gate is `==`).
   it('keeps the button grey and quiet when the passwords differ', async () => {
     await renderSignUp();
-    await fillIn({ password: 'parity-pass', confirmation: 'parity-passx' });
+    await fillIn({ password: 'parity-passphrase', confirmation: 'parity-passphrasex' });
     expect(submitState().disabled).toBe(true);
     expect(screen.queryByTestId('sign-up-error')).toBeNull();
   });
 
-  // `password.utf8.count <= 72` (:753).
+  it.each(['a', ' '.repeat(15)])('disables signup for weak passwords: %p', async (password) => {
+    await renderSignUp();
+    await fillIn({ password });
+    expect(submitState().disabled).toBe(true);
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
   it('keeps the button grey for a password over 72 bytes', async () => {
     await renderSignUp();
     await fillIn({ password: 'é'.repeat(37) });
@@ -137,7 +143,7 @@ describe('creating the account (`create()`, :771-796)', () => {
     await fillIn();
     await fireEvent.press(screen.getByTestId('sign-up-submit'));
 
-    await waitFor(() => expect(mockRegister).toHaveBeenCalledWith('Sri Ram', 'person@example.com', 'a', undefined, 'turnstile-token'));
+    await waitFor(() => expect(mockRegister).toHaveBeenCalledWith('Sri Ram', 'person@example.com', 'a new passphrase', undefined, 'turnstile-token'));
     expect(mockAccountExists).toHaveBeenCalledWith('person@example.com');
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/verify-email', params: { email: 'person@example.com', reason: 'codeSent' } }));
   });
@@ -212,7 +218,7 @@ describe('Account already exists (sign-up-existing-account-alert)', () => {
   it('clears the passwords and opens Reset password with the address on “Yes, reset password”', async () => {
     mockAccountExists.mockResolvedValue({ exists: true });
     await renderSignUp();
-    await fillIn({ password: 'parity-pass' });
+    await fillIn({ password: 'parity-passphrase' });
     await fireEvent.press(screen.getByTestId('sign-up-submit'));
     await waitFor(() => expect(alert).toHaveBeenCalled());
 
@@ -227,12 +233,12 @@ describe('Account already exists (sign-up-existing-account-alert)', () => {
   it('keeps everything on “No”', async () => {
     mockAccountExists.mockResolvedValue({ exists: true });
     await renderSignUp();
-    await fillIn({ password: 'parity-pass' });
+    await fillIn({ password: 'parity-passphrase' });
     await fireEvent.press(screen.getByTestId('sign-up-submit'));
     await waitFor(() => expect(alert).toHaveBeenCalled());
     alertButtons().No.onPress?.();
     expect(mockPush).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Password').props.value).toBe('parity-pass');
+    expect(screen.getByLabelText('Password').props.value).toBe('parity-passphrase');
   });
 
   // `checkEmail()` (:759-769) on leaving the field: trimmed and lowercased, silent on failure.

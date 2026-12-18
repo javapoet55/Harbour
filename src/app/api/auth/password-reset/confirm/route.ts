@@ -8,7 +8,7 @@ async function healthHandlerPOST(req: Request) {
   try {
     await limitAuthRequest(req, 'verify');
     const body = await req.json().catch(() => ({}));
-    await resetPassword({ email: String(body.email ?? ''), code: String(body.code ?? ''), password: String(body.password ?? '') });
+    await resetPassword({ email: String(body.email ?? ''), code: String(body.code ?? ''), password: typeof body.password === 'string' ? body.password : '' });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return jsonError(error);

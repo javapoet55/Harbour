@@ -5,7 +5,8 @@ import { Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AuthFieldRow, GradientButton, KeyboardAvoidingView, KeyboardAwareScrollView, RevealablePasswordField, Text } from '../../src/components';
 import { RESET_CODE_FAILED, RESET_PASSWORD_FAILED, resetFailure, useConfirmPasswordReset, useRequestPasswordReset } from '../../src/query/useAuth';
-import { MAX_PASSWORD_BYTES, sanitizeCode, utf8Length } from '../../src/schemas/auth';
+import { isValidNewPassword, PASSWORD_HINT } from '../../src/schemas/passwordPolicy';
+import { sanitizeCode } from '../../src/schemas/auth';
 import { androidGroup, androidLabel, inputText, isAndroid, textStyles, useTheme } from '../../src/theme';
 import { closePresentedScreens, replaceWithSignIn } from '../../src/lib/sessionNavigation';
 import { useSession } from '../../src/store/session';
@@ -48,8 +49,7 @@ export default function ResetPassword() {
   const request = useRequestPasswordReset();
   const confirm = useConfirmPasswordReset(signedIn ? { beforeSessionEnds: closePresentedScreens } : {});
   const busy = request.isPending || confirm.isPending;
-  // RootView.swift:833: six digits and a password of 1–72 UTF-8 bytes (a80c206 dropped the 12-character minimum).
-  const canUpdate = !busy && code.length === 6 && password.length > 0 && utf8Length(password) <= MAX_PASSWORD_BYTES;
+  const canUpdate = !busy && code.length === 6 && isValidNewPassword(password);
 
   const close = () => router.back();
 
@@ -122,7 +122,7 @@ export default function ResetPassword() {
           </FormSection>
 
           {codeSent ? (
-            <FormSection header="Verification">
+            <FormSection header="Verification" footer={PASSWORD_HINT}>
               <FormRow>
                 <TextInput
                   // Android draws its own underline drawable behind a TextInput; it showed

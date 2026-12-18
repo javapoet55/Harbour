@@ -10,13 +10,13 @@ async function healthHandlerPOST(req: Request) {
     await limitAuthRequest(req, 'signup');
     const body = await req.json().catch(() => ({}));
     const email = normalizeEmail(String(body.email ?? ''));
-    validatePassword(String(body.password ?? ''));
+    const password = validatePassword(body.password);
     securityEvent('signup_started', email);
     await verifyBot(body.turnstileToken);
     const risk = await checkEmail(email);
     if (risk.decision === 'REJECT') { securityEvent('signup_email_risk_rejected', email); throw new Error(risk.reasonCodes[0]); }
     await limitCodeSend(email, 'verify');
-    const user = await registerAccount({ name: String(body.name ?? ''), email, password: String(body.password ?? '') });
+    const user = await registerAccount({ name: String(body.name ?? ''), email, password });
     let developmentCode: string | undefined;
     if (user) {
       try { developmentCode = (await sendEmailVerification(user, true)).developmentCode; }

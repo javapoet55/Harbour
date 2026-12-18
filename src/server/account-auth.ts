@@ -1,3 +1,4 @@
+import { validatePassword } from '@/lib/password-policy';
 import { onboardingSchedule } from '@/server/onboarding-policy';
 import bcrypt from 'bcryptjs';
 import { randomInt, timingSafeEqual } from 'node:crypto';
@@ -19,12 +20,7 @@ const MAX_SENDS_PER_WINDOW = 3;
 
 type CodePurpose = keyof typeof CODE_TTL_MINUTES;
 
-export function validatePassword(value: string) {
-  if (value.length === 0 || Buffer.byteLength(value, 'utf8') > 72) {
-    throw new Error('PASSWORD_POLICY');
-  }
-  return value;
-}
+export { validatePassword };
 
 export function normalizeEmail(value: string) {
   return normalizeSignupEmail(value);

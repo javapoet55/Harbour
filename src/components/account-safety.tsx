@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { PASSWORD_HINT } from '@/lib/password-policy';
 import { PasswordInput } from './password-input';
 import { BUG_MAX, bugIssue, canDeleteAccount, DELETE_WORD, passwordIssue, webBugReport, type BugReportRow } from '@/lib/account-safety';
 
@@ -44,7 +45,7 @@ export function ChangePasswordForm() {
       <label className="mt-3 block text-sm">Current password<PasswordInput autoComplete="current-password" value={current} disabled={busy} onChange={(event) => setCurrent(event.target.value)} /></label>
       <label className="mt-3 block text-sm">New password<PasswordInput autoComplete="new-password" value={next} disabled={busy} onChange={(event) => setNext(event.target.value)} /></label>
       <label className="mt-3 block text-sm">Confirm new password<PasswordInput autoComplete="new-password" value={confirm} disabled={busy} onChange={(event) => setConfirm(event.target.value)} /></label>
-      <p className="mt-2 text-xs text-[var(--muted)]">You’ll be signed out of Nexdo on every browser and phone, then sign in with the new password.</p>
+      <p className="mt-2 text-xs text-[var(--muted)]">{PASSWORD_HINT} You’ll be signed out of Nexdo on every browser and phone, then sign in with the new password.</p>
       {error && <p role="alert" className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
       <button type="submit" className="harbor-btn harbor-btn-brand mt-3" disabled={busy}>{busy ? 'Changing…' : 'Change password'}</button>
     </form>

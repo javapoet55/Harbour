@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CalendarCheck, CalendarDays, Home, Mail, Mic, Plus, Sparkles, Star, User } from 'lucide-react';
 import { SignupBotCheck } from '@/components/signup-bot-check';
+import { isValidNewPassword, MIN_PASSWORD_LENGTH, PASSWORD_HINT } from '@/lib/password-policy';
 import { AuthAlert, AuthButton, AuthField, AuthPassword, AuthShell } from '@/components/auth/auth-ui';
 
 const points = [
@@ -48,6 +49,7 @@ export default function SignupPage() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
+    if (!isValidNewPassword(password)) { setError(PASSWORD_HINT); return; }
     setIsSubmitting(true);
     try {
       const response = await fetch('/api/auth/register', {
@@ -89,7 +91,8 @@ export default function SignupPage() {
       <form onSubmit={onSubmit} className="au-form">
         <AuthField label="Full name" icon={User} value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" autoComplete="name" required />
         <AuthField label="Email address" icon={Mail} type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" required />
-        <AuthPassword label="Password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Create a password" autoComplete="new-password" minLength={1} required />
+        <AuthPassword label="Password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Create a password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} required />
+        <p className="au-note">{PASSWORD_HINT}</p>
         <div className="au-bot"><SignupBotCheck onToken={setTurnstileToken} attempt={attempt} /></div>
         {error && <AuthAlert kind="error">{error}</AuthAlert>}
         <AuthButton type="submit" disabled={isSubmitting || !turnstileToken}>{isSubmitting ? 'Creating account…' : 'Create free account'}</AuthButton>

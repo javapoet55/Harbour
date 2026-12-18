@@ -3,7 +3,6 @@ vi.mock('@/server/auth', () => ({ requireUser: vi.fn() }));
 vi.mock('@/server/session', () => ({ clearSession: vi.fn() }));
 vi.mock('@/server/session-store', () => ({ revokeAllSessions: vi.fn() }));
 vi.mock('@/server/db', () => ({ prisma: { user: { updateMany: vi.fn() } } }));
-vi.mock('@/server/account-auth', () => ({ validatePassword: (value: string) => { if (Buffer.byteLength(value) > 72) throw new Error('PASSWORD_POLICY'); } }));
 import bcrypt from 'bcryptjs';
 import { requireUser } from '@/server/auth';
 import { clearSession } from '@/server/session';
@@ -11,7 +10,7 @@ import { revokeAllSessions } from '@/server/session-store';
 import { prisma } from '@/server/db';
 import { POST } from './route';
 const oldPassword = 'old-password-123';
-const newPassword = 'a';
+const newPassword = 'a new passphrase';
 const request = (body: unknown) => POST(new Request('http://localhost/api/auth/change-password', { method: 'POST', body: JSON.stringify(body) }));
 beforeEach(async () => {
   vi.resetAllMocks();
@@ -28,6 +27,8 @@ describe('change password', () => {
     { currentPassword: 'wrong-password', newPassword, confirmPassword: newPassword },
     { currentPassword: oldPassword, newPassword, confirmPassword: 'different-password' },
     { currentPassword: oldPassword, newPassword: '', confirmPassword: '' },
+    { currentPassword: oldPassword, newPassword: 'a', confirmPassword: 'a' },
+    { currentPassword: oldPassword, newPassword: ' '.repeat(20), confirmPassword: ' '.repeat(20) },
     { currentPassword: oldPassword, newPassword: oldPassword, confirmPassword: oldPassword },
     { currentPassword: oldPassword, newPassword: '🔒'.repeat(20), confirmPassword: '🔒'.repeat(20) },
   ])('rejects invalid credentials without signing out', async body => {

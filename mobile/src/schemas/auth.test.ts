@@ -29,7 +29,7 @@ describe('signInSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('does not apply the 12-character rule, so existing accounts can still sign in', () => {
+  it('does not apply the new password rule, so existing accounts can still sign in', () => {
     expect(signInSchema.safeParse({ email: 'person@example.com', password: 'a' }).success).toBe(true);
   });
 });
@@ -46,8 +46,9 @@ describe('signUpSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it.each(['a', '123', 'password', ' ', '🔒'])('accepts a simple non-empty password: %s', password => {
-    expect(signUpSchema.safeParse({ ...valid, password, confirmation: password }).success).toBe(true);
+  it.each(['a', '123', 'password', ' '.repeat(15), 'a'.padEnd(15), '🔒'.repeat(14)])('rejects weak passwords: %p', password => {
+    expect(signUpSchema.safeParse({ ...valid, password, confirmation: password }).success).toBe(false);
+    expect(passwordResetConfirmSchema.safeParse({ code: '123456', password, confirmation: password }).success).toBe(false);
   });
 
   it('rejects an empty password', () => {
@@ -93,8 +94,8 @@ describe('passwordResetConfirmSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('accepts a short new password', () => {
-    expect(passwordResetConfirmSchema.safeParse({ code: '123456', password: 'short', confirmation: 'short' }).success).toBe(true);
+  it.each(['a'.repeat(15), '🔒'.repeat(18), '  a new passphrase  '])('preserves a valid new password: %p', password => {
+    expect(passwordResetConfirmSchema.parse({ code: '123456', password, confirmation: password }).password).toBe(password);
   });
 });
 
