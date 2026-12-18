@@ -580,7 +580,8 @@ private struct ExecuteEmailReview: View {
     @State private var notice = ""
     @State private var busy = false
     @State private var confirming = false
-    private var editable: Bool { draft.map { ["READY","FAILED"].contains($0.status) } ?? true }
+    @State private var needsRefresh = false
+    private var editable: Bool { !needsRefresh && (draft.map { ["READY","FAILED"].contains($0.status) } ?? true) }
     private var matches: Bool { draft?.recipient.caseInsensitiveCompare(target.recipient) == .orderedSame }
     private var sender: ExecuteEmailSnapshot.Account? { snapshot?.accounts.first { $0.provider == selected } }
     private var canSend: Bool { sender != nil && editable && matches && !subject.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && subject.count <= 160 && !message.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && message.count <= 10000 }
@@ -626,7 +627,8 @@ private struct ExecuteEmailReview: View {
                 } else if snapshot != nil { Text("Connected sending is not enabled on this server.").foregroundStyle(.secondary) }
                 Section {
                     Button("Refresh status") { run { try await refresh() } }
-                    if snapshot != nil && draft == nil { Button("Use device mail app instead") { onNative() } }
+                    if needsRefresh { Text("Refresh status before another review or send.") }
+                    if snapshot != nil && draft == nil && !needsRefresh { Button("Use device mail app instead") { onNative() } }
                 }
             }
             .disabled(busy)
@@ -652,7 +654,7 @@ private struct ExecuteEmailReview: View {
     private func install(_ value: ExecuteEmailDraft?) { draft = value; subject = value?.subject ?? ""; message = value?.body ?? "" }
     private func refresh() async throws {
         let value = try await model.executeEmailSnapshot(target.taskID)
-        snapshot = value; install(value.draft)
+        snapshot = value; install(value.draft); needsRefresh = false
         if !value.accounts.contains(where: { $0.provider == selected }) { selected = value.accounts.first?.provider }
     }
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
@@ -681,13 +683,14 @@ private struct ExecuteEmailReview: View {
         guard canSend, let draft, let account = sender else { return }
         let input = ExecuteEmailSend(input: .init(taskId: target.taskID, draftId: draft.id, revision: draft.revision, provider: account.provider, connectionKey: account.connectionKey, sender: account.email, recipient: draft.recipient, subject: subject, body: message))
         run {
+            needsRefresh = true
             do {
                 let result: ExecuteEmailSendResponse = try await model.executeEmailRequest(input)
-                install(result.draft); notice = result.message
+                install(result.draft); needsRefresh = false; notice = result.message
                 if result.draft?.status == "ACCEPTED" { onAccepted() }
             } catch {
                 try? await refresh()
-                throw error
+                notice = "Send result unavailable. Check the latest status and Sent mail before reviewing another attempt."
             }
         }
     }

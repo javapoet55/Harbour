@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { prisma } from './db';
-import { observedFetch, healthContext } from './health/telemetry';
-import { apiCostReport, estimateApiCost, numericUsage, apiCostOperation } from './ai-api-costs';
+import { observedFetch, healthContext, featureFor } from './health/telemetry';
+import { apiCostReport, ownerAiUsage, estimateApiCost, numericUsage, apiCostOperation } from './ai-api-costs';
 const feature = `cost-test-${crypto.randomUUID()}`;
 beforeEach(() => { vi.stubEnv('NEXDO_HEALTH_ENABLED', 'false'); vi.stubEnv('NEXDO_AI_PRICES_JSON', '{}'); });
 afterEach(async () => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); await prisma.aiApiReceipt.deleteMany({ where: { feature } }); });
@@ -76,4 +76,30 @@ it('attributes authenticated usage and applies report date bounds',async()=>{
   const old=await apiCostReport(new Date('2000-01-01'),new Date('2000-01-02'));
   expect(old.find(r=>r.feature===feature)).toBeUndefined();
  }finally{await prisma.aiApiReceipt.deleteMany({where:{feature}});await prisma.user.delete({where:{id:user.id}});}
+});
+
+it('isolates owner usage, bounds the period and never counts unknown costs as zero',async()=>{
+ const a=await prisma.user.create({data:{name:'A',email:`a-${crypto.randomUUID()}@example.test`,passwordHash:'unused'}});
+ const b=await prisma.user.create({data:{name:'B',email:`b-${crypto.randomUUID()}@example.test`,passwordHash:'unused'}});
+ const now=new Date(), from=new Date(+now-7*86400000);
+ const base={feature,operation:'General AI',model:'test',status:200};
+ try {
+  await prisma.aiApiReceipt.createMany({data:[
+   {...base,userId:a.id,createdAt:now,costUsd:0.00042,inputTokens:100,outputTokens:10},
+   {...base,userId:a.id,createdAt:now,status:429},
+   {...base,userId:a.id,createdAt:now,model:'unknown',inputTokens:12,outputTokens:0},
+   {...base,userId:b.id,createdAt:now,costUsd:99},
+   {...base,createdAt:now,costUsd:88},
+   {...base,userId:a.id,createdAt:new Date(+from-1),costUsd:77},
+   {...base,userId:a.id,createdAt:new Date(+now+1),costUsd:66}
+  ]});
+  const result=await ownerAiUsage(a.id,from,now);
+  expect(result.totals).toEqual({requests:3,pricedRequests:1,nonSuccessfulRequests:1,inputTokens:112,outputTokens:10,estimatedCostUsd:0.00042});
+  expect(result.groups.find(g=>g.model==='unknown')).toMatchObject({pricedRequests:0,estimatedCostUsd:null,outputTokens:0});
+  expect(JSON.stringify(result)).not.toContain(a.id);
+  expect((await ownerAiUsage(b.id,from,now)).totals.estimatedCostUsd).toBe(99);
+  const empty=await ownerAiUsage(a.id,new Date('2000-01-01'),new Date('2000-01-02'));
+  expect(empty.totals).toMatchObject({requests:0,estimatedCostUsd:null,inputTokens:null,outputTokens:null});
+  expect(featureFor('/api/execute-email')).toBe('Email Execute');
+ }finally{await prisma.aiApiReceipt.deleteMany({where:{feature}});await prisma.user.deleteMany({where:{id:{in:[a.id,b.id]}}});}
 });

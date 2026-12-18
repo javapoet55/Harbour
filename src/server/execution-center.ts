@@ -6,6 +6,8 @@ import {
   type Execution,
   type ExecutionPage,
 } from '@/lib/execution-center';
+import { ownerAiUsage } from '@/server/ai-api-costs';
+import { analyticsStart, executionAnalytics, type AnalyticsGroup } from '@/lib/execution-analytics';
 import { z } from 'zod';
 
 const cursorShape = z.tuple([z.iso.datetime(), z.string().min(1).max(200)]);
@@ -17,6 +19,7 @@ export const pageQuery = z.object({
     .enum(Object.keys(categories) as [Category, ...Category[]])
     .optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  analyticsDays: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90)])).optional(),
   cursor: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,512}$/)
@@ -53,8 +56,8 @@ const states = {
   accepted: ['waiting', 'Provider accepted · delivery unconfirmed'],
   confirmed: ['waiting', 'Store confirmed pickup time · waiting for ready'],
   ready: ['completed', 'Store verified ready for pickup'],
-  failed: ['attention', 'Submission rejected · fresh review required'],
-  uncertain: ['attention', 'Submission outcome unknown'],
+  failed: ['attention', 'Submission rejected · correct the problem and review a new approval before retrying'],
+  uncertain: ['attention', 'Submission outcome unknown · check Sent mail or contact the store directly; automatic retry is blocked'],
   overdue: ['attention', 'Provider accepted · store response overdue'],
   closed: ['attention', 'Task or list closed before submission'],
   cancelled: ['cancelled', 'Task cancelled without a successful submission'],
@@ -156,14 +159,15 @@ export async function executionPage(
     WHEN submission = 'FAILED' THEN 'failed'
     WHEN (agent = 'email' AND submission = 'READY') OR (agent = 'shopping' AND submission = 'DRAFT') THEN 'draft'
     ELSE 'unknown' END AS state FROM sources),
-  history AS (SELECT mapped.*, CASE state
+  categorized AS (SELECT mapped.*, CASE state
     ${Prisma.join(
       Object.entries(states).map(
         ([state, [category]]) => Prisma.sql`WHEN ${state} THEN ${category}`,
       ),
       ' ',
     )}
-    END AS category FROM mapped
+    END AS category FROM mapped),
+  history AS (SELECT * FROM categorized
     WHERE 1=1
       ${query.agent ? Prisma.sql`AND agent = ${query.agent}` : Prisma.empty}
       ${query.q ? Prisma.sql`AND LOWER(title) LIKE LOWER(${'%' + query.q.replace(/[!%_]/g, '!$&') + '%'}) ESCAPE '!'` : Prisma.empty})`;
@@ -176,15 +180,20 @@ export async function executionPage(
         ]
       : []),
   ];
-  const [totals, rows] = await prisma.$transaction(
-    [
-      prisma.$queryRaw<
+  const {totals, rows, analyticsRows} = await prisma.$transaction(
+    async (tx) => {
+      const totals = await tx.$queryRaw<
         { category: Category; n: bigint }[]
-      >`${history} SELECT category, COUNT(*) AS n FROM history GROUP BY category`,
-      prisma.$queryRaw<Row[]>`${history} SELECT * FROM history
+      >`${history} SELECT category, COUNT(*) AS n FROM history GROUP BY category`;
+      const rows = await tx.$queryRaw<Row[]>`${history} SELECT * FROM history
       ${conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty}
-      ORDER BY "createdAt" DESC, id DESC LIMIT ${query.limit + 1}`,
-    ],
+      ORDER BY "createdAt" DESC, id DESC LIMIT ${query.limit + 1}`;
+      const analyticsRows = query.analyticsDays ? await tx.$queryRaw<AnalyticsGroup[]>`${history}
+        SELECT agent, category, state, submission, response, COUNT(*) AS n FROM categorized
+        WHERE agent IN ('email','shopping') AND "createdAt"  >= ${analyticsStart(now, query.analyticsDays)} AND "createdAt" <= ${now}
+        GROUP BY agent, category, state, submission, response` : [];
+      return { totals, rows, analyticsRows };
+    },
     { isolationLevel: 'Serializable' },
   );
   const counts = {
@@ -248,7 +257,9 @@ export async function executionPage(
           'base64url',
         )
       : null;
-  return { counts, items, nextCursor };
+  // Usage telemetry is optional: its failure must not block pending approvals.
+  const aiUsage = query.analyticsDays ? await ownerAiUsage(owner, analyticsStart(now, query.analyticsDays), now).catch(() => null) : undefined;
+  return { counts, items, nextCursor, ...(query.analyticsDays ? {analytics: executionAnalytics(analyticsRows, query.analyticsDays, now), aiUsage} : {}) };
 }
 
 // Rolling window of account-attributed receipts. Null prices are not zero-cost calls.

@@ -9,6 +9,9 @@ on:
       - 'src/components/execution-email-approval.tsx'
       - 'mobile/src/components/ExecutionSummary*'
       - 'src/server/execute-email/**'
+      - 'src/server/ai-api-costs*'
+      - 'src/server/health/telemetry.ts'
+      - 'src/lib/ai-usage-summary*'
       - 'src/app/api/execute-email/**'
       - 'prisma/**'
       - 'src/server/shopping-agent/**'
@@ -20,6 +23,22 @@ on:
       - 'mobile/src/actions/**'
       - 'ios/App/TaskAction*.swift'
       - 'ios/App/NexdoApp.swift'
+      - '.github/workflows/execute-email-checks.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*[Ee]xecution[Cc]enter*'
+      - '**/execution-center/**'
+      - 'src/server/execute-email/**'
+      - 'src/server/ai-api-costs*'
+      - 'src/server/health/telemetry.ts'
+      - 'src/lib/ai-usage-summary*'
+      - 'src/server/shopping-agent/**'
+      - 'src/components/shopping-agent*'
+      - 'src/components/execution-email-approval.tsx'
+      - 'mobile/src/components/Execution*'
+      - 'mobile/src/components/ExecuteEmailReview.tsx'
+      - 'ios/App/TaskAction*.swift'
       - '.github/workflows/execute-email-checks.yml'
   workflow_dispatch:
 
@@ -47,7 +66,7 @@ jobs:
       - run: npm ci
       - run: npm run db:generate
       - run: npm run typecheck
-      - run: npm test -- src/server/execution-center.test.ts src/server/execute-email/service.test.ts src/server/shopping-agent/service.test.ts
+      - run: npm test -- src/lib/ai-usage-summary.test.ts src/server/ai-api-costs.test.ts src/server/execution-center.test.ts src/server/execute-email/service.test.ts src/server/shopping-agent/service.test.ts
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 20
