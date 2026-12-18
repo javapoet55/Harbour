@@ -1,9 +1,24 @@
 # Daily food check-in calls (Calorie Tracker backend)
 
-An AI agent phones the user at their chosen time (default 20:00), asks what they ate, logs each food
-with calories computed in code from USDA / Open Food Facts data, reads the list back, and saves it
-after the user confirms. Calls are capped at 5 minutes. The feature is **off** until
-`NUTRITION_CALLS_ENABLED=true`.
+## Keypad check-ins
+
+Calls stay off by default. Set both `NUTRITION_CALLS_ENABLED=true` and
+`NUTRITION_CALL_MODE=keypad` to enable verified, opt-in check-ins. Configure
+HTTPS APP_URL and Twilio credentials below. Schedule the authenticated tick
+every minute for scheduled calls. Keypad mode requires no media worker,
+voice secret or OpenAI key. Unset the enable flag to stop calls.
+
+NexDo calls the verified user only. Press 1 to hear the first screened
+observation from the existing daily insight, or 2 to skip. The fallback
+directs the user to the app. The phone accepts keypad input only. It cannot
+log meals, call a third party, or open an audio stream. No speech or
+transcript goes to a model. Completion means a keypad response was accepted,
+not proof that the caller heard the whole message.
+
+## Legacy voice worker (disabled by media policy)
+
+The following describes the historical realtime flow. The enable flag alone
+cannot activate it.
 
 ## How a call flows
 

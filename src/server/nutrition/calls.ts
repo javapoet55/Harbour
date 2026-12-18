@@ -1,3 +1,4 @@
+import { blockedInput } from '@/lib/prompt-policy';
 import { voiceTokenReceipt } from '@/lib/voice-tokens';
 import { takeAiQuota } from '@/server/ai-quota';
 import { recordVoiceTokens } from '@/server/voice/tokens';
@@ -15,7 +16,7 @@ import { dailyInsight, handleInsight } from './insights';
 import { defaultLookup } from './log';
 import { nutritionCallSession } from './session';
 import { dueCall, localDateIn, withinCallWindow } from './time';
-import { callToken, createTwilioCall, hangupTwiml, streamTwiml } from './twilio';
+import { callToken, createTwilioCall, hangupTwiml, streamTwiml, xmlEscape } from './twilio';
 
 type Call = NonNullable<Awaited<ReturnType<typeof prisma.nutritionCall.findUnique>>>;
 const TERMINAL = ['COMPLETED', 'NO_ANSWER', 'VOICEMAIL', 'FAILED', 'CANCELLED', 'SKIPPED', 'EXPIRED'];
@@ -29,7 +30,7 @@ const attemptNumber = (attempt: number) => attempt % MANUAL_ATTEMPT_BASE;
 const isUniqueViolation = (e: unknown) => !!e && typeof e === 'object' && 'code' in e && (e as { code: unknown }).code === 'P2002';
 
 export function callsConfigured(cfg = nutritionCallConfig()) {
-  return !!(cfg.appUrl && cfg.workerUrl && cfg.workerSecret && cfg.twilio.accountSid && cfg.twilio.authToken && cfg.twilio.from);
+  return !!(cfg.enabled && cfg.appUrl && (cfg.keypad ? cfg.appUrl.startsWith('https://') : cfg.workerUrl && cfg.workerSecret) && cfg.twilio.accountSid && cfg.twilio.authToken && cfg.twilio.from);
 }
 
 /** Minute tick: queue today's due calls, dial queued calls, retire stale rows. Idempotent under overlap. */
@@ -38,7 +39,7 @@ export async function runNutritionTick(now = new Date(), dial: (id: string) => P
   if (!callsConfigured(cfg)) return { status: 'not_configured' as const };
   let queued = 0, dialed = 0, expired = 0, stale = 0;
   const settings = await prisma.nutritionCallSettings.findMany({
-    where: { enabled: true, phoneVerifiedAt: { not: null }, phoneE164: { not: null } },
+    where: { enabled: true, ...(cfg.keypad ? { consentAt: { not: null } } : {}), phoneVerifiedAt: { not: null }, phoneE164: { not: null } },
     select: { userId: true, localTime: true, timeZone: true },
   });
   for (const s of settings) {
@@ -62,11 +63,12 @@ export async function runNutritionTick(now = new Date(), dial: (id: string) => P
 
 export async function dialCall(callId: string) {
   const cfg = nutritionCallConfig();
+  if (!callsConfigured(cfg)) return { status: 'not_configured' as const };
   const claimed = await prisma.nutritionCall.updateMany({ where: { id: callId, status: 'QUEUED' }, data: { status: 'DIALING' } });
   if (!claimed.count) return { status: 'not_claimed' as const };
   const call = await prisma.nutritionCall.findUniqueOrThrow({ where: { id: callId } });
   const settings = await prisma.nutritionCallSettings.findUnique({ where: { userId: call.userId } });
-  if (!settings?.enabled || !settings.phoneVerifiedAt || !settings.phoneE164 || !withinCallWindow(settings.timeZone, new Date())) {
+  if (!settings?.enabled || (cfg.keypad && !settings.consentAt) || !settings.phoneVerifiedAt || !settings.phoneE164 || !withinCallWindow(settings.timeZone, new Date())) {
     await prisma.nutritionCall.update({ where: { id: callId }, data: { status: 'CANCELLED', endReason: 'not_eligible' } });
     return { status: 'cancelled' as const };
   }
@@ -90,6 +92,7 @@ export async function requestCallNow(userId: string, now = new Date()) {
   const cfg = nutritionCallConfig();
   if (!cfg.enabled || !callsConfigured(cfg)) throw new NutritionError('CALLS_UNAVAILABLE');
   const settings = await prisma.nutritionCallSettings.findUnique({ where: { userId } });
+  if (cfg.keypad && (!settings?.enabled || !settings.consentAt)) throw new NutritionError('CALLS_UNAVAILABLE');
   if (!settings?.phoneVerifiedAt || !settings.phoneE164) throw new NutritionError('PHONE_NOT_VERIFIED');
   if (!withinCallWindow(settings.timeZone, now)) throw new NutritionError('OUTSIDE_CALL_WINDOW');
   await takeAiQuota({ id: userId, timeZone: settings.timeZone }, 'checkin_call', now);
@@ -108,11 +111,52 @@ export async function requestCallNow(userId: string, now = new Date()) {
   return { callId: call.id, status: result.status };
 }
 
-/** TwiML for the answered call: bridge humans to the voice worker, hang up on machines. */
+// Only DTMF reaches this flow. The signed Twilio callback must match the
+// verified destination and the SID recorded when NexDo placed the call.
+async function keypadCall(call: Call, params: Record<string, string>, appUrl: string) {
+  if (!call.twilioCallSid || call.twilioCallSid !== params.CallSid) return hangupTwiml();
+  const settings = await prisma.nutritionCallSettings.findUnique({ where: { userId: call.userId } });
+  if (!settings?.enabled || !settings.consentAt || !settings.phoneVerifiedAt || settings.phoneE164 !== params.To) return hangupTwiml();
+  if (call.status === 'DIALING' && params.Digits === undefined) {
+    if (params.AnsweredBy !== 'human') {
+      await finalizeCall(call.id, { status: 'VOICEMAIL', endReason: 'not_human' });
+      return hangupTwiml();
+    }
+    const started = await prisma.nutritionCall.updateMany({
+      where: { id: call.id, status: 'DIALING', twilioCallSid: params.CallSid },
+      data: { status: 'IN_PROGRESS', startedAt: new Date(), answeredBy: 'human', endReason: 'keypad_pending' },
+    });
+    if (!started.count) return hangupTwiml();
+    const action = xmlEscape(appUrl + '/api/nutrition-calls/twiml?callId=' + encodeURIComponent(call.id));
+    return '<Response><Gather input="dtmf" numDigits="1" timeout="8" method="POST" action="' + action + '"><Say voice="Polly.Joanna">This is your automated NexDo check-in. Press 1 to hear your daily insight or 2 to skip today.</Say></Gather><Hangup/></Response>';
+  }
+  if (call.status !== 'IN_PROGRESS' || call.endReason !== 'keypad_pending' || !['1','2'].includes(params.Digits)) return hangupTwiml();
+  const skip = params.Digits === '2';
+  const insight = skip ? null : await dailyInsight(call.userId, call.localDate).catch(() => null);
+  // Keep the suggestion in the app. Never read a list title or other free text.
+  const observation = insight?.state === 'open' ? insight.text.split(/(?<=\.) /, 1)[0] : '';
+  const message = skip ? 'Check-in skipped.' : observation && !blockedInput(observation)
+    ? observation + ' Open NexDo for details.' : 'Open NexDo to review your food log.';
+  const claimed = await prisma.$transaction(async tx => {
+    const result = await tx.nutritionCall.updateMany({
+      where: { id: call.id, status: 'IN_PROGRESS', endReason: 'keypad_pending', twilioCallSid: params.CallSid },
+      data: { status: skip ? 'SKIPPED' : 'COMPLETED', endReason: skip ? 'keypad_skip' : 'keypad_insight', endedAt: new Date() },
+    });
+    if (result.count) await tx.nutritionCallSettings.updateMany({
+      where: { userId: call.userId, repeatDaily: false, updatedAt: settings.updatedAt }, data: { enabled: false },
+    });
+    return result.count;
+  });
+  return claimed ? '<Response><Say voice="Polly.Joanna">' + xmlEscape(message) + '</Say><Hangup/></Response>' : hangupTwiml();
+}
+
+
 export async function twimlForCall(callId: string, params: Record<string, string>) {
   const cfg = nutritionCallConfig();
   const call = await prisma.nutritionCall.findUnique({ where: { id: callId } });
-  if (!call || call.status !== 'DIALING' || (call.twilioCallSid && params.CallSid && call.twilioCallSid !== params.CallSid)) return hangupTwiml();
+  if (!callsConfigured(cfg) || !call) return hangupTwiml();
+  if (cfg.keypad) return keypadCall(call, params, cfg.appUrl);
+  if (!cfg.realtime || call.status !== 'DIALING' || (call.twilioCallSid && params.CallSid && call.twilioCallSid !== params.CallSid)) return hangupTwiml();
   const answeredBy = params.AnsweredBy ?? null;
   if (answeredBy && /^(machine|fax)/.test(answeredBy)) {
     await finalizeCall(callId, { status: 'VOICEMAIL', endReason: answeredBy, answeredBy });
@@ -132,6 +176,14 @@ export async function handleCallStatus(callId: string, params: Record<string, st
   const call = await prisma.nutritionCall.findUnique({ where: { id: callId } });
   if (!call || (call.twilioCallSid && params.CallSid && call.twilioCallSid !== params.CallSid)) return;
   const status = params.CallStatus;
+  if (call.endReason === 'keypad_pending') {
+    if (call.twilioCallSid !== params.CallSid || !['completed','failed','canceled'].includes(status)) return;
+    await prisma.nutritionCall.updateMany({
+      where: { id: callId, status: 'IN_PROGRESS', endReason: 'keypad_pending' },
+      data: { status: status === 'completed' ? 'SKIPPED' : 'FAILED', endReason: 'keypad_no_response', endedAt: new Date() },
+    });
+    return;
+  }
   if (['no-answer', 'busy', 'canceled'].includes(status) && call.status === 'DIALING') await finalizeCall(callId, { status: 'NO_ANSWER', endReason: status });
   else if (status === 'failed' && !TERMINAL.includes(call.status)) await finalizeCall(callId, { status: 'FAILED', endReason: 'twilio_failed' });
   else if (status === 'completed' && !TERMINAL.includes(call.status)) {
@@ -202,8 +254,9 @@ async function applyNoAnswerPolicy(call: Call) {
 
 export async function sessionForCall(callId: string, twilioCallSid?: string) {
   const cfg = nutritionCallConfig();
+  if (!cfg.enabled || !cfg.realtime) throw new NutritionError('CALLS_UNAVAILABLE');
   const call = await prisma.nutritionCall.findUnique({ where: { id: callId }, include: { user: { select: { name: true } } } });
-  if (!call || call.status !== 'IN_PROGRESS' || (twilioCallSid && call.twilioCallSid && call.twilioCallSid !== twilioCallSid)) throw new NutritionError('NOT_FOUND');
+  if (!call || call.endReason === 'keypad_pending' || call.status !== 'IN_PROGRESS' || (twilioCallSid && call.twilioCallSid && call.twilioCallSid !== twilioCallSid)) throw new NutritionError('NOT_FOUND');
   const settings = await prisma.nutritionCallSettings.findUniqueOrThrow({ where: { userId: call.userId } });
   // Entries from the app or earlier calls today (callId is null for app entries; NOT alone would drop them).
   const logged = await prisma.foodLogEntry.findMany({ where: { userId: call.userId, localDate: call.localDate, OR: [{ callId: null }, { callId: { not: callId } }] }, orderBy: { createdAt: 'asc' }, take: 40 });
@@ -243,7 +296,7 @@ async function dayTotal(userId: string, localDate: string) {
 /** Executes one model tool call for an in-progress call. Errors are returned to the model as data, never thrown. */
 export async function executeTool(callId: string, name: string, rawArgs: unknown, lookup: FoodLookup = defaultLookup): Promise<ToolResult> {
   const call = await prisma.nutritionCall.findUnique({ where: { id: callId } });
-  if (!call || call.status !== 'IN_PROGRESS') return { error: 'call_not_active', end: true };
+  if (!nutritionCallConfig().realtime || !call || call.endReason === 'keypad_pending' || call.status !== 'IN_PROGRESS') return { error: 'call_not_active', end: true };
   if (!(name in toolSchemas)) return { error: 'unknown_tool' };
   const parsed = toolSchemas[name as ToolName].safeParse(rawArgs);
   if (!parsed.success) return { error: 'invalid_arguments', detail: parsed.error.issues.slice(0, 3).map(i => `${i.path.join('.')}: ${i.message}`) };
@@ -356,9 +409,10 @@ export const completeInput = z.object({
 
 /** The worker's end-of-call report. A call the model skipped is SKIPPED; everything else answered is COMPLETED. */
 export async function completeCall(callId: string, raw: unknown) {
+  if (!nutritionCallConfig().realtime) throw new NutritionError('CALLS_UNAVAILABLE');
   const input = completeInput.parse(raw);
   const call = await prisma.nutritionCall.findUnique({ where: { id: callId } });
-  if (!call) throw new NutritionError('NOT_FOUND');
+  if (!call || call.endReason === 'keypad_pending') throw new NutritionError('NOT_FOUND');
   for (const value of input.tokenReceipts ?? []) {
     const receipt = voiceTokenReceipt.safeParse(value);
     if (receipt.success) {
