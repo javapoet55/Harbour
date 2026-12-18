@@ -16,6 +16,7 @@ model User {
   listenDiscoverySaved ListenDiscoverySaved[]
   listenDiscoveryLaunches ListenDiscoveryLaunch[]
   onboardingEmail OnboardingEmail?
+  featureEmail FeatureEmail?
   listenEpisodes ListenEpisode[]
   aiDailyUsage AiDailyUsage[]
   notes Note[]
@@ -1294,4 +1295,31 @@ model ListenPlay {
   userId String
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@id([day,userId])
+}
+
+model FeatureEmail {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipientHash String @unique
+  dueAt DateTime
+  expiresAt DateTime
+  nextAttemptAt DateTime
+  status String @default("PENDING")
+  attempts Int @default(0)
+  claimedAt DateTime?
+  acceptedAt DateTime?
+  providerMessageId String?
+  failureCode String?
+  unsubscribeTokenHash String? @unique
+  unsubscribedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+}
+
+model FeatureLaunch {
+  id String @id
+  createdAt DateTime @default(now())
 }
