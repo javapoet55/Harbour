@@ -1,0 +1,40 @@
+name: Calendar and reminder reliability
+on:
+  pull_request:
+    paths:
+      - 'src/server/calendar*'
+      - 'src/server/reminder*'
+      - 'src/server/tasks.ts'
+      - 'src/server/core-reliability*'
+      - 'src/server/event-calendar*'
+      - 'src/providers/**'
+      - 'src/app/api/calendar/**'
+      - 'src/app/api/tasks/**'
+      - 'src/lib/calendar*'
+      - 'src/components/calendar-events.tsx'
+      - 'prisma/**'
+      - '.github/workflows/core-reliability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reliability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HARBOR_DATABASE_URL: postgresql://test:test@localhost:5432/test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: >-
+          npm test -- --maxWorkers=1 --minWorkers=1
+          src/server/core-reliability.integration.test.ts
+          src/server/calendar-sync-batching.integration.test.ts
+          src/server/calendar-sync-auth.integration.test.ts
+          src/server/event-calendar-writeback.integration.test.ts
+          src/app/api/calendar/events/ src/lib/calendar-events.test.ts

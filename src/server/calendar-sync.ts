@@ -1,6 +1,7 @@
 import { prisma } from './db';
 import { calendarProviderFor, isCalendarAuthFailure, isCalendarListAuthFailure } from '@/providers/calendar';
-import type { CalendarConnection, Prisma } from '@/generated/prisma';
+import { createKey, reconcileTasks, withCalendarLease } from './calendar-links';
+import type { CalendarEvent, CalendarConnection, Prisma } from '@/generated/prisma';
 import type { CalendarPushResult } from '@/lib/calendar-push';
 import { log } from '@/lib/logger';
 
@@ -24,6 +25,7 @@ export async function syncConnection(userId: string, connectionId: string) {
   const syncVersion = await prisma.calendarConnection.findUniqueOrThrow({ where: { id: connection.id } });
   const from = new Date(Date.now() - 30 * 86400000);
   const to = new Date(Date.now() + 365 * 86400000);
+  const listStarted = new Date();
   let result;
   let fullSnapshot = !syncVersion.syncToken;
   // Only a lost sign-in or a missing calendar (404: deleted or unshared) marks the connection for
@@ -52,42 +54,50 @@ export async function syncConnection(userId: string, connectionId: string) {
   const version = new Date(Math.max(+lastSyncedAt, +syncVersion.updatedAt + 1));
   const claimed = await prisma.calendarConnection.updateMany({ where: { id: connection.id, userId, updatedAt: syncVersion.updatedAt }, data: { updatedAt: version } });
   if (claimed.count !== 1) throw new Error('CALENDAR_SYNC_STALE');
-  const previous = await prisma.calendarEvent.findMany({ where: { userId, connectionId: connection.id } });
-  const byKey = new Map(previous.map((event) => [event.syncKey, event]));
-  // Nexdo events written to this calendar come back in the listing; the Nexdo row is the original.
-  const pushed = new Set((await prisma.calendarEvent.findMany({ where: { userId, pushedConnectionId: connection.id, pushedExternalId: { not: null } }, select: { pushedExternalId: true } })).map((event) => event.pushedExternalId));
+  const previous = await prisma.calendarEvent.findMany({ where: { userId, connectionId } });
+  const byKey = new Map(previous.map(row => [row.syncKey, row]));
+  // Retain provider identities on deleted originals so stale pages cannot import copies.
+  const originals = await prisma.calendarEvent.findMany({ where: { userId, pushedConnectionId: connectionId } });
+  const pushed = new Map(originals.map(row => [row.pushedExternalId ?? row.externalId, row]));
   const writes: Array<(tx: Prisma.TransactionClient) => Promise<unknown>> = [];
   let created = 0; let updated = 0; let deleted = 0;
   const seen = new Set<string>();
-  for (const event of result.events) {
-    const syncKey = `${connection.id}:${event.externalId}`;
-    const existing = byKey.get(syncKey);
-    if (pushed.has(event.externalId!)) {
-      // A sync that ran between the provider write and storing its id imported a copy; retire it.
-      if (existing && !existing.deletedAt) writes.push((tx) => tx.calendarEvent.update({ where: { id: existing.id }, data: { deletedAt: lastSyncedAt } }));
-      continue;
-    }
-    seen.add(syncKey);
-    if (event.deleted) {
-      if (existing && !existing.deletedAt) {
-        writes.push((tx) => tx.calendarEvent.update({ where: { id: existing.id }, data: { deletedAt: lastSyncedAt } }));
-        deleted += 1;
-      }
-      continue;
-    }
-    writes.push((tx) => tx.calendarEvent.upsert({
-      where: { syncKey },
-      update: { title: event.title, notes: event.notes ?? '', startAt: event.startAt, endAt: event.endAt, allDay: event.allDay ?? false, location: event.location ?? '', deletedAt: null },
-      create: { userId, connectionId: connection.id, title: event.title, notes: event.notes ?? '', startAt: event.startAt, endAt: event.endAt, allDay: event.allDay ?? false, location: event.location ?? '', source: connection.provider, externalId: event.externalId, syncKey, timeZone: 'UTC' },
-    }));
-    if (existing) updated += 1; else created += 1;
+  function retire(row: CalendarEvent) {
+    if (row.deletedAt) return;
+    writes.push(async tx => {
+      const changed = await tx.calendarEvent.updateMany({ where: { userId, id: row.id, updatedAt: row.updatedAt, deletedAt: null }, data: { deletedAt: lastSyncedAt } });
+      if (changed.count) { deleted++; await reconcileTasks(tx, row, null); }
+    });
   }
-  // A replacement snapshot has no tombstones for events no longer in the result.
+  // Delta pages can repeat an id. Only apply its final state.
+  for (const event of new Map(result.events.map(item => [item.externalId!, item])).values()) {
+    const syncKey = connectionId + ':' + event.externalId;
+    const mirror = byKey.get(syncKey);
+    const original = pushed.get(event.externalId!);
+    if (original && mirror) { retire(mirror); seen.add(mirror.id); }
+    const existing = original ?? mirror;
+    if (existing) seen.add(existing.id);
+    if (existing?.deletedAt || (existing && existing.updatedAt > listStarted)) continue;
+    if (event.deleted) { if (existing) retire(existing); continue; }
+    const data = { title: event.title, notes: event.notes ?? '', startAt: event.startAt, endAt: event.endAt, allDay: event.allDay ?? false, location: event.location ?? '' };
+    if (!existing) {
+      writes.push(tx => tx.calendarEvent.upsert({ where: { syncKey }, update: {},
+        create: { ...data, userId, connectionId, source: connection.provider, externalId: event.externalId, syncKey, timeZone: 'UTC' },
+      }));
+      created++;
+    } else {
+      updated++;
+      writes.push(async tx => {
+        const changed = await tx.calendarEvent.updateMany({ where: { userId, id: existing.id, updatedAt: existing.updatedAt, deletedAt: null }, data });
+        if (changed.count && (existing.title !== data.title || existing.notes !== data.notes || +existing.startAt !== +data.startAt || +existing.endAt !== +data.endAt)) {
+          await reconcileTasks(tx, existing, data);
+        }
+      });
+    }
+  }
   if (fullSnapshot) {
-    const missing = previous.filter((event) => !event.deletedAt && event.endAt > from && event.startAt < to && !seen.has(event.syncKey ?? ''));
-    for (let i = 0; i < missing.length; i += SYNC_WRITE_BATCH) {
-      const ids = missing.slice(i, i + SYNC_WRITE_BATCH).map((event) => event.id);
-      writes.push(async (tx) => { deleted += (await tx.calendarEvent.updateMany({ where: { userId, id: { in: ids } }, data: { deletedAt: lastSyncedAt } })).count; });
+    for (const row of [...previous, ...originals]) {
+      if (!seen.has(row.id) && row.endAt > from && row.startAt < to && row.updatedAt <= listStarted) retire(row);
     }
   }
   // One transaction per batch keeps each well inside the transaction timeout however large the calendar.
@@ -117,31 +127,63 @@ async function writableConnection(userId: string) {
 }
 
 export async function pushTaskToExternal(userId: string, taskId: string) {
-  const task = await prisma.task.findFirst({ where: { id: taskId, userId } });
-  if (!task) return null;
-  const matches = task.externalEventId ? await prisma.calendarEvent.findMany({ where: { userId, externalId: task.externalEventId, ...(task.calendarEventId ? { id: task.calendarEventId } : {}) }, include: { connection: true } }) : [];
-  if (task.externalEventId && (matches.length !== 1 || !matches[0].connection || matches[0].connection.userId !== userId)) throw new Error('CALENDAR_LINK_UNRESOLVED');
-  const connection = task.externalEventId ? matches[0].connection : await writableConnection(userId);
-  if (!connection) return null;
-  if (!connection.writeEnabled || connection.status !== 'connected') throw new Error('CALENDAR_WRITE_DISABLED');
-  const provider = await calendarProviderFor(connection);
-  if ((task.deletedAt || task.status === 'CANCELLED') && task.externalEventId) {
-    await provider.remove(task.externalEventId);
-    await prisma.calendarEvent.updateMany({ where: { userId, id: matches[0].id }, data: { deletedAt: new Date() } });
-    await prisma.task.update({ where: { id: task.id }, data: { externalEventId: null, calendarEventId: null } });
-    return { deleted: true };
-  }
-  if (!task.startAt) return null;
-  const endAt = new Date(task.startAt.getTime() + (task.durationMin || 30) * 60000);
-  const written = await provider.upsert({ title: task.title, startAt: task.startAt, endAt, notes: task.notes, externalId: task.externalEventId ?? undefined });
-  const mirror = await prisma.calendarEvent.upsert({ where: { syncKey: `${connection.id}:${written.externalId}` },
-    create: { userId, connectionId: connection.id, source: connection.provider, externalId: written.externalId, syncKey: `${connection.id}:${written.externalId}`, title: task.title, startAt: task.startAt, endAt, notes: task.notes, timeZone: task.timeZone },
-    update: { title: task.title, startAt: task.startAt, endAt, notes: task.notes, deletedAt: null },
+  const key = 'task:' + taskId;
+  return withCalendarLease(key, async () => {
+    const task = await prisma.task.findFirst({ where: { id: taskId, userId } });
+    if (!task) return null;
+    const deleting = Boolean(task.deletedAt || task.status === 'CANCELLED');
+    if (!task.externalEventId && (deleting || !task.startAt || task.calendarEventId)) return null;
+    const matches = task.externalEventId ? await prisma.calendarEvent.findMany({ where: { userId, externalId: task.externalEventId, ...(task.calendarEventId ? { id: task.calendarEventId } : {}) }, include: { connection: true } }) : [];
+    const linked = matches[0];
+    if (task.externalEventId && (matches.length !== 1 || linked.connection?.userId !== userId)) throw new Error('CALENDAR_LINK_UNRESOLVED');
+    const connection = linked ? linked.connection : await writableConnection(userId);
+    if (!connection) return null;
+    if (!connection.writeEnabled || connection.status !== 'connected') throw new Error('CALENDAR_WRITE_DISABLED');
+    if (linked?.deletedAt && !deleting) return null;
+    const provider = await calendarProviderFor(connection);
+    if (deleting && task.externalEventId) {
+      await prisma.calendarEvent.updateMany({ where: { id: linked.id, userId }, data: { deletedAt: new Date() } });
+      try { await provider.remove(task.externalEventId); } catch (error) { if (!gone(error)) throw error; }
+      await prisma.task.updateMany({ where: { id: taskId, userId, externalEventId: task.externalEventId }, data: { externalEventId: null, calendarEventId: null } });
+      return { deleted: true };
+    }
+    if (!task.startAt || deleting) return null;
+    const startAt = task.startAt;
+    const endAt = new Date(+startAt + (task.durationMin || 30) * 60000);
+    const active = { id: taskId, userId, deletedAt: null, status: { not: 'CANCELLED' }, updatedAt: task.updatedAt };
+    if (!await prisma.task.findFirst({ where: active })) return null;
+    const data = { title: task.title, startAt, endAt, notes: task.notes };
+    let written;
+    try {
+      written = await provider.upsert({ ...data, externalId: task.externalEventId ?? undefined,
+        createKey: createKey(connection.id, key + ':' + startAt.toISOString()) });
+    } catch (error) {
+      if (!linked || !gone(error)) throw error;
+      await prisma.$transaction(async tx => {
+        await tx.calendarEvent.update({ where: { id: linked.id }, data: { deletedAt: new Date() } });
+        await reconcileTasks(tx, linked, null);
+      });
+      return { deleted: true };
+    }
+    const syncKey = connection.id + ':' + written.externalId;
+    const keep = await prisma.$transaction(async tx => {
+      const mirror = await tx.calendarEvent.upsert({ where: { syncKey },
+        create: { ...data, userId, connectionId: connection.id, source: connection.provider, externalId: written.externalId, syncKey, timeZone: task.timeZone },
+        update: data,
+      });
+      if (mirror.deletedAt) return false;
+      const attached = await tx.task.updateMany({ where: { id: taskId, userId, deletedAt: null, status: { not: 'CANCELLED' }, externalEventId: task.externalEventId, startAt: { not: null } },
+        data: { externalEventId: written.externalId, calendarEventId: mirror.id } });
+      if (!attached.count) await tx.calendarEvent.update({ where: { id: mirror.id }, data: { deletedAt: new Date() } });
+      return attached.count === 1;
+    });
+    if (!keep) {
+      try { await provider.remove(written.externalId); } catch (error) { if (!gone(error)) throw error; }
+      return { deleted: true };
+    }
+    return written;
   });
-  await prisma.task.update({ where: { id: task.id }, data: { externalEventId: written.externalId, calendarEventId: mirror.id } });
-  return written;
 }
-
 // A daily repeat can hold a year of occurrences: bound the parallel writes and the time spent,
 // and stop after the first failure so an unavailable provider does not hold the request open.
 const EVENT_PUSH_CONCURRENCY = 5;
@@ -195,20 +237,44 @@ export async function pushEventToExternal(userId: string, eventIds: string | str
     const worker = async () => {
       for (let event = queue.shift(); event; event = queue.shift()) {
         if (stopped || Date.now() > deadline) { failed += 1; continue; }
-        const externalId = event.pushedConnectionId === connection.id ? event.pushedExternalId ?? undefined : undefined;
+        const id = event.id;
         try {
-          if (event.deletedAt) {
-            try { if (externalId) await provider.remove(externalId); } catch (error) { if (!gone(error)) throw error; }
-            await prisma.calendarEvent.updateMany({ where: { id: event.id, userId }, data: { pushedConnectionId: null, pushedExternalId: null } });
-            removed += 1;
-          } else {
-            const write = { title: event.title, notes: event.notes, location: event.location, startAt: event.startAt, endAt: event.endAt };
+          const result = await withCalendarLease('event:' + id, async () => {
+            const current = await prisma.calendarEvent.findFirstOrThrow({ where: { id, userId, source: 'harbor', connectionId: null } });
+            if (current.pushedConnectionId && current.pushedConnectionId !== connection.id) throw new Error('CALENDAR_LINK_CHANGED');
+            const externalId = current.pushedConnectionId === connection.id ? current.pushedExternalId ?? undefined : undefined;
+            const remove = async (remoteId: string) => {
+              try { await provider.remove(remoteId); } catch (error) { if (!gone(error)) throw error; }
+              // Keep a scoped tombstone even after the active write-back link is cleared.
+              await prisma.calendarEvent.updateMany({ where: { id, userId, deletedAt: { not: null } },
+                data: { pushedConnectionId: connection.id, externalId: remoteId, pushedExternalId: null } });
+            };
+            if (current.deletedAt) {
+              if (externalId) await remove(externalId);
+              return 'removed';
+            }
+            if (externalId && (options.skipPushed || !event?.pushedExternalId)) return 'pushed';
+            const { title, notes, location, startAt, endAt } = current;
             let written;
-            // Deleted directly in the provider: write it again rather than leave the edit unsynchronized.
-            try { written = await provider.upsert({ ...write, externalId }); }
-            catch (error) { if (!externalId || !gone(error)) throw error; written = await provider.upsert(write); }
-            await prisma.calendarEvent.updateMany({ where: { id: event.id, userId }, data: { pushedConnectionId: connection.id, pushedExternalId: written.externalId } });
-          }
+            try {
+              written = await provider.upsert({ title, notes, location, startAt, endAt, externalId, createKey: createKey(connection.id, 'event:' + id) });
+            } catch (error) {
+              if (!externalId || !gone(error)) throw error;
+              await prisma.$transaction(async tx => {
+                await tx.calendarEvent.update({ where: { id }, data: { deletedAt: new Date() } });
+                await reconcileTasks(tx, current, null);
+              });
+              return 'removed';
+            }
+            const saved = await prisma.calendarEvent.updateMany({ where: { id, userId },
+              data: { pushedConnectionId: connection.id, pushedExternalId: written.externalId } });
+            if (!saved.count || !await prisma.calendarEvent.findFirst({ where: { id, userId, deletedAt: null } })) {
+              await remove(written.externalId);
+              return 'removed';
+            }
+            return 'pushed';
+          });
+          if (result === 'removed') removed++;
           succeeded += 1;
         } catch (error) {
           stopped = true;
@@ -223,4 +289,29 @@ export async function pushEventToExternal(userId: string, eventIds: string | str
     : failed === 0 ? (removed > 0 && removed === succeeded ? 'removed' : 'pushed')
     : succeeded === 0 ? 'failed' : 'partial';
   return { status, total: attempted, succeeded, ...(calendarName ? { calendarName } : {}) };
+}
+
+// Imported events stay on their originating calendar. Never POST a replacement
+// or send an Outlook body preview back as the full description.
+export async function writeImportedEvent(row: CalendarEvent, changes: { title?: string; notes?: string; location?: string; startAt?: Date; endAt?: Date } | null) {
+  const { userId, connectionId, externalId } = row;
+  if (!connectionId || !externalId || row.allDay || row.deletedAt) throw new Error('NOT_FOUND');
+  return withCalendarLease('event:' + row.id, async () => {
+    const connection = await prisma.calendarConnection.findFirst({
+      where: { id: connectionId, userId, provider: row.source, writeEnabled: true, status: 'connected' },
+    });
+    if (!connection) throw new Error('NOT_FOUND');
+    const provider = await calendarProviderFor(connection);
+    if (!await prisma.calendarEvent.findFirst({ where: { id: row.id, userId, updatedAt: row.updatedAt, deletedAt: null } })) throw new Error('NOT_FOUND');
+    try {
+      if (changes) await provider.upsert({ externalId, title: changes.title ?? row.title,
+        notes: changes.notes, location: changes.location,
+        startAt: changes.startAt ?? row.startAt, endAt: changes.endAt ?? row.endAt });
+      else await provider.remove(externalId);
+    } catch (error) {
+      if (!gone(error)) throw error;
+      return false;
+    }
+    return true;
+  });
 }

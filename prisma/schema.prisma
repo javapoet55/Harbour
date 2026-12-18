@@ -1286,3 +1286,10 @@ model ListenPlay {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@id([day,userId])
 }
+
+// Short-lived, cross-worker exclusion for calendar writes. No provider credentials.
+model CalendarWriteLease {
+  key String @id
+  owner String
+  expiresAt DateTime
+}

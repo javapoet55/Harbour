@@ -257,10 +257,16 @@ function googleProvider(connection: CalendarConnection, token: string, fallbackT
       return { events, syncToken: nextSyncToken };
     },
     async upsert(event) {
-      const body = JSON.stringify({ summary: event.title, description: event.notes, location: event.location, start: { dateTime: event.startAt.toISOString() }, end: { dateTime: event.endAt.toISOString() } });
+      const body = JSON.stringify({ id: event.externalId ? undefined : event.createKey, summary: event.title, description: event.notes, location: event.location, start: { dateTime: event.startAt.toISOString() }, end: { dateTime: event.endAt.toISOString() } });
       const result = event.externalId
         ? await api(`${base}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
-        : await api(base, token, { method: 'POST', body });
+        : await api(base, token, { method: 'POST', body }).catch(async error => {
+          if (!event.createKey || error.status !== 409) throw error;
+          // A prior create may have committed before its response was lost.
+          const prior = await api(base + '/' + event.createKey, token) as GoogleEvent;
+          if (prior.status === 'cancelled' || prior.id !== event.createKey) throw error;
+          return api(base + '/' + event.createKey, token, { method: 'PATCH', body });
+        });
       return { externalId: (result as { id: string }).id };
     },
     async remove(id) { await api(`${base}/${encodeURIComponent(id)}`, token, { method: 'DELETE' }); },
@@ -288,7 +294,7 @@ function microsoftProvider(connection: CalendarConnection, token: string): Calen
       return { events, syncToken: delta };
     },
     async upsert(event) {
-      const body = JSON.stringify({ subject: event.title, body: { contentType: 'text', content: event.notes || '' }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: { displayName: event.location || '' } });
+      const body = JSON.stringify({ transactionId: event.externalId ? undefined : event.createKey, subject: event.title, body: event.notes === undefined ? undefined : { contentType: 'text', content: event.notes }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: event.location === undefined ? undefined : { displayName: event.location } });
       const result = event.externalId
         ? await api(`${eventsBase}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
         : await api(eventsBase, token, { method: 'POST', body });

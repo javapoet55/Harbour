@@ -89,9 +89,21 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
   });
 
   let processed = 0;
-  for (const reminder of due) {
+  scan: for (const reminder of due) {
     if (reminder.task && (reminder.task.deletedAt || ['COMPLETED', 'CANCELLED'].includes(reminder.task.status))) {
       await cancelTaskReminders(prisma, reminder.userId, reminder.task.id);
+      continue;
+    }
+    // A crashed worker may have reached the provider. Never replay an
+    // ambiguous send. Surface it for review once the delivery window expires.
+    const pending = reminder.attempts.find(a => a.generation === reminder.generation && a.status === 'SENDING');
+    if (pending) {
+      if (+now - +pending.createdAt > STALE_REMINDER_MS) {
+        await prisma.$transaction(async tx => {
+          const stale = await tx.notificationAttempt.updateMany({ where: { id: pending.id, status: 'SENDING' }, data: { status: 'UNKNOWN', failureReason: 'Delivery outcome unknown' } });
+          if (stale.count) await tx.reminder.updateMany({ where: { id: reminder.id, generation: reminder.generation, status: reminder.status }, data: { status: 'EXPIRED' } });
+        });
+      }
       continue;
     }
     const prefs = reminder.user.preference;
@@ -123,39 +135,51 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       const channel = nextEscalationChannel(escalation, history, now);
       if (!channel) break;
 
+      // Reserve this exact occurrence/channel/retry before crossing the network.
+      // A stale scanner cannot claim the same primary key, even after settlement.
+      const retryCount = history.filter(item => item.channel === channel && item.status === 'FAILED').length;
+      const id = [reminder.id, reminder.generation, channel, retryCount].join(':');
+      try {
+        await prisma.notificationAttempt.create({ data: {
+          id, reminderId: reminder.id, generation: reminder.generation, channel,
+          retryCount, status: 'SENDING', createdAt: now,
+        } });
+      } catch (error) {
+        if ((error as { code?: string }).code === 'P2002') continue scan;
+        throw error;
+      }
       // Re-read before every delivery, including escalation, in case the task changed since scanning.
       const eligible = await prisma.reminder.findFirst({ where: {
         id: reminder.id, generation: reminder.generation, status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] },
         OR: [{ taskId: null }, { task: { deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } } }],
       } });
-      if (!eligible) break;
+      if (!eligible) {
+        await prisma.notificationAttempt.update({ where: { id }, data: { status: 'CANCELLED' } });
+        continue scan;
+      }
       const healthStarted = performance.now();
       const title = reminder.task?.title ?? 'Harbor reminder';
       const body = reminder.offsetLabel;
       let result: { id: string; status: 'SENT' | 'FAILED'; reason?: string } = { id: '', status: 'FAILED', reason: 'unknown' };
-      if (channel === 'push') {
-        const shopping = /^shopping-(?:ready|wait):([a-f0-9]{64})$/.exec(reminder.idempotencyKey);
-        result = await pushProvider.send({ userId: reminder.userId, title, body, ...(shopping ? {url:'/shopping/agent?list='+shopping[1]} : {}) });
+      try {
+        if (channel === 'push') {
+          const shopping = /^shopping-(?:ready|wait):([a-f0-9]{64})$/.exec(reminder.idempotencyKey);
+          result = await pushProvider.send({ userId: reminder.userId, title, body, ...(shopping ? {url:'/shopping/agent?list='+shopping[1]} : {}) });
+        }
+        if (channel === 'sms') result = prefs.phoneNumber
+          ? await smsProvider.send({ to: prefs.phoneNumber, text: `${title}: ${body}` })
+          : { id: '', status: 'FAILED', reason: SMS_NO_PHONE_NUMBER };
+      } catch {
+        // Transport exceptions can occur after the provider accepted the message.
+        log('error', 'reminder.delivery_unknown', { channel });
+        continue scan;
       }
-      if (channel === 'sms') result = prefs.phoneNumber
-        ? await smsProvider.send({ to: prefs.phoneNumber, text: `${title}: ${body}` })
-        : { id: '', status: 'FAILED', reason: SMS_NO_PHONE_NUMBER };
-
       // Stamped from the tick's own clock so the backoff reads the same timeline the scheduler runs
       // on, rather than the database's separate `now()`.
       const attempt: Attempt = { channel, status: result.status, createdAt: now, sentAt: result.status === 'SENT' ? now : null, failureReason: result.reason ?? null };
-      await prisma.notificationAttempt.create({
-        data: {
-          reminderId: reminder.id,
-          generation: reminder.generation,
-          channel,
-          status: result.status,
-          failureReason: result.reason,
-          providerId: result.id,
-          retryCount: history.filter((item) => item.channel === channel && item.status === 'FAILED').length,
-          createdAt: now,
-          sentAt: result.status === 'SENT' ? now : null,
-        },
+      await prisma.notificationAttempt.update({
+        where: { id },
+        data: { status: result.status, failureReason: result.reason, providerId: result.id, sentAt: attempt.sentAt },
       });
       history = [...history, attempt];
       await recordEvent({kind:'job',service:'Task reminder',operation:reminder.id,status:result.status==='SENT'?200:500,durationMs:performance.now()-healthStarted,errorCode:result.status==='SENT'?undefined:'DELIVERY_FAILED'});
