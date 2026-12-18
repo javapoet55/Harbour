@@ -577,10 +577,11 @@ final class AppModel: ObservableObject {
         if let usage:VoiceUsage=try? await api.request("/api/voice/usage",timeout:15),profile?.id==owner {voiceUsage=usage}
     }
 
-    func executionPage(category: String, cursor: String, compact: Bool) async throws -> ExecutionPage {
+    func executionPage(category: String, cursor: String, compact: Bool, analyticsDays: Int = 30) async throws -> ExecutionPage {
         var parts = URLComponents()
         parts.path = "/api/execution-center"
         parts.queryItems = [URLQueryItem(name: "limit", value: compact ? "1" : "25")]
+        if !compact { parts.queryItems?.append(URLQueryItem(name: "analyticsDays", value: String(analyticsDays))) }
         if !category.isEmpty { parts.queryItems?.append(URLQueryItem(name: "category", value: category)) }
         if !cursor.isEmpty { parts.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await api.request(parts.string ?? "/api/execution-center")

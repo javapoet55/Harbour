@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { jsonError } from '@/lib/http';
+import { healthRoute } from '@/server/health/telemetry';
 import { approvalInput, generateInput, approveAndSend, generateEmail, emailSnapshot, disconnect } from '@/server/execute-email/service';
 import { confirmConnect, startConnect, providers, ExecuteError } from '@/server/execute-email/provider';
 const headers={'Cache-Control':'private, no-store'};
@@ -19,7 +20,7 @@ function failure(error:unknown){
 export async function GET(req:Request){
   try{const user=await requireUser();const taskId=new URL(req.url).searchParams.get('taskId')??undefined;return Response.json(await emailSnapshot(user.id,taskId),{headers});}catch(e){return failure(e);}
 }
-export async function POST(req:Request){
+export const POST=healthRoute('/api/execute-email',async function executeEmailPost(req:Request){
   try{
     const user=await requireUser();
     const raw=await req.text();if(raw.length>40000)throw new ExecuteError('Request too large.',413);
@@ -32,4 +33,4 @@ export async function POST(req:Request){
       case 'send':return Response.json(await approveAndSend(user.id,cmd.input),{headers});
     }
   }catch(e){return failure(e);}
-}
+});

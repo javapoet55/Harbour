@@ -48,6 +48,14 @@ describe('Execute email approval',()=>{
     await expect(approveAndSend('u1',{...input,sender:'other@example.com'})).rejects.toThrow();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
+  it('persists uncertain outcomes when the transport throws and never retries the claim',async()=>{
+    mocks.submit.mockRejectedValueOnce(new Error('connection lost'));
+    await approveAndSend('u1',input);
+    expect(mocks.db.executeEmailDraft.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({status:'UNCERTAIN',sentAt:null})}));
+    mocks.db.executeEmailDraft.findUnique.mockResolvedValue({...draft,status:'UNCERTAIN'});
+    await approveAndSend('u1',input);
+    expect(mocks.submit).toHaveBeenCalledTimes(1);
+  });
   it('refuses tasks not owned by the caller',async()=>{
     mocks.db.task.findFirst.mockResolvedValueOnce(null);
     await expect(approveAndSend('u2',input)).rejects.toThrow('NOT_FOUND');

@@ -31,6 +31,7 @@ export async function recordEvent(event: Measurement) {
 
 }
 export function featureFor(route: string) {
+  if (route.includes('/execute-email')) return 'Email Execute';
   if(route.includes('/api/listen/reader')) return 'Listen Quick Brief';
   if (route.includes('/api/listen/discovery')) return 'Listen Discovery';
   if (route.includes('/api/listen')) return 'Listen';

@@ -179,6 +179,14 @@ describe('Shopping List Agent', () => {
       (await prisma.reminder.findUnique({ where: { idempotencyKey: 'shopping-wait:' + listId } }))?.status,
     ).toBe('CANCELLED');
   });
+  it('records a thrown SMS transport as uncertain without resubmitting', async () => {
+    const { listId, approved } = await setup();
+    mocks.sms.mockRejectedValueOnce(new Error('connection lost'));
+    expect((await send(owner, approved)).submission).toBe('UNCERTAIN');
+    expect((await snapshot(owner, listId)).submission).toBe('UNCERTAIN');
+    await expect(send(owner, approved)).rejects.toThrow();
+    expect(mocks.sms).toHaveBeenCalledTimes(1);
+  });
   it('blocks uncertain sends, expires store access and queues follow-up without resending', async () => {
     const { listId, approved, msg } = await setup();
     mocks.sms.mockResolvedValue({ status: 'FAILED', reason: 'Twilio request failed' });
