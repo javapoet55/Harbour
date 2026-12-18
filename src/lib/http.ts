@@ -1,3 +1,4 @@
+import { MAX_PASSWORD_BYTES, PASSWORD_HINT } from './password-policy';
 import { ScheduleWarning } from './schedule-warning';
 import { NextResponse } from 'next/server';
 import { log } from './logger';
@@ -28,7 +29,7 @@ export function jsonError(err: unknown) {
   if (err instanceof Error && ['INVALID_LOCAL_TIME', 'INVALID_TASK'].includes(err.message)) return NextResponse.json({ error: err.message === 'INVALID_LOCAL_TIME' ? 'That local time does not exist. Choose a valid time outside the daylight-saving clock change.' : 'Enter a valid task title, date, and positive duration.' }, { status: 400 });
   if (err instanceof Error && err.message === 'SESSION_CONFIGURATION_REQUIRED') return NextResponse.json({ error: 'Sign-in is unavailable until the server security configuration is completed.' }, { status: 503 });
   if (err instanceof Error && err.message === 'INVALID_ACCOUNT_INPUT') return NextResponse.json({ error: 'Enter a valid name and email address.' }, { status: 400 });
-  if (err instanceof Error && err.message === 'PASSWORD_POLICY') return NextResponse.json({ error: 'Enter a password (72 bytes maximum).' }, { status: 400 });
+  if (err instanceof Error && err.message === 'PASSWORD_POLICY') return NextResponse.json({ error: `${PASSWORD_HINT} Maximum: ${MAX_PASSWORD_BYTES} bytes.` }, { status: 400 });
   if (err instanceof Error && err.message === 'ACCOUNT_EXISTS') return NextResponse.json({ error: 'An account with this email already exists. Sign in or reset your password.' }, { status: 409 });
   if (err instanceof Error && err.message === 'INVALID_VERIFICATION_CONTEXT') return NextResponse.json({ error: 'Please sign in with your password to continue verification, or reset your password.' }, { status: 400 });
   if (err instanceof Error && err.message === 'RESET_ACCOUNT_NOT_FOUND') return NextResponse.json({ error: 'We don’t have an account with this email address. Check the address or create an account.' }, { status: 404 });

@@ -15,7 +15,8 @@ const mockClose = jest.fn(async () => undefined);
 const mockReplace = jest.fn();
 jest.mock('../../../lib/sessionNavigation', () => ({ closePresentedScreens: () => mockClose(), replaceWithSignIn: () => mockReplace() }));
 
-import { ChangePasswordScreen, passwordChangeValid, utf8Length } from '../ChangePasswordScreen';
+import { utf8Length } from '../../../schemas/passwordPolicy';
+import { ChangePasswordScreen, passwordChangeValid } from '../ChangePasswordScreen';
 
 /** `ChangePasswordView` (ios/App/ProfileView.swift:150-198). */
 
@@ -55,10 +56,12 @@ afterEach(() => {
   client?.clear();
 });
 
-test('valid: current present, non-empty, at most 72 bytes, confirmed, different', () => {
+test('valid: current present, 6 letters minimum, at most 72 bytes, confirmed, different', () => {
   expect(passwordChangeValid('old', 'a-long-enough-pw', 'a-long-enough-pw')).toBe(true);
   expect(passwordChangeValid('', 'a-long-enough-pw', 'a-long-enough-pw')).toBe(false);
-  expect(passwordChangeValid('old', 'short', 'short')).toBe(true);
+  expect(passwordChangeValid('old', 'short', 'short')).toBe(false);
+  expect(passwordChangeValid('x', 'abc123def', 'abc123def')).toBe(true);
+  expect(passwordChangeValid('x', 'abcde123!', 'abcde123!')).toBe(false);
   expect(passwordChangeValid('old', 'a-long-enough-pw', 'a-long-enough-px')).toBe(false);
   expect(passwordChangeValid('a-long-enough-pw', 'a-long-enough-pw', 'a-long-enough-pw')).toBe(false);
   // 25 emoji: 25 characters but 100 bytes.
@@ -69,7 +72,7 @@ test('valid: current present, non-empty, at most 72 bytes, confirmed, different'
 test('shows the footer and the mismatch line; the button waits for a valid form', async () => {
   await open();
   expect(screen.getByRole('header')).toHaveTextContent('Change password');
-  expect(screen.getByText('Choose a password (72 bytes maximum). You’ll need to sign in again after changing your password.')).toBeTruthy();
+  expect(screen.getByText('Use at least 6 letters. Numbers, symbols, and spaces don’t count. You’ll need to sign in again after changing your password.')).toBeTruthy();
   expect(screen.getByTestId('change-password-new').props.secureTextEntry).toBe(true);
   await fill('old-password', 'a-long-enough-pw', 'a-long-enough-px');
   expect(screen.getByTestId('change-password-mismatch')).toHaveTextContent('The new passwords do not match.');
@@ -136,10 +139,10 @@ test('"Forgot password?" sits under the fields and opens the reset sheet', async
 describe('Change password, Phase 14', () => {
   afterEach(() => useAppearance.setState({ appearance: 'system', voiceVolume: 1 }));
 
-  it('says the 72-byte footer and has no 12-character minimum', async () => {
+  it('explains and enforces both password limits', async () => {
     await open();
-    expect(screen.getByText('Choose a password (72 bytes maximum). You’ll need to sign in again after changing your password.')).toBeTruthy();
-    expect(passwordChangeValid('old', 'a', 'a')).toBe(true);
+    expect(screen.getByText('Use at least 6 letters. Numbers, symbols, and spaces don’t count. You’ll need to sign in again after changing your password.')).toBeTruthy();
+    expect(passwordChangeValid('old', 'a', 'a')).toBe(false);
     expect(passwordChangeValid('old', 'é'.repeat(37), 'é'.repeat(37))).toBe(false);
   });
 

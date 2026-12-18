@@ -1,33 +1,8 @@
 import { z } from 'zod';
 
-/**
- * Auth form rules.
- *
- * The web app has no shared Zod schemas for auth — `src/app/signup/page.tsx` and the other web auth
- * pages validate with plain HTML attributes — so these are derived from the two authorities instead:
- *
- * - `src/server/account-auth.ts`: `emailSchema` (trim, lowercase, email, max 254),
- *   `nameSchema` (trim, 1–100), `validatePassword` (non-empty, <= 72 UTF-8 bytes),
- *   and the `/^\d{6}$/` code test in `verifyEmail` / `resetPassword`.
- * - `ios/App/RootView.swift`: the `canSignIn` / `canCreate` gates and the
- *   "The passwords do not match." message, so the button enables at the same moment as in Swift.
- */
+import { isValidNewPassword, PASSWORD_HINT } from './passwordPolicy';
+export { MAX_PASSWORD_BYTES, MIN_PASSWORD_LETTERS, utf8Length } from './passwordPolicy';
 
-/** `Buffer.byteLength(value, 'utf8')` in src/server/account-auth.ts:19, without Node's Buffer. */
-export function utf8Length(value: string): number {
-  let bytes = 0;
-  for (const character of value) {
-    const point = character.codePointAt(0) ?? 0;
-    if (point < 0x80) bytes += 1;
-    else if (point < 0x800) bytes += 2;
-    else if (point < 0x10000) bytes += 3;
-    else bytes += 4;
-  }
-  return bytes;
-}
-
-export const MAX_PASSWORD_BYTES = 72;
-export const MIN_PASSWORD_LENGTH = 1;
 export const CODE_LENGTH = 6;
 
 /** Matches src/server/account-auth.ts:6 `z.string().trim().toLowerCase().email().max(254)`. */
@@ -41,11 +16,7 @@ const email = z
 /** Matches src/server/account-auth.ts:7 `z.string().trim().min(1).max(100)`. */
 const name = z.string().trim().min(1, 'Enter your name.').max(100, 'Enter a name of 100 characters or fewer.');
 
-/** Matches src/server/account-auth.ts:18–23 `validatePassword`. */
-const newPassword = z
-  .string()
-  .min(MIN_PASSWORD_LENGTH, 'Enter your password.')
-  .refine((value) => utf8Length(value) <= MAX_PASSWORD_BYTES, `Use a password of ${MAX_PASSWORD_BYTES} bytes or fewer.`);
+const newPassword = z.string().refine(isValidNewPassword, PASSWORD_HINT);
 
 /** Matches the `/^\d{6}$/` test the server applies before looking a code up. */
 const code = z.string().regex(new RegExp(String.raw`^\d{${CODE_LENGTH}}$`), `Enter the ${CODE_LENGTH}-digit code.`);

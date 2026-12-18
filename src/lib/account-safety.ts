@@ -1,15 +1,14 @@
 /** Pure helpers for the web Account & Safety cards: change password, report a bug, delete account. */
 
-const MAX_PASSWORD_BYTES = 72;
+import { newPasswordIssue } from './password-policy';
 
 /** The first thing wrong with a password change, or null. The server checks all of it again. */
 export function passwordIssue(current: string, next: string, confirm: string): string | null {
   if (current === '') return 'Enter your current password.';
   if (next === '') return 'Enter a new password.';
-  if (new TextEncoder().encode(next).length > MAX_PASSWORD_BYTES) return 'The new password is too long (72 bytes at most).';
   if (next === current) return 'Choose a different new password.';
   if (next !== confirm) return 'The new passwords do not match.';
-  return null;
+  return newPasswordIssue(next);
 }
 
 export const BUG_MAX = 2000;
