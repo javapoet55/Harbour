@@ -15,7 +15,7 @@ async function request(action?:object){
 }
 const load=():Promise<DiscoveryData>=>request();
 export function Discovery({library=false,reader}:{library?:boolean;reader:Reader}){
-  const s=useDiscovery(load,request);
+  const s=useDiscovery(load,request,library);
   const rows=library?s.data?.saved??[]:s.items;
   return <section className={library?'nd':'nd picks'}>
     <div className="picks-heading">

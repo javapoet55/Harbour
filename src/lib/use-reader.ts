@@ -36,7 +36,7 @@ export function useReader(
   const [queue, setQueue] = useState<DiscoveryItem[]>([]);
   const [explore, setExplore] = useState(false);
   const [answer, setAnswer] = useState<{ text: string; language: string }>();
-  const [station, onAir] = useState<Station>();
+  const [lineup, onAir] = useState<Station>();
   const [notice, notify] = useState('');
   const [transport, setTransport] = useState<{ playing: boolean; toggle: () => void }>();
   const [rate, speed] = useState(1);
@@ -44,6 +44,14 @@ export function useReader(
     waiting = useRef<DiscoveryItem[]>([]);
   const pickOwners = useRef(new Map<string, string>());
   const cache = useRef(new Map<string, Source>());
+  // Keep pending Discover additions removable until playback reaches them.
+  // Never extend a timed station or upgrade a device-voice queue entry.
+  const station = useMemo(() => {
+    if (lineup?.mode !== 'Playlist') return lineup;
+    const extra = queue.filter((item) => pickOwners.current.get(item.id) === lineup.owner &&
+      !lineup.items.some((entry) => entry.id === item.id));
+    return extra.length ? { ...lineup, items: [...lineup.items, ...extra] } : lineup;
+  }, [lineup, queue]);
   const deadline = station?.budget?.end;
   useEffect(() => {
     if (!deadline) return;
@@ -142,18 +150,29 @@ export function useReader(
   }
   function playPicks(owner: string, items: DiscoveryItem[], index: number, useQueue = false) {
     if (!owner || !items[index]) return;
-    if (useQueue && waiting.current.length) {
+    const picks = waiting.current.filter((i) => pickOwners.current.get(i.id) === owner);
+    if (useQueue && picks.length) {
       const first = items[index];
-      const picks = waiting.current.filter((i) => pickOwners.current.get(i.id) === owner);
       items = [first, ...picks.filter((i) => i.id !== first.id)];
       index = 0;
-      update(waiting.current.filter((i) => i.id !== first.id && !picks.includes(i)));
-      for (const item of items) pickOwners.current.delete(item.id);
     }
+    consume(owner, items);
     broadcast({ owner, items, index, mode: 'Playlist', format: 'article', remember: () => {} });
   }
+  function consume(owner: string, items: DiscoveryItem[]) {
+    const used = new Set(items.map((item) => item.id));
+    const rest = waiting.current.filter((i) => !used.has(i.id) || pickOwners.current.get(i.id) !== owner);
+    if (rest.length !== waiting.current.length) {
+      update(rest);
+      for (const id of used) if (pickOwners.current.get(id) === owner) pickOwners.current.delete(id);
+    }
+  }
   function jump(index: number) {
-    if (station?.items[index]) tuneIn({ ...station, index });
+    if (!station?.items[index] || !lineup) return;
+    if (index < lineup.items.length) return tuneIn({ ...lineup, index });
+    const items = station.items.slice(0, index + 1);
+    consume(station.owner, items);
+    tuneIn({ ...station, items, index });
   }
   function update(list: DiscoveryItem[]) {
     waiting.current = list;
@@ -173,9 +192,12 @@ export function useReader(
     setActive(undefined);
     setError('');
   }
-  function start(item: DiscoveryItem, mode: Mode) {
+  function startQueued(item: DiscoveryItem) {
     const owner = pickOwners.current.get(item.id);
-    if (mode === 'article' && owner) return playPicks(owner, [item], 0, true);
+    if (owner) return playPicks(owner, [item], 0, true);
+    start(item, 'article');
+  }
+  function start(item: DiscoveryItem, mode: Mode) {
     pickOwners.current.delete(item.id);
     leave();
     const request = ++pending.current;
@@ -229,7 +251,7 @@ export function useReader(
       return;
     }
     const first = waiting.current[0];
-    if (first) start(first, 'article');
+    if (first) startQueued(first);
     else close();
   }
   useEffect(
@@ -275,6 +297,7 @@ export function useReader(
     queue,
     toggle,
     start,
+    startQueued,
     close,
     next,
     key: answer ? key + ':insight' : key,
