@@ -389,7 +389,16 @@ model UserMemory {
   @@unique([userId, key])
 }
 
+// Cross-worker exclusion for one provider write. Expiry permits recovery after a crash.
+model CalendarWriteLease {
+  key       String   @id
+  owner     String
+  expiresAt DateTime
+}
+
 model CalendarEvent {
+  // Remains after unlinking so an old provider listing cannot resurrect a local deletion.
+  removedSyncKey String?
   shoppingTrip ShoppingTrip?
   id            String    @id @default(cuid())
   userId        String

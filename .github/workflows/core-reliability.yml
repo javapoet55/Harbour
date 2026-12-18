@@ -1,0 +1,42 @@
+name: Core task and calendar reliability
+on:
+  pull_request:
+    paths:
+      - 'src/server/calendar-*.ts'
+      - 'src/server/core-reliability*.ts'
+      - 'src/server/tasks.ts'
+      - 'src/server/reminder*.ts'
+      - 'src/app/api/tasks/**'
+      - 'src/app/api/calendar/**'
+      - 'src/providers/calendar.ts'
+      - 'prisma/**'
+      - '.github/workflows/core-reliability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reliability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HARBOR_DATABASE_URL: postgresql://test:test@localhost:5432/test
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: >
+          npm test -- --minWorkers=1 --maxWorkers=2
+          src/server/core-reliability.integration.test.ts
+          src/server/calendar-sync-auth.integration.test.ts
+          src/server/calendar-sync-batching.integration.test.ts
+          src/server/event-calendar-writeback.integration.test.ts
+          src/server/executive-readiness.integration.test.ts
+          src/server/harbor.integration.test.ts
+          src/server/task-lifecycle.integration.test.ts
+          src/server/reminder-escalation.integration.test.ts
+          src/app/api/tasks/route.test.ts

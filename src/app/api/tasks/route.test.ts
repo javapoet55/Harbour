@@ -57,7 +57,7 @@ describe('typed smart life reminders', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-09-19T18:00:00Z'));
-      mocks.createTask.mockResolvedValue({ id: 'bill', critical: false, reminderAt: new Date('2026-09-20T16:00:00Z') });
+      mocks.createTask.mockResolvedValue({ id: 'bill', critical: false, notifyPush: true, notifyEmail: true, reminderAt: new Date('2026-09-20T16:00:00Z') });
       const response = await POST(new Request('http://localhost/api/tasks', { method: 'POST', body: JSON.stringify({ title: 'Pay electricity bill on the 20th every month' }) }));
       expect(response.status).toBe(200);
       expect(mocks.createTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pay electricity bill', lifeReminderType: 'bill', originalUserText: 'Pay electricity bill on the 20th every month' }));
@@ -88,3 +88,4 @@ it('accepts a first task with only a name and no project or calendar setup', asy
     projectId: undefined, startAt: null, dueAt: null,
   }));
 });
+
