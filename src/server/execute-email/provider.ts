@@ -10,8 +10,11 @@ export class ExecuteError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 export function enabled() { return process.env.NEXDO_EXECUTE_EMAIL_ENABLED === 'true'; }
+export function sharedGmailClient() {
+  return process.env.EXECUTE_GMAIL_USE_MOMENTS === 'true';
+}
 function config(provider: MailProvider) {
-  const prefix = provider === 'gmail' ? 'EXECUTE_GMAIL' : 'EXECUTE_OUTLOOK';
+  const prefix = provider === 'gmail' ? (sharedGmailClient() ? 'MOMENTS_GOOGLE' : 'EXECUTE_GMAIL') : 'EXECUTE_OUTLOOK';
   return {
     client: process.env[prefix + '_CLIENT_ID'], secret: process.env[prefix + '_CLIENT_SECRET'],
     redirect: process.env[prefix + '_REDIRECT_URI'],

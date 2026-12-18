@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { jsonError } from '@/lib/http';
 import { approvalInput, generateInput, approveAndSend, generateEmail, emailSnapshot, disconnect } from '@/server/execute-email/service';
-import { confirmConnect, startConnect, providers, ExecuteError } from '@/server/execute-email/provider';
+import { confirmConnect, startConnect, sharedGmailClient, providers, ExecuteError } from '@/server/execute-email/provider';
 const headers={'Cache-Control':'private, no-store'};
 const command=z.discriminatedUnion('operation',[
   z.object({operation:z.literal('connect'),provider:z.enum(providers),
@@ -34,7 +34,7 @@ export async function POST(req:Request){
         const url = await startConnect(user.id, cmd.provider, {...cmd.web, nonce, userId:user.id});
         const res = NextResponse.json({url}, {headers});
         res.cookies.set('execute_web_' + cmd.provider, nonce, {
-          path:'/api/execute-email/oauth', httpOnly:true, sameSite:'lax',
+          path:cmd.provider === 'gmail' && sharedGmailClient() ? '/api/moments/email/callback' : '/api/execute-email/oauth', httpOnly:true, sameSite:'lax',
           secure: process.env.NODE_ENV === 'production', maxAge:600,
         });
         return res;

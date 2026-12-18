@@ -6,7 +6,7 @@ import { POST } from '@/app/api/execute-email/route';
 import { GET } from '@/app/api/execute-email/oauth/[provider]/callback/route';
 
 const fetchProvider = vi.hoisted(() => vi.fn());
-vi.mock('@/server/health/telemetry', () => ({ observedFetch: fetchProvider }));
+vi.mock('@/server/health/telemetry', () => ({ observedFetch: fetchProvider, healthRoute: (_name: string, handler: unknown) => handler }));
 let user: { id: string; name: string };
 vi.mock('@/server/auth', () => ({ requireUser: async () => user }));
 
@@ -29,7 +29,7 @@ async function start(provider: string, mobile = false) {
   const callback = (header = cookie, query = 'code=test') => GET(new NextRequest(
     'https://example.test/api/execute-email/oauth/' + provider + '/callback?state=' + encodeURIComponent(state) + '&' + query,
     { headers: { cookie: header } }), { params: Promise.resolve({provider}) });
-  return {callback, taskId: task.id};
+  return {callback, taskId: task.id, state, cookie, res};
 }
 
 function authorize() {
@@ -87,4 +87,26 @@ it('keeps the mobile ticket confirmation flow', async () => {
   expect(location.protocol).toBe('nexdo:');
   expect(location.searchParams.get('ticket')).toBeTruthy();
   expect(await prisma.executeEmailAccount.count({where:{userId:user.id}})).toBe(0);
+});
+
+it('shares only the registered Gmail client while isolating Execute consent and account storage', async () => {
+  vi.stubEnv('EXECUTE_GMAIL_USE_MOMENTS','true');
+  vi.stubEnv('MOMENTS_GOOGLE_CLIENT_ID','shared-client');
+  vi.stubEnv('MOMENTS_GOOGLE_CLIENT_SECRET','fixture');
+  const redirect = 'https://example.test/api/moments/email/callback';
+  vi.stubEnv('MOMENTS_GOOGLE_REDIRECT_URI',redirect);
+  const {GET: sharedCallback} = await import('@/app/api/moments/email/callback/route');
+  const {cookie,state,res} = await start('gmail');
+  expect(res.headers.get('set-cookie')).toContain('Path=/api/moments/email/callback');
+  const run = (header: string) => sharedCallback(new NextRequest(redirect + '?code=test&state=' + encodeURIComponent(state),
+    { headers: {cookie: header} }));
+  expect((await run('')).headers.get('location')).toContain('connection=error');
+  expect(fetchProvider).not.toHaveBeenCalled();
+  authorize();
+  expect((await run(cookie)).headers.get('location')).toContain('connection=connected');
+  const params = fetchProvider.mock.calls[0][1].body;
+  expect(params.get('client_id')).toBe('shared-client');
+  expect(params.get('redirect_uri')).toBe(redirect);
+  expect(await prisma.executeEmailAccount.count({where:{userId:user.id}})).toBe(1);
+  expect(await prisma.momentEmailAccount.count({where:{userId:user.id}})).toBe(0);
 });

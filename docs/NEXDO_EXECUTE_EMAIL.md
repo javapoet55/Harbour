@@ -10,6 +10,8 @@ Deploy both Prisma migrations (Postgres production and SQLite development). Conf
 - Existing HARBOR_CREDENTIAL_ENCRYPTION_KEY is required in production; OAuth PKCE state and callback tickets are encrypted, short-lived and single-use, with authenticated confirmation bound to the NexDo user.
 - Enable NEXDO_EXECUTE_EMAIL_ENABLED=true only after testing in staging. Default false preserves native compose fallback. Remove a connection from the review screen to delete local credentials; revoke consent at the provider portal for full remote revocation.
 
+If the existing Moments Google client already has Gmail send permission, set `EXECUTE_GMAIL_USE_MOMENTS=true` to use its client ID, secret and registered `/api/moments/email/callback` instead of the three Execute Gmail variables. Execute still requires a new consent flow and stores its own tokens. Leave this option off for dedicated clients.
+
 ## Web workflow
 Open AI Execution Center → Compose email. Connect Gmail or Outlook in the same browser and use the same host as the registered callback. The callback checks the browser cookie and signed-in NexDo account, then returns to the email page. Choose an open task, enter the recipient name and email and any instructions, and generate the draft. Edit the subject and message, choose a sender, review the final message and approve sending. The shopping agent can also open account setup and return to its trip.
 
