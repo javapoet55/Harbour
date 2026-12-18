@@ -259,3 +259,23 @@
   line-height: 1.5;
   margin-bottom: 12px;
 }
+
+.nl .personal-stations {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.nl .personal-stations .personal-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid #9185b955;
+}
+.nl .personal-stations .personal-row > div:first-child { flex: 1 1 210px; }
+.nl .personal-stations .station-editor { color: #201a38; background: #f7f6ff; padding: 16px; border-radius: 18px; }
+.nl .personal-stations .station-editor p { color: #494362; }
+.nl .personal-stations .station-editor [role=alert] { color: #982349; }
+.nl .personal-stations button:disabled { opacity: .6; }
+.nl .personal-stations summary { cursor: pointer; }
