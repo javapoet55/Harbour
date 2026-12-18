@@ -31,7 +31,7 @@ export async function scheduleDefaultReminders(userId: string, taskId: string, d
       critical,
       idempotencyKey: key,
       channelPlan: critical ? 'push,sms' : 'push',
-    });
+    }, { critical, channelPlan: critical ? 'push,sms' : 'push' });
   }
 }
 
@@ -40,7 +40,7 @@ export async function scheduleRequestedReminder(userId: string, taskId: string, 
   return upsertReminderOccurrence(
     prisma,
     { userId, taskId, fireAt, offsetLabel: 'requested reminder', critical, idempotencyKey, channelPlan: critical ? 'push,sms' : 'push' },
-    { critical },
+    { critical, channelPlan: critical ? 'push,sms' : 'push' },
   );
 }
 
@@ -237,4 +237,3 @@ export async function cancelTaskReminders(db: ReminderDb, userId: string, taskId
   await db.reminder.updateMany({ where: { userId, taskId, status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] } },
     data: { status: 'CANCELLED', generation: { increment: 1 } } });
 }
-

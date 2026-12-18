@@ -34,7 +34,7 @@ describe('task and reminder integration', () => {
         name: 'User B',
         passwordHash: hash,
         timeZone: 'America/New_York',
-        preference: { create: { workStart: '09:00' } },
+        preference: { create: {} },
       },
     });
     userA = a.id;
@@ -269,6 +269,11 @@ describe('task and reminder integration', () => {
     ] });
     const saved = await prisma.task.create({ data: { userId: userB, title: 'Snapshot presentation', priority: 'CRITICAL', status: 'PLANNED', dueAt: new Date('2026-10-05T18:00:00Z'), durationMin: 60 } });
     const actionCount = await prisma.assistantAction.count({ where: { userId: userB } });
+    // The default 06:00 start allows 07:30–08:30 before the buffered meeting.
+    const early = await getScheduleIntelligence(userB, morning, { scope: 'today', bufferMinutes: 30 });
+    expect(early.today.recommendation.startAt).toBe(morning.toISOString());
+    // With a 09:00 start the first slot is after the meeting and its buffer.
+    await prisma.userPreference.update({ where: { userId: userB }, data: { workStart: '09:00' } });
     const result = await getScheduleIntelligence(userB, morning, { scope: 'today', bufferMinutes: 30 });
     expect(result.today).toMatchObject({ day: '2026-10-05', timeZone: 'America/New_York', commitments: 2, appointments: 1, tasks: 1, bufferMinutes: 30 });
     expect(result.today.timeline.map((item) => item.title)).toEqual(['Visible meeting', 'Snapshot presentation']);
@@ -277,4 +282,3 @@ describe('task and reminder integration', () => {
     expect(await prisma.assistantAction.count({ where: { userId: userB } })).toBe(actionCount);
   });
 });
-

@@ -66,16 +66,16 @@ export async function executionPage(
       d."createdAt", d."sentAt" AS "submittedAt", d.status AS submission, NULL AS response,
       d."updatedAt" AS claim, t.status AS "taskStatus", 0 AS "closedList"
     FROM "ExecuteEmailDraft" d JOIN "Task" t ON t.id = d."taskId"
-    WHERE t."userId" = ${owner} AND (t."deletedAt" IS NULL OR t.status = 'CANCELLED') AND t.id NOT LIKE 'shopping-task-%'
+    WHERE t."userId" = ${owner} AND t.id NOT LIKE 'shopping-task-%'
     UNION ALL
-    SELECT 'shopping:' || s."listId", 'shopping', s."listId", t.id, CASE WHEN t."deletedAt" IS NULL THEN t.title ELSE 'Removed task' END,
-      CASE WHEN t."deletedAt" IS NULL THEN 0 ELSE 1 END,
+    SELECT 'shopping:' || s."listId", 'shopping', s."listId", t.id, CASE WHEN t."deletedAt" IS NULL AND e."deletedAt" IS NULL THEN t.title ELSE 'Removed task' END,
+      CASE WHEN t."deletedAt" IS NULL AND e."deletedAt" IS NULL THEN 0 ELSE 1 END,
       t."createdAt", s."submittedAt", s.submission, s.response, s."submittedAt", t.status,
       CASE WHEN l."completedAt" IS NULL THEN 0 ELSE 1 END
     FROM "ShoppingTrip" s JOIN "Task" t ON t.id = s."taskId"
     JOIN "ShoppingList" l ON l.id = s."listId" JOIN "CalendarEvent" e ON e.id = s."eventId"
     WHERE t."userId" = ${owner} AND l."userId" = ${owner} AND e."userId" = ${owner}
-      AND e."deletedAt" IS NULL AND (t."deletedAt" IS NULL OR t.status = 'CANCELLED')
+
   ), mapped AS (SELECT sources.*, CASE
     WHEN response = 'READY' THEN 'ready'
     WHEN response = 'CONFIRMED' THEN 'confirmed'
@@ -85,7 +85,7 @@ export async function executionPage(
     WHEN submission = 'SENDING' THEN 'sending'
     WHEN submission = 'ACCEPTED' AND response = 'WAITING' AND claim <= ${new Date(+now - 86400000)} THEN 'overdue'
     WHEN submission = 'ACCEPTED' THEN 'accepted'
-    WHEN submission IN ('FAILED','READY','DRAFT') AND "taskStatus" = 'CANCELLED' THEN 'cancelled'
+    WHEN submission IN ('FAILED','READY','DRAFT') AND (archived = 1 OR "taskStatus" = 'CANCELLED') THEN 'cancelled'
     WHEN submission IN ('FAILED','READY','DRAFT') AND ("taskStatus" = 'COMPLETED' OR "closedList" = 1) THEN 'closed'
     WHEN submission = 'FAILED' THEN 'failed'
     WHEN (agent = 'email' AND submission = 'READY') OR (agent = 'shopping' AND submission = 'DRAFT') THEN 'draft'
@@ -147,7 +147,7 @@ export async function executionPage(
       title: row.title,
       category: row.category,
       taskAvailable,
-      submission: row.submission,
+      submission: row.state === 'uncertain' ? 'UNCERTAIN' : row.submission,
       response: row.response,
       detail: states[row.state][1],
       createdAt: new Date(row.createdAt).toISOString(),

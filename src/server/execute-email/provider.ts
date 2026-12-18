@@ -87,7 +87,7 @@ export async function confirmConnect(userId:string,ticket:string) {
   }, {isolationLevel:'Serializable'});
 }
 export type Submission = {status:'ACCEPTED'|'FAILED'|'UNCERTAIN';receipt?:string;message:string};
-export async function submitEmail(input:{userId:string;provider:MailProvider;connectionKey:string;recipient:string;subject:string;body:string;id:string;shoppingReview?:string}):Promise<Submission> {
+export async function submitEmail(input:{userId:string;provider:MailProvider;connectionKey:string;recipient:string;subject:string;body:string;id:string;shoppingReview?:string;taskVersion?:string}):Promise<Submission> {
   const account=await prisma.executeEmailAccount.findUnique({where:{userId_provider:{userId:input.userId,provider:input.provider}}});
   if(!account||account.connectionKey!==input.connectionKey) return {status:'FAILED',message:'Sender connection changed. Review and approve again.'};
   let access:string;
@@ -99,6 +99,10 @@ export async function submitEmail(input:{userId:string;provider:MailProvider;con
   } catch {return {status:'FAILED',message:'Could not authorize sender. Reconnect or try again.'};}
   try {
     const activeTask = {userId:input.userId,deletedAt:null,status:{notIn:['COMPLETED','CANCELLED']}};
+    // OAuth refresh may take seconds. Bind the final check to the reviewed
+    // revision and payload, including any edits approved by the user.
+    if (!input.shoppingReview && !input.taskVersion)
+      return {status:'FAILED',message:'Missing task revision. Review the draft again.'};
     const claimed = input.shoppingReview
       ? await prisma.shoppingTrip.findFirst({
           where:{listId:input.id,reviewHash:input.shoppingReview,submission:'SENDING',channel:input.provider,
@@ -106,7 +110,9 @@ export async function submitEmail(input:{userId:string;provider:MailProvider;con
           select:{listId:true}
         })
       : await prisma.executeEmailDraft.findFirst({
-          where:{id:input.id,status:'SENDING',connectionKey:input.connectionKey,task:activeTask}
+          where:{id:input.id,status:'SENDING',provider:input.provider,sender:account.email,connectionKey:input.connectionKey,
+            taskVersion:input.taskVersion,recipient:input.recipient,subject:input.subject,body:input.body,
+            task:{...activeTask,updatedAt:new Date(input.taskVersion!)}},select:{id:true}
         });
     if(!claimed)return {status:'FAILED',message:'Task or approval is no longer active. Nothing was submitted.'};
     const gmail=input.provider==='gmail';

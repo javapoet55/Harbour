@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/server/db';
 import { observedFetch } from '@/server/health/telemetry';
 import { takeAiQuota, refundAiQuota } from '@/server/ai-quota';
-import { enabled, configured, providers, submitEmail, ExecuteError, type MailProvider } from './provider';
+import { enabled, configured, providers, submitEmail, ExecuteError, type MailProvider, type Submission } from './provider';
 
 const address=z.email().max(254).refine(value=>!/\r|\n/.test(value));
 const subject=z.string().min(1).max(160).refine(value=>value.trim().length>0&&!/\r|\n/.test(value));
@@ -69,6 +69,8 @@ export async function generateEmail(user:User,input:z.infer<typeof generateInput
   return {draft:publicDraft(await prisma.executeEmailDraft.findUnique({where:{taskId:task.id}}))};
 }
 export async function approveAndSend(userId:string,input:z.infer<typeof approvalInput>) {
+  // Callers outside the HTTP route must also supply explicit, valid approval.
+  input=approvalInput.parse(input);
   if(!enabled()||!configured(input.provider))throw new ExecuteError('This email provider is unavailable.',503);
   const task=await taskFor(userId,input.taskId);
   const draft=await prisma.executeEmailDraft.findUnique({where:{taskId:task.id}});
@@ -85,8 +87,20 @@ export async function approveAndSend(userId:string,input:z.infer<typeof approval
   if(claimed.count!==1)throw new ExecuteError('Draft or task changed. Refresh before trying again.',409);
   return account;
   },{isolationLevel:'Serializable'});
-  const result=await submitEmail({userId,provider:input.provider,connectionKey:account.connectionKey,recipient:draft.recipient,subject:input.subject,body:input.body,id:draft.id});
+  let result: Submission;
+  try {
+    result=await submitEmail({userId,provider:input.provider,connectionKey:account.connectionKey,
+      recipient:draft.recipient,subject:input.subject,body:input.body,id:draft.id,taskVersion:draft.taskVersion});
+  } catch {
+    // A transport exception is not evidence of rejection.
+    result={status:'UNCERTAIN',message:'Submission outcome is unknown. Check Sent mail before taking further action.'};
+  }
   // If persistence fails, leave SENDING (never auto-retry; operator/user must check Sent).
-  await prisma.executeEmailDraft.updateMany({where:{id:draft.id,status:'SENDING'},data:{status:result.status,providerReceipt:result.receipt??null,sentAt:result.status==='ACCEPTED'?new Date():null}});
+  const saved=await prisma.executeEmailDraft.updateMany({
+    where:{id:draft.id,status:'SENDING',connectionKey:account.connectionKey},
+    data:{status:result.status,providerReceipt:result.receipt??null,sentAt:result.status==='ACCEPTED'?new Date():null,
+      updatedAt:new Date(Math.max(Date.now(),+draft.updatedAt+1))},
+  });
+  if(saved.count!==1)throw new ExecuteError('Submission status changed. Check Sent mail and refresh before taking further action.',409);
   return {draft:publicDraft(await prisma.executeEmailDraft.findUnique({where:{id:draft.id}})),message:result.message};
 }
