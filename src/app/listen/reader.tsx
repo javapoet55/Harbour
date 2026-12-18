@@ -141,7 +141,7 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
         {playlist?<details><summary>More story actions</summary>{extras}</details>:extras}
       </>}
       {!r.station&&!!r.queue.length&&<details><summary>Up next · {r.queue.length}</summary>
-        {r.queue.map(i=><div key={i.id} className="nr-actions"><button onClick={()=>r.start(i,'article')}>{i.title}</button><button onClick={()=>r.toggle(i)}>Remove</button></div>)}
+        {r.queue.map(i=><div key={i.id} className="nr-actions"><button onClick={()=>r.startQueued(i)}>{i.title}</button><button onClick={()=>r.toggle(i)}>Remove</button></div>)}
       </details>}
     </section>}
   </div>;
