@@ -11,6 +11,7 @@ export type CalendarEventRecord = {
   allDay?: boolean;
   source: string;
   connectionId: string | null;
+  canWrite?: boolean;
   completedAt?: string | null;
 };
 
@@ -21,9 +22,9 @@ export function eventIdFromItem(itemId: string): string | null {
   return itemId.startsWith('event-') ? itemId.slice('event-'.length) : null;
 }
 
-/** Only events made in Nexdo are edited here; imported events belong to their calendar. */
-export function isEditable(event: Pick<CalendarEventRecord, 'source' | 'connectionId'>): boolean {
-  return event.source === 'harbor' && event.connectionId === null;
+/** The event endpoint verifies imported calendar permissions on every write. */
+export function isEditable(event: Pick<CalendarEventRecord, 'source' | 'connectionId' | 'canWrite'>): boolean {
+  return event.connectionId ? event.canWrite === true : event.source === 'harbor';
 }
 
 export type EventEdit = { title: string; notes: string; location: string; startMs: number; endMs: number };

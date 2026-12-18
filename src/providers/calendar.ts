@@ -293,7 +293,7 @@ function microsoftProvider(connection: CalendarConnection, token: string): Calen
       return { events, syncToken: delta };
     },
     async upsert(event) {
-      const body = JSON.stringify({ transactionId: event.externalId ? undefined : event.creationKey, subject: event.title, body: { contentType: 'text', content: event.notes || '' }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: { displayName: event.location || '' } });
+      const body = JSON.stringify({ transactionId: event.externalId ? undefined : event.creationKey, subject: event.title, body: event.notes === undefined ? undefined : { contentType: 'text', content: event.notes }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: event.location === undefined ? undefined : { displayName: event.location } });
       const result = event.externalId
         ? await api(`${eventsBase}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
         : await api(eventsBase, token, { method: 'POST', body });
@@ -319,4 +319,3 @@ export async function calendarProviderFor(connection: CalendarConnection) {
   if (connection.provider === 'microsoft') return microsoftProvider(connection, token);
   throw new Error(`Unsupported calendar provider: ${connection.provider}`);
 }
-

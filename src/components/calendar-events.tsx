@@ -78,8 +78,7 @@ function EventEditSheet({ event, timeZone, onClose, onSaved }: { event: Calendar
 }
 
 /**
- * An appointment's details. Events made in Nexdo can be edited or deleted; imported events (Google,
- * Outlook) are shown as they are and are changed in their own calendar.
+ * The server reports whether the connected calendar accepts edits.
  */
 export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChanged }: { eventId: string; fallback: Fallback; timeZone: string; onClose: () => void; onChanged: (message: string) => void }) {
   const tripURL = shoppingTripLink(eventId);
@@ -151,7 +150,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
           {loadFailed && <p className="nx-hint">Showing what the calendar has. Details could not be loaded.</p>}
           {event && !editable && <p className="nx-hint">This appointment comes from a connected calendar. Edit it there.</p>}
         </div>
-        {confirming && <p role="alert" className="nx-sheet-error">Delete this event? It is also removed from a connected calendar it was sent to. This can’t be undone.</p>}
+        {confirming && <p role="alert" className="nx-sheet-error">Delete this event? This also removes it from its connected calendar, if any. This can’t be undone.</p>}
         {error && <p role="alert" className="nx-sheet-error">{error}</p>}
       </div>
       {editable && <footer className="nx-sheet-foot">

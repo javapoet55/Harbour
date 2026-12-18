@@ -40,3 +40,6 @@ jobs:
           src/server/task-lifecycle.integration.test.ts
           src/server/reminder-escalation.integration.test.ts
           src/app/api/tasks/route.test.ts
+          src/server/core-reliability-extra.integration.test.ts
+          src/app/api/calendar/events/[id]/route.test.ts
+          src/lib/calendar-events.test.ts
