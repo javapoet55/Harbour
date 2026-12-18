@@ -117,7 +117,7 @@ it('keeps critical default reminders on later occurrences', async () => {
  await completeTask(userId, t.id, true);
  const next = await prisma.task.findFirstOrThrow({ where: { userId, id: { not: t.id } }, include: { reminders: true } });
  expect(next.reminders).toHaveLength(4);
- expect(next.reminders.every(r => r.critical && r.channelPlan === 'push,email,sms')).toBe(true);
+ expect(next.reminders.every(r => r.critical && r.channelPlan === 'push,sms')).toBe(true);
 });
 it('keeps requested reminder offsets on later occurrences', async () => {
  const t = await task({ startAt: now, reminderAt: new Date(+now - 3600000), recurrence: { create: { frequency: 'DAILY', interval: 1 } } });
@@ -203,3 +203,4 @@ it('rejects stale completion snapshots after preflight', async () => {
  expect((await patch(t.id, { status: 'COMPLETED' })).status).toBe(409);
  expect((await prisma.task.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('WAITING');
 });
+

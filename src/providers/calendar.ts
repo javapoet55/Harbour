@@ -257,10 +257,15 @@ function googleProvider(connection: CalendarConnection, token: string, fallbackT
       return { events, syncToken: nextSyncToken };
     },
     async upsert(event) {
-      const body = JSON.stringify({ summary: event.title, description: event.notes, location: event.location, start: { dateTime: event.startAt.toISOString() }, end: { dateTime: event.endAt.toISOString() } });
+      const body = JSON.stringify({ id: event.externalId ? undefined : event.creationKey, summary: event.title, description: event.notes, location: event.location, start: { dateTime: event.startAt.toISOString() }, end: { dateTime: event.endAt.toISOString() } });
       const result = event.externalId
         ? await api(`${base}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
-        : await api(base, token, { method: 'POST', body });
+        : await api(base, token, { method: 'POST', body }).catch(async (error) => {
+          if (error.status !== 409 || !event.creationKey) throw error;
+          const prior = await api(base + '/' + encodeURIComponent(event.creationKey), token) as GoogleEvent;
+          if (prior.status === 'cancelled' || prior.id !== event.creationKey) throw error;
+          return prior;
+        });
       return { externalId: (result as { id: string }).id };
     },
     async remove(id) { await api(`${base}/${encodeURIComponent(id)}`, token, { method: 'DELETE' }); },
@@ -288,7 +293,7 @@ function microsoftProvider(connection: CalendarConnection, token: string): Calen
       return { events, syncToken: delta };
     },
     async upsert(event) {
-      const body = JSON.stringify({ subject: event.title, body: { contentType: 'text', content: event.notes || '' }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: { displayName: event.location || '' } });
+      const body = JSON.stringify({ transactionId: event.externalId ? undefined : event.creationKey, subject: event.title, body: { contentType: 'text', content: event.notes || '' }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: { displayName: event.location || '' } });
       const result = event.externalId
         ? await api(`${eventsBase}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
         : await api(eventsBase, token, { method: 'POST', body });
@@ -314,3 +319,4 @@ export async function calendarProviderFor(connection: CalendarConnection) {
   if (connection.provider === 'microsoft') return microsoftProvider(connection, token);
   throw new Error(`Unsupported calendar provider: ${connection.provider}`);
 }
+

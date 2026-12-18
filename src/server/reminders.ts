@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { measuredJob, recordEvent } from '@/server/health/telemetry';
 import { prisma } from './db';
 import type { Prisma } from '@/generated/prisma';
@@ -89,9 +90,23 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
   });
 
   let processed = 0;
-  for (const reminder of due) {
+  reminders: for (const reminder of due) {
     if (reminder.task && (reminder.task.deletedAt || ['COMPLETED', 'CANCELLED'].includes(reminder.task.status))) {
       await cancelTaskReminders(prisma, reminder.userId, reminder.task.id);
+      continue;
+    }
+    // A worker that lost the provider response cannot safely resend. Settle an
+    // abandoned claim as unknown after five minutes and retain it for inspection.
+    const pending = reminder.attempts.find(a => a.generation === reminder.generation && a.status === 'SENDING');
+    if (pending) {
+      if (+now - +pending.createdAt >= 300_000) {
+        await prisma.$transaction(async tx => {
+          const claimed = await tx.notificationAttempt.updateMany({ where: { id: pending.id, status: 'SENDING' },
+            data: { status: 'UNKNOWN', failureReason: 'DELIVERY_UNCONFIRMED' } });
+          if (claimed.count) await tx.reminder.updateMany({ where: { id: reminder.id, generation: reminder.generation,
+            status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] } }, data: { status: 'FAILED' } });
+        });
+      }
       continue;
     }
     const prefs = reminder.user.preference;
@@ -129,6 +144,27 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
         OR: [{ taskId: null }, { task: { deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } } }],
       } });
       if (!eligible) break;
+      // The primary key is the claim for exactly one channel attempt. Identical
+      // scans compete for one row. Only a recorded failure allows the next retry.
+      const retryCount = history.filter(item => item.channel === channel && item.status === 'FAILED').length;
+      const attemptId = createHash('sha256').update(JSON.stringify([reminder.id, reminder.generation, channel, retryCount])).digest('hex');
+      try {
+        await prisma.notificationAttempt.create({ data: {
+          id: attemptId, reminderId: reminder.id, generation: reminder.generation,
+          channel, retryCount, createdAt: now, status: 'SENDING',
+        } });
+      } catch (error) {
+        if ((error as { code?: string }).code === 'P2002') continue reminders;
+        throw error;
+      }
+      const current = await prisma.reminder.findFirst({ where: { id: reminder.id, generation: reminder.generation,
+        status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] },
+        OR: [{ taskId: null }, { task: { deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } } }],
+      } });
+      if (!current) {
+        await prisma.notificationAttempt.update({ where: { id: attemptId }, data: { status: 'CANCELLED' } });
+        continue reminders;
+      }
       const healthStarted = performance.now();
       const title = reminder.task?.title ?? 'Harbor reminder';
       const body = reminder.offsetLabel;
@@ -144,18 +180,9 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       // Stamped from the tick's own clock so the backoff reads the same timeline the scheduler runs
       // on, rather than the database's separate `now()`.
       const attempt: Attempt = { channel, status: result.status, createdAt: now, sentAt: result.status === 'SENT' ? now : null, failureReason: result.reason ?? null };
-      await prisma.notificationAttempt.create({
-        data: {
-          reminderId: reminder.id,
-          generation: reminder.generation,
-          channel,
-          status: result.status,
-          failureReason: result.reason,
-          providerId: result.id,
-          retryCount: history.filter((item) => item.channel === channel && item.status === 'FAILED').length,
-          createdAt: now,
-          sentAt: result.status === 'SENT' ? now : null,
-        },
+      await prisma.notificationAttempt.update({
+        where: { id: attemptId },
+        data: { status: result.status, failureReason: result.reason, providerId: result.id, sentAt: attempt.sentAt },
       });
       history = [...history, attempt];
       await recordEvent({kind:'job',service:'Task reminder',operation:reminder.id,status:result.status==='SENT'?200:500,durationMs:performance.now()-healthStarted,errorCode:result.status==='SENT'?undefined:'DELIVERY_FAILED'});
@@ -202,3 +229,4 @@ export async function cancelTaskReminders(db: ReminderDb, userId: string, taskId
   await db.reminder.updateMany({ where: { userId, taskId, status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] } },
     data: { status: 'CANCELLED', generation: { increment: 1 } } });
 }
+

@@ -4,7 +4,6 @@ import { PrismaClient } from '@/generated/prisma';
 import { createTask, completeTask, scheduleTask, deleteTask, startTask } from './tasks';
 import { scheduleDefaultReminders, tickReminders } from './reminders';
 import { syncConnection } from './calendar-sync';
-import { nextEscalationChannel } from '@/lib/escalation';
 import { zonedDateTime } from '@/lib/time';
 import { applyReplanProposal, generateReplanProposal } from './replanner';
 import { runConversationalAgent } from './conversational-agent';
@@ -35,7 +34,7 @@ describe('task and reminder integration', () => {
         name: 'User B',
         passwordHash: hash,
         timeZone: 'America/New_York',
-        preference: { create: {} },
+        preference: { create: { workStart: '09:00' } },
       },
     });
     userA = a.id;
@@ -81,7 +80,7 @@ describe('task and reminder integration', () => {
     expect(cancelled.status).toBe('CANCELLED');
   });
 
-  it('schedules reminders once and escalates push then email', async () => {
+  it('schedules reminders once and escalates push to critical SMS without individual email', async () => {
     const due = zonedDateTime('2026-09-04', '10:00', 'America/Los_Angeles');
     const task = await createTask({ userId: userA, title: 'Critical call', dueAt: due, startAt: due, critical: true });
     await scheduleDefaultReminders(userA, task.id, due, true);
@@ -100,15 +99,8 @@ describe('task and reminder integration', () => {
 
     const later = new Date(now.getTime() + 60 * 1000);
     await tickReminders(later, { userId: userA });
-    const afterEmail = await prisma.notificationAttempt.findMany({ where: { reminderId: dueNow!.id } });
-    expect(afterEmail.some((a) => a.channel === 'email')).toBe(true);
-
-    const channel = nextEscalationChannel(
-      { pushEnabled: true, emailEnabled: true, smsEnabled: true, escalateToEmailMinutes: 0, escalateToSmsMinutes: 0, critical: true },
-      afterEmail.map((a) => ({ channel: a.channel as 'push', status: a.status as 'SENT', createdAt: a.createdAt, sentAt: a.sentAt })),
-      later,
-    );
-    expect(['sms', null]).toContain(channel);
+    const attempts = await prisma.notificationAttempt.findMany({ where: { reminderId: dueNow!.id } });
+    expect(attempts.map(a => a.channel).sort()).toEqual(['push', 'sms']);
   });
 
   it('generates the next recurring life reminder and surfaces advance notice in Daily Brief', async () => {
@@ -285,3 +277,4 @@ describe('task and reminder integration', () => {
     expect(await prisma.assistantAction.count({ where: { userId: userB } })).toBe(actionCount);
   });
 });
+

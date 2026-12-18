@@ -8,6 +8,7 @@ export type CalendarWrite = {
   endAt: Date;
   notes?: string;
   externalId?: string;
+  creationKey?: string;
   allDay?: boolean;
   location?: string;
   deleted?: boolean;
@@ -47,3 +48,4 @@ export interface LanguageModel {
   name: string;
   complete(prompt: string): Promise<string>;
 }
+
