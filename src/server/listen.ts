@@ -1,3 +1,4 @@
+import type { PdfText } from './listen-pdf';
 import { z } from 'zod';
 import { observedFetch } from './health/telemetry';
 import { speechAudio } from './voice/speech-stream';
@@ -37,11 +38,11 @@ async function openai(path: string, body: object, timeout: number, requestId?: s
   return response;
 }
 
-export async function plan(source: Buffer | Article, options: z.infer<typeof settings>) {
+export async function plan(source: PdfText | Article, options: z.infer<typeof settings>) {
   const { language, format, depth, minutes, focus } = options;
   const duo = format === formats[0];
-  const pdf = Buffer.isBuffer(source) ? source : null;
-  const article = Buffer.isBuffer(source) ? null : source;
+  const pdf = 'pages' in source;
+  const material = pdf ? source : { title: source.title, articleText: source.text };
   const response = await openai(
     'responses',
     {
@@ -53,7 +54,7 @@ export async function plan(source: Buffer | Article, options: z.infer<typeof set
         {
           role: 'user',
           content: [
-            ...(pdf ? [{ type: 'input_file', filename: 'source.pdf', file_data: 'data:application/pdf;base64,' + pdf.toString('base64') }] : [{ type: 'input_text', text: JSON.stringify({ title: article!.title, articleText: article!.text }) }]),
+            { type: 'input_text', text: JSON.stringify(material) },
             { type: 'input_text', text: JSON.stringify({ topic: focus || 'Main ideas' }) },
           ],
         },
@@ -96,6 +97,8 @@ export async function plan(source: Buffer | Article, options: z.infer<typeof set
     ?.content?.find((o: { type: string }) => o.type === 'output_text');
   if (!output?.text || payload.status !== 'completed') throw new Error('Incomplete script');
   const result = script.parse(JSON.parse(output.text));
+  if (pdf && result.parts.some(part => !source.pages.some(p => p.page === part.page)))
+    throw new Error('Invalid PDF page reference');
   if (result.parts.length > minutes * 2 + 6 || (duo && result.parts.length < 2))
     throw new Error('Invalid script length');
   return {
