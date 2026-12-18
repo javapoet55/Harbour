@@ -35,6 +35,7 @@ jobs:
           src/server/calendar-sync-auth.integration.test.ts
           src/server/calendar-sync-batching.integration.test.ts
           src/server/event-calendar-writeback.integration.test.ts
+          src/server/executive-readiness.integration.test.ts
           src/server/harbor.integration.test.ts
           src/server/task-lifecycle.integration.test.ts
           src/server/reminder-escalation.integration.test.ts

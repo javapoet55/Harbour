@@ -267,6 +267,8 @@ async function writableConnection(userId: string) {
 export async function pushTaskToExternal(userId: string, taskId: string) {
   const initial = await prisma.task.findFirst({ where: { id: taskId, userId } });
   if (!initial) return null;
+  // No export to remove before first sync or after a successful deletion.
+  if ((initial.deletedAt || initial.status === 'CANCELLED') && !initial.externalEventId) return null;
   return withCalendarWrite('task:' + taskId, async () => {
     const current = await prisma.task.findFirst({ where: { id: taskId, userId } });
     if (!current) return null;
