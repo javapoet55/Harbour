@@ -291,29 +291,35 @@ export async function send(userId: string, input: z.infer<typeof approval>) {
     { isolationLevel: 'Serializable' },
   );
   let result: Submission;
-  if (input.provider === 'sms') {
-    const sent = await smsProvider.send({ to: message.recipient, text: message.body }).catch(() => ({ status: 'FAILED' as const, id: undefined, reason: 'Transport outcome unknown' }));
-    result = {
-      status:
-        sent.status === 'SENT' && sent.id && !/^(mock-sms-|twilio-)/.test(sent.id)
-          ? 'ACCEPTED'
-          : /^Twilio (400|401|403|404|413|422|429)$/.test(sent.reason || '')
-            ? 'FAILED'
-            : 'UNCERTAIN',
-      receipt: sent.id,
-      message: '',
-    };
-  } else {
-    result = await submitEmail({
-      userId,
-      provider: input.provider,
-      connectionKey: input.connectionKey,
-      recipient: message.recipient,
-      subject: title,
-      body: message.body,
-      id: input.listId,
-      shoppingReview: input.hash,
-    }).catch(() => ({ status: 'UNCERTAIN' as const, message: 'Submission outcome unknown. Contact the store before taking further action.' }));
+  try {
+    if (input.provider === 'sms') {
+      const sent = await smsProvider.send({ to: message.recipient, text: message.body });
+      result = {
+        status:
+          sent.status === 'SENT' && sent.id && !/^(mock-sms-|twilio-)/.test(sent.id)
+            ? 'ACCEPTED'
+            : /^Twilio (400|401|403|404|413|422|429)$/.test(sent.reason || '')
+              ? 'FAILED'
+              : 'UNCERTAIN',
+        receipt: sent.id,
+        message: '',
+      };
+    } else {
+      result = await submitEmail({
+        userId,
+        provider: input.provider,
+        connectionKey: input.connectionKey,
+        recipient: message.recipient,
+        subject: title,
+        body: message.body,
+        id: input.listId,
+        shoppingReview: input.hash,
+      });
+    }
+  } catch {
+    // The request may already have reached the store. Keep the confirmation
+    // link active and never unlock a second submission on an ambiguous result.
+    result = { status: 'UNCERTAIN', message: 'Check with the store before taking further action.' };
   }
   await prisma.$transaction(
     async (tx) => {
@@ -322,7 +328,7 @@ export async function send(userId: string, input: z.infer<typeof approval>) {
         data: {
           submission: result.status,
           providerReceipt: result.receipt,
-          ...(result.status === 'FAILED' ? { tokenHash: null } : {}),
+          ...(result.status === 'FAILED' ? { tokenHash: null, reviewHash: null } : {}),
         },
       });
       if (result.status === 'FAILED')

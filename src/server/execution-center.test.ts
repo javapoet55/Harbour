@@ -174,7 +174,7 @@ describe('owner execution history', () => {
     await trip(a, 'READY');
     await trip(a, 'CONFIRMED');
     await trip(a, 'READY', b);
-    const result = await executionPage(a, pageQuery.parse({ limit: 1, category: 'approval', analyticsDays: '7' }), now);
+    const result = await executionPage(a, pageQuery.parse({ limit: 1, view: 'activity', agent: 'email', category: 'approval', analyticsDays: '7' }), now);
     expect(result.items).toHaveLength(1);
     expect(result.analytics?.totals).toMatchObject({total:6, providerAccepted:3, storeConfirmed:2, storeReady:1, rejected:1, uncertain:1,
       counts:{approval:1,waiting:2,completed:1,attention:2,cancelled:0}});
@@ -206,4 +206,16 @@ describe('owner execution history', () => {
     ])
       expect(pageQuery.safeParse(input).success).toBe(false);
   });
+});
+
+it('retains redacted submission history when the linked calendar event is removed', async () => {
+  const userId = await owner();
+  const entry = await trip(userId, 'WAITING');
+  await prisma.calendarEvent.update({ where: { id: entry.eventId }, data: { deletedAt: now } });
+  vi.stubEnv('NEXDO_SHOPPING_AGENT_ENABLED', 'true');
+  try {
+    const result = await executionPage(userId, { limit: 25 }, now);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ submission: 'ACCEPTED', title: 'Removed task', taskAvailable: false, reviewUrl: null });
+  } finally { vi.unstubAllEnvs(); }
 });

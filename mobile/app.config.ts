@@ -64,12 +64,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     blockedPermissions: [
       'android.permission.SYSTEM_ALERT_WINDOW',
       'android.permission.WRITE_CONTACTS',
-      // - FOREGROUND_SERVICE / FOREGROUND_SERVICE_MEDIA_PLAYBACK: added by expo-audio for background
-      //   playback. Nexdo never plays audio in the background — `VoicePlayback`
-      //   (ios/App/VoicePlayback.swift) is an in-app player, and the voice session closes five
-      //   seconds after the app is backgrounded (VoiceConversationSession.swift:209).
-      'android.permission.FOREGROUND_SERVICE',
-      'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
       // - ACCESS_FINE_LOCATION: added by expo-location. Shopping's nearby-store search needs only the
       //   town, so Android asks for APPROXIMATE location (ACCESS_COARSE_LOCATION, which expo-location's
       //   manifest also declares and which alone counts as granted). expo-location's config plugin is
@@ -162,7 +156,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       // is the module that provides one. The microphone string is NOT enabled here — the WebRTC
       // plugin already declares it, with the Swift target's own wording.
       'expo-audio',
-      { microphonePermission: false },
+      { microphonePermission: false, enableBackgroundPlayback: true },
     ],
     [
       // Phase 8 reminders. Local notifications only — the Swift app registers no device token and the

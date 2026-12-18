@@ -1,10 +1,13 @@
+import { reservation, reserve, settle, type ListenCharge } from '../listen-budget';
+import { allowedModelRequest } from '../ai-preflight';
+import { blockedResponse } from '@/lib/prompt-policy';
 import { recordApiReceipt, apiCostOperation } from '@/server/ai-api-costs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { inc } from '@/lib/metrics';
 import { prisma } from '@/server/db';
 
-export const healthContext = new AsyncLocalStorage<{ traceId: string; feature: string; userId?: string }>();
+export const healthContext = new AsyncLocalStorage<{ traceId: string; feature: string; userId?: string; listen?: ListenCharge; capped?:boolean }>();
 export const newTrace = () => randomBytes(16).toString('hex');
 // Strict allowlisting: never persist exception messages, bodies, URLs, headers or user identifiers.
 export function safeError(error: unknown) {
@@ -29,6 +32,9 @@ export async function recordEvent(event: Measurement) {
 }
 export function featureFor(route: string) {
   if (route.includes('/execute-email')) return 'Email Execute';
+  if(route.includes('/api/listen/reader')) return 'Listen Quick Brief';
+  if (route.includes('/api/listen/discovery')) return 'Listen Discovery';
+  if (route.includes('/api/listen')) return 'Listen';
   if (route.includes('realtime') || route.includes('voice') || route.includes('speech') || route.includes('transcribe')) return 'Voice';
   if (route.includes('shopping')) return 'Shopping List AI';
   if (route.includes('moments')) return 'Moments';
@@ -42,12 +48,23 @@ export function featureFor(route: string) {
 export function healthRoute<A extends unknown[]>(operation: string, handler: (...args: A) => Promise<Response>) {
   return async (...args: A): Promise<Response> => {
     const traceId = newTrace(); // Do not trust arbitrary caller-supplied correlation identifiers.
-    return healthContext.run({ traceId, feature: featureFor(operation) }, async () => {
+    const feature=featureFor(operation);
+    const listen=feature.startsWith('Listen') ? {feature:operation.includes('/studio')?'Studio':
+      operation.includes('/profile')?'Preferences':operation.includes('/reader')?'Quick Brief':
+      operation.includes('/daily')?'Daily Mix':operation.includes('/discovery')?'Discovery':'Podcast'} : undefined;
+    return healthContext.run({ traceId, feature, listen }, async () => {
       const start = performance.now();
       let status = 500;
       let errorCode: string | undefined;
       try {
-        const response = await handler(...args);
+        let response = await handler(...args);
+        const context=healthContext.getStore();
+        if(context?.capped && !response.ok) response=Response.json({error:'Listen AI budget reached. Saved recordings remain available.'},{status:429});
+        if(listen && context?.userId && response.ok && response.headers.get('content-type')?.startsWith('audio/')){
+          const userId=context.userId, day=new Date().toISOString().slice(0,10);
+          await prisma.listenPlay.upsert({where:{day_userId:{day,userId}},create:{day,userId},update:{}})
+            .catch(()=>inc('listen.play_write_failed'));
+        }
         status = response.status;
         // Responses returned by fetch/redirect may have immutable headers.
         const headers = new Headers(response.headers); headers.set('X-Request-ID', traceId);
@@ -64,12 +81,42 @@ const hosts: Record<string, string> = {
   'oauth2.googleapis.com': 'Google OAuth', 'openidconnect.googleapis.com': 'Google OAuth', 'login.microsoftonline.com': 'Microsoft OAuth',
   'appleid.apple.com': 'Apple Authentication', 'analyticsdata.googleapis.com': 'Firebase Analytics',
 };
-export async function observedFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+export async function observedFetch(input: Parameters<typeof fetch>[0], init?: RequestInit, listenRequestId?: string, charge?:ListenCharge): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+  if (url.hostname === 'api.openai.com' && !allowedModelRequest(url.pathname, init?.body)) {
+    return blockedResponse();
+  }
   if (url.hostname !== 'api.openai.com' || !apiCostOperation(url.pathname)) return observedHealthFetch(input, init);
+  const context=healthContext.getStore();
+  const billing=charge??context?.listen;
+  let ticket;
+  if (billing) {
+    const amount=reservation(String(init?.body));
+    ticket=amount===null?null:await reserve(billing,amount);
+    if(!ticket){
+      if(context)context.capped=true;
+      return Response.json({error:'Listen budget unavailable'},{status:429});
+    }
+  }
   let response: Response | undefined;
   try { response = await observedHealthFetch(input, init); return response; }
-  finally { await recordApiReceipt(url.pathname, init, response, healthContext.getStore()?.feature ?? 'Background', healthContext.getStore()?.userId); }
+  finally {
+    const usd=await recordApiReceipt(url.pathname, init, response, context?.feature ?? 'Background', context?.userId,
+      context?.feature === 'Listen' && context.userId ? listenRequestId : undefined);
+    if(ticket){
+      try {
+        if(usd!==undefined) await settle(ticket,usd);
+        else if(response?.ok && url.pathname.endsWith('/audio/speech')){
+          // Raw 24 kHz mono PCM has no token receipt. Charge generated length before trimming.
+          const b=JSON.parse(String(init?.body));
+          if(b.response_format==='pcm' && b.model==='gpt-4o-mini-tts'){
+            const bytes=(await response.clone().arrayBuffer()).byteLength;
+            if(bytes>0) await settle(ticket,bytes/48000/60*.015,true);
+          }
+        } else if(response && [400,401,403,422,429].includes(response.status)) await settle(ticket,0);
+      } catch { inc('listen.settlement_failed'); } // Unknown outcomes stay reserved.
+    }
+  }
 }
 async function observedHealthFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);

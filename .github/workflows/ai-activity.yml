@@ -1,0 +1,31 @@
+name: AI Activity and Execution Center
+on:
+  pull_request:
+    paths:
+      - 'src/**/execution-center*'
+      - 'src/app/api/execution-center/**'
+      - 'src/server/ai-activity*'
+      - 'src/server/task-agent/**'
+      - 'src/app/api/tasks/**/agent/**'
+      - '.github/workflows/ai-activity.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  activity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      HARBOR_DATABASE_URL: postgresql://test:test@localhost:5432/test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: >-
+          npm test -- --maxWorkers=1 --minWorkers=1 src/server/execution-center.test.ts
+          src/server/ai-activity.integration.test.ts src/server/execute-email/reliability.integration.test.ts
+          src/server/task-agent/agent.integration.test.ts

@@ -1,0 +1,52 @@
+.custom-interests {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  border-top: 1px solid #9586c34d;
+  padding-top: 16px;
+}
+.custom-interests label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+}
+.custom-interests small {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.custom-interests form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.custom-interests input {
+  min-width: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 1px solid #968bc0;
+  border-radius: 14px;
+  padding: 10px 14px;
+}
+.custom-interests input::placeholder {
+  color: inherit;
+  opacity: 0.72;
+}
+.custom-interests button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.custom-interests button svg {
+  flex: none;
+}
+.custom-interests [role='alert'] {
+  color: #ae2041;
+}
+@media (prefers-color-scheme: dark) {
+  .custom-interests [role='alert'] {
+    color: #ffb6c1;
+  }
+}

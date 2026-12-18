@@ -139,7 +139,7 @@ function AiUsagePanel({usage}:{usage:AiUsageSummary}) {
  const m=usage.totals;
  const usd=(n:number|null)=>n===null?'Unavailable':'$'+n.toFixed(6);
  const num=(n:number|null)=>n===null?'Unavailable':n.toLocaleString();
- const tiles=[['API requests',num(m.requests)],['Estimated USD (priced only)',usd(m.estimatedCostUsd)],['Reported input tokens',num(m.inputTokens)],['Reported output tokens',num(m.outputTokens)],['Priced requests',m.pricedRequests+'/'+m.requests],['Non-2xx or no response',num(m.nonSuccessfulRequests)] as const;
+ const tiles=[['API requests',num(m.requests)],['Estimated USD (priced only)',usd(m.estimatedCostUsd)],['Reported input tokens',num(m.inputTokens)],['Reported output tokens',num(m.outputTokens)],['Priced requests',m.pricedRequests+'/'+m.requests],['Non-2xx or no response',num(m.nonSuccessfulRequests)]] as const;
  return <View style={{gap:10,padding:12,borderWidth:1,borderColor:theme.colors.fieldBorder,borderRadius:12}}>
    <Text variant="title">AI Usage & Cost</Text><Text>Recorded OpenAI server API usage in the selected period</Text>
    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{tiles.map(([label,value])=><View key={label} style={{width:'47%',minWidth:100,padding:8,borderRadius:8,backgroundColor:theme.colors.fieldSurface}}><Text variant="title">{value}</Text><Text>{label}</Text></View>)}</View>

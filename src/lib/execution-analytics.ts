@@ -1,7 +1,7 @@
-import type { AnalyticsDays, Category, Execution, ExecutionAnalytics, ExecutionMetrics } from './execution-center';
+import type { AnalyticsDays, Category, ExecutionAnalytics, ExecutionMetrics } from './execution-center';
 
 export type AnalyticsGroup = {
-  agent: Execution['agent'];
+  agent: 'email' | 'shopping';
   category: Category;
   state: string;
   submission: string;

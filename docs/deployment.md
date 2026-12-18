@@ -83,3 +83,21 @@ under Scheduled / Action needed; create a fresh reviewed wish to send later.
 
 `MOMENTS_DRAFT_MODEL` controls wish text generation independently of `OPENAI_MODEL`.
 Its default is `gpt-4o-mini`. The general assistant's model is unchanged.
+
+## New user onboarding email agent
+
+Deploy the API, standalone admin frontend and existing Moments worker together. New password
+and Apple signups create a durable email job atomically; there is no historical backfill.
+The worker calls the authenticated `POST /api/onboarding/tick` every minute.
+Only the production Railway environment can send. Set
+`NEXDO_ONBOARDING_MAILING_ADDRESS` to Nexdo's valid business postal address and
+`NEXDO_ONBOARDING_EMAIL_ENABLED=true` on the API after reviewing the sender, product email
+consent requirements and message. Leave it off until configured. These are server-side variables.
+The address is not stored in Git or returned by the admin report. Disabling the flag pauses sending.
+Only verified active accounts with email notifications enabled qualify; expired jobs (seven
+days from signup) are skipped, not sent in bulk. Explicit SendGrid 429 rejections are retried at
+most twice; unknown outcomes are never replayed. Unsubscribe is token-based, preserves security
+and transactional notifications, and must be honored by future product email campaigns.
+The admin portal's Reports > Onboarding Email Agent shows signup jobs, provider acceptance,
+failures, retries, skipped and unsubscribed. Provider acceptance is not proof of inbox delivery
+and App Store feedback cannot be attributed to individual recipients.

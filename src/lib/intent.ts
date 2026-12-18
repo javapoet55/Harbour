@@ -38,6 +38,7 @@ export type ParsedIntent = {
   title?: string;
   days?: number;
   whenText?: string;
+  schedulePeriod?: 'remaining' | 'afternoon';
   timeText?: string;
   durationMin?: number;
   recurrence?: 'daily' | 'weekly' | 'monthly';
@@ -56,6 +57,10 @@ export function parseIntent(input: string): ParsedIntent {
   const raw = clean(input);
   const text = raw.toLowerCase();
 
+  // The built-in planning shortcut should work even without a model response.
+  if (/^(?:please )?(?:help me )?plan time for my unfinished tasks(?: today)?[.!?]?$/.test(text)) {
+    return { intent: 'FIX_SCHEDULE', schedulePeriod: 'remaining', confidence: 1, confirmationRequired: true, raw };
+  }
   if (/\bshould i\b.+\bor\b/.test(text)) return { intent: 'COMPARE_TASKS', confidence: .94, confirmationRequired: false, raw };
   if (!/\bi have\b/.test(text) && /\bwhat should i (?:do|work on) (?:next|now)\b|\bwhat(?:['’]s| is) (?:the )?most important thing right now\b|\bwhat(?:['’]s| is) my next priority\b/.test(text)) {
     return { intent: 'NEXT_ACTION', confidence: .98, confirmationRequired: false, raw };

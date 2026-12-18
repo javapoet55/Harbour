@@ -1,5 +1,5 @@
 /** `from` overrides the configured sender address for this message only. */
-export type EmailMessage = { to: string; subject: string; text: string; html?: string; from?: string };
+export type EmailMessage = { to: string; subject: string; text: string; html?: string; from?: string; signal?: AbortSignal };
 export type SmsMessage = { to: string; text: string };
 export type PushMessage = { userId: string; title: string; body: string; url?: string };
 export type CalendarWrite = {
@@ -8,6 +8,7 @@ export type CalendarWrite = {
   endAt: Date;
   notes?: string;
   externalId?: string;
+  creationKey?: string;
   allDay?: boolean;
   location?: string;
   deleted?: boolean;
@@ -47,3 +48,4 @@ export interface LanguageModel {
   name: string;
   complete(prompt: string): Promise<string>;
 }
+

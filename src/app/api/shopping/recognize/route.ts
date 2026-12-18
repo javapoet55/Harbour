@@ -1,3 +1,4 @@
+import { allowUnscreenedMedia, mediaRefusal } from '@/server/ai-preflight';
 import { z } from 'zod';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { requireUser } from '@/server/auth';
@@ -17,6 +18,7 @@ async function recognize(req: Request) {
   let charged: { id: string; timeZone?: string | null } | null = null;
   try {
     const user = await requireUser();
+    if (!allowUnscreenedMedia) return mediaRefusal();
     const raw = await req.text();
     if (raw.length > 92000) return Response.json({ error: 'Photo is too large.' }, { status: 413, headers });
     let body: unknown;

@@ -1,0 +1,72 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
+import { z } from 'zod';
+import { requireUser } from '@/server/auth';
+import { prisma } from '@/server/db';
+import { healthRoute } from '@/server/health/telemetry';
+import { jsonError } from '@/lib/http';
+import { takeAiQuota } from '@/server/ai-quota';
+import { profile, interpret } from '@/server/radio-profile';
+
+const input = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('preview'), prompt: z.string().trim().min(1).max(1200), profile }).strict(),
+  z.object({ action: z.literal('save'), profile }).strict(),
+  z.object({ action: z.literal('clear') }).strict(),
+]);
+function reply(body: object, status = 200) {
+  return Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
+}
+export const POST = healthRoute('POST /api/listen/profile', async (req: Request) => {
+  try {
+    const user = await requireUser(),
+      userId = user.id;
+    if (!req.body || !req.headers.get('content-type')?.startsWith('application/json'))
+      return reply({ error: 'JSON required.' }, 400);
+    const stream = req.body.getReader(),
+      chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await stream.read();
+      if (done) break;
+      size += value.length;
+      if (size > 16384) {
+        await stream.cancel();
+        return reply({ error: 'Request too long.' }, 413);
+      }
+      chunks.push(value);
+    }
+    const data = input.safeParse(await new Response(Buffer.concat(chunks)).json().catch(() => null)).data;
+    if (!data) return reply({ error: 'Check topics, language, time and profile fields.' }, 400);
+    if (blockedInput(data)) return blockedResponse();
+    if (data.action === 'preview') {
+      if (!process.env.OPENAI_API_KEY)
+        return reply({ error: 'AI setup is unavailable. Edit the fields manually.' }, 503);
+      await takeAiQuota(user, 'listen_profile');
+      try {
+        return reply({ profile: await interpret(data.prompt, data.profile) });
+      } catch {
+        return reply(
+          { error: 'Could not interpret that request. Try a shorter instruction or edit the fields.' },
+          502,
+        );
+      }
+    }
+    if (data.action === 'clear') {
+      await prisma.listenDiscoveryPreference.updateMany({ where: { userId }, data: { radioProfile: null } });
+      return reply({ profile: null });
+    }
+    const radioProfile = JSON.stringify(data.profile);
+    await prisma.listenDiscoveryPreference.upsert({
+      where: { userId },
+      update: { radioProfile },
+      create: {
+        userId,
+        radioProfile,
+        interests: JSON.stringify(['ai', 'india', 'business', 'tech']),
+        language: 'Any language',
+      },
+    });
+    return reply({ profile: data.profile });
+  } catch (e) {
+    return jsonError(e);
+  }
+});

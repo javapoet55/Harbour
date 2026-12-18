@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { measuredJob, recordEvent } from '@/server/health/telemetry';
 import { prisma } from './db';
 import type { Prisma } from '@/generated/prisma';
@@ -30,7 +31,7 @@ export async function scheduleDefaultReminders(userId: string, taskId: string, d
       critical,
       idempotencyKey: key,
       channelPlan: critical ? 'push,sms' : 'push',
-    });
+    }, { critical, channelPlan: critical ? 'push,sms' : 'push' });
   }
 }
 
@@ -39,7 +40,7 @@ export async function scheduleRequestedReminder(userId: string, taskId: string, 
   return upsertReminderOccurrence(
     prisma,
     { userId, taskId, fireAt, offsetLabel: 'requested reminder', critical, idempotencyKey, channelPlan: critical ? 'push,sms' : 'push' },
-    { critical },
+    { critical, channelPlan: critical ? 'push,sms' : 'push' },
   );
 }
 
@@ -89,9 +90,23 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
   });
 
   let processed = 0;
-  for (const reminder of due) {
+  reminders: for (const reminder of due) {
     if (reminder.task && (reminder.task.deletedAt || ['COMPLETED', 'CANCELLED'].includes(reminder.task.status))) {
       await cancelTaskReminders(prisma, reminder.userId, reminder.task.id);
+      continue;
+    }
+    // A worker that lost the provider response cannot safely resend. Settle an
+    // abandoned claim as unknown after five minutes and retain it for inspection.
+    const pending = reminder.attempts.find(a => a.generation === reminder.generation && a.status === 'SENDING');
+    if (pending) {
+      if (+now - +pending.createdAt >= 300_000) {
+        await prisma.$transaction(async tx => {
+          const claimed = await tx.notificationAttempt.updateMany({ where: { id: pending.id, status: 'SENDING' },
+            data: { status: 'UNKNOWN', failureReason: 'DELIVERY_UNCONFIRMED' } });
+          if (claimed.count) await tx.reminder.updateMany({ where: { id: reminder.id, generation: reminder.generation,
+            status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] } }, data: { status: 'FAILED' } });
+        });
+      }
       continue;
     }
     const prefs = reminder.user.preference;
@@ -123,12 +138,40 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       const channel = nextEscalationChannel(escalation, history, now);
       if (!channel) break;
 
-      // Re-read before every delivery, including escalation, in case the task changed since scanning.
-      const eligible = await prisma.reminder.findFirst({ where: {
-        id: reminder.id, generation: reminder.generation, status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] },
+      const eligible = {
+        id: reminder.id, userId: reminder.userId, generation: reminder.generation, fireAt: { lte: now },
+        status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] },
         OR: [{ taskId: null }, { task: { deletedAt: null, status: { notIn: ['COMPLETED', 'CANCELLED'] } } }],
-      } });
-      if (!eligible) break;
+      } satisfies Prisma.ReminderWhereInput;
+      const retryCount = history.filter(item => item.channel === channel && item.status === 'FAILED').length;
+      const attemptId = createHash('sha256').update(JSON.stringify([reminder.id, reminder.generation, channel, retryCount])).digest('hex');
+      try {
+        const claimed = await prisma.$transaction(async tx => {
+          // Lock the occurrence before checking history. A competing worker may have
+          // selected a different channel, so a unique per-channel ID alone is insufficient.
+          const locked = await tx.reminder.updateMany({ where: eligible, data: { updatedAt: new Date() } });
+          if (!locked.count) return false;
+          const attempts = await tx.notificationAttempt.count({ where: { reminderId: reminder.id, generation: reminder.generation } });
+          if (attempts !== history.length) return false;
+          await tx.notificationAttempt.create({ data: {
+            id: attemptId, reminderId: reminder.id, generation: reminder.generation,
+            channel, retryCount, createdAt: now, status: 'SENDING',
+          } });
+          return true;
+        });
+        if (!claimed) continue reminders;
+      } catch (error) {
+        if ((error as { code?: string }).code === 'P2002') continue reminders;
+        throw error;
+      }
+      // Release the database lock before contacting a provider. Only the live
+      // claim may send, including after cancellation, timeout or rescheduling.
+      const claim = { id: attemptId, status: 'SENDING' };
+      const current = await prisma.reminder.findFirst({ where: { ...eligible, attempts: { some: claim } }, select: { id: true } });
+      if (!current) {
+        await prisma.notificationAttempt.updateMany({ where: claim, data: { status: 'CANCELLED' } });
+        continue reminders;
+      }
       const healthStarted = performance.now();
       const title = reminder.task?.title ?? 'Harbor reminder';
       const body = reminder.offsetLabel;
@@ -144,19 +187,11 @@ async function tickRemindersImpl(now = new Date(), scope: { userId?: string } = 
       // Stamped from the tick's own clock so the backoff reads the same timeline the scheduler runs
       // on, rather than the database's separate `now()`.
       const attempt: Attempt = { channel, status: result.status, createdAt: now, sentAt: result.status === 'SENT' ? now : null, failureReason: result.reason ?? null };
-      await prisma.notificationAttempt.create({
-        data: {
-          reminderId: reminder.id,
-          generation: reminder.generation,
-          channel,
-          status: result.status,
-          failureReason: result.reason,
-          providerId: result.id,
-          retryCount: history.filter((item) => item.channel === channel && item.status === 'FAILED').length,
-          createdAt: now,
-          sentAt: result.status === 'SENT' ? now : null,
-        },
+      const finished = await prisma.notificationAttempt.updateMany({
+        where: claim,
+        data: { status: result.status, failureReason: result.reason, providerId: result.id, sentAt: attempt.sentAt },
       });
+      if (!finished.count) continue reminders;
       history = [...history, attempt];
       await recordEvent({kind:'job',service:'Task reminder',operation:reminder.id,status:result.status==='SENT'?200:500,durationMs:performance.now()-healthStarted,errorCode:result.status==='SENT'?undefined:'DELIVERY_FAILED'});
       inc(result.status === 'SENT' ? 'notifications.sent' : 'notifications.failed');

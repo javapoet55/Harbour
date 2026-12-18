@@ -223,3 +223,12 @@ describe('Shopping List Agent', () => {
     expect((luminance(colors![1]) + 0.05) / (luminance(colors![2]) + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+it('settles an unexpected SMS exception as uncertain without permitting another submission', async () => {
+  const { listId, approved } = await setup();
+  mocks.sms.mockRejectedValueOnce(new Error('lost response'));
+  expect((await send(owner, approved)).submission).toBe('UNCERTAIN');
+  expect((await snapshot(owner, listId)).submission).toBe('UNCERTAIN');
+  await expect(send(owner, approved)).rejects.toThrow();
+  expect(mocks.sms).toHaveBeenCalledTimes(1);
+});

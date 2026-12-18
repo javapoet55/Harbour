@@ -31,6 +31,9 @@ export type EmailTemplateInput = {
   ignoreNote?: string;
   /** Show the support address in the footer (default true). Off for emails that must contain no links. */
   supportContact?: boolean;
+  supportAddress?: string;
+  /** Optional product email footer; transactional messages do not use this. */
+  productFooter?: { mailingAddress: string; unsubscribeUrl: string };
 };
 
 export type RenderedEmail = { html: string; text: string };
@@ -77,7 +80,7 @@ function actionUrl(action: EmailTemplateInput['action']) {
 
 function renderHtml(input: EmailTemplateInput) {
   const logoUrl = `${emailAppUrl()}${EMAIL_LOGO_PATH}`;
-  const support = input.supportContact === false ? undefined : emailSupportAddress();
+  const support = input.supportContact === false ? undefined : (input.supportAddress || emailSupportAddress());
   const bodyText = `font-family:${fontStack};font-size:15px;line-height:24px;color:${colors.body};`;
   const footerText = `font-family:${fontStack};font-size:12px;line-height:18px;color:${colors.muted};`;
   // Zero-width padding keeps body copy from leaking into the inbox preview after the preheader.
@@ -137,6 +140,7 @@ ${body ? `<tr><td style="padding-top:24px;">${body}</td></tr>` : ''}
 <tr><td style="padding:24px 32px 0;">
 ${paragraph(input.footerNote, `${footerText}margin-bottom:8px;`)}${input.ignoreNote ? paragraph(input.ignoreNote, `${footerText}margin-bottom:8px;`) : ''}
 <p style="margin:16px 0 4px;font-family:${fontStack};font-size:14px;line-height:20px;font-weight:700;color:${colors.heading};">Nexdo</p>
+${input.productFooter ? `<p style="${footerText}">${escapeHtml(input.productFooter.mailingAddress)} · <a href="${escapeHtml(input.productFooter.unsubscribeUrl)}" style="color:${colors.primary};text-decoration:underline;">Unsubscribe from product emails</a></p>` : ''}
 ${support ? `<p style="margin:0;${footerText}">Questions? <a href="mailto:${escapeHtml(support)}" style="color:${colors.primary};text-decoration:underline;">${escapeHtml(support)}</a></p>` : ''}
 </td></tr>
 </table>
@@ -149,7 +153,7 @@ ${support ? `<p style="margin:0;${footerText}">Questions? <a href="mailto:${esca
 }
 
 function renderText(input: EmailTemplateInput) {
-  const support = input.supportContact === false ? undefined : emailSupportAddress();
+  const support = input.supportContact === false ? undefined : (input.supportAddress || emailSupportAddress());
   const sections = [
     'Nexdo',
     input.subheading ? `${input.heading}
@@ -161,6 +165,7 @@ ${input.subheading}` : input.heading,
     ...(input.body ?? []),
     input.action && actionUrl(input.action) ? `${input.action.label}: ${actionUrl(input.action)}` : '',
     [input.footerNote, input.ignoreNote].filter(Boolean).join('\n'),
+    input.productFooter ? `${input.productFooter.mailingAddress}\nUnsubscribe from product emails: ${input.productFooter.unsubscribeUrl}` : '',
     ['Nexdo', support ? `Questions? ${support}` : ''].filter(Boolean).join('\n'),
   ];
   return `${sections.filter(Boolean).join('\n\n')}\n`;

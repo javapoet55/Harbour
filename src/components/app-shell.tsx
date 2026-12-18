@@ -6,7 +6,7 @@ import { NexdoLogo } from './nexdo-logo';
 import { useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  CalendarDays, CalendarHeart, CircleCheck, Home, LogOut, Settings, ShoppingCart, Sparkles, Sun, Plus, X,
+  Headphones, CalendarDays, CalendarHeart, CircleCheck, Home, LogOut, Settings, ShoppingCart, Sparkles, Sun, Plus, X,
 } from 'lucide-react';
 import { queueAssistantShortcut } from '@/lib/assistant-shortcut';
 import { cn } from '@/lib/utils';
@@ -19,10 +19,11 @@ import { InstallPrompt } from './install-prompt';
 // /insights, /import-export) still exist and open by address.
 const DESKTOP = [
   { href: '/voice', label: 'Ask NexDo', icon: Sparkles },
+  { href: '/listen', label: 'Listen', icon: Headphones },
   { href: '/', label: 'My Day', icon: Home },
   { href: '/tasks', label: 'Tasks', icon: CircleCheck },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
-  { href: '/execution-center', label: 'AI Execution Center', icon: CircleCheck },
+  { href: '/execution-center', label: 'AI Activity & Execution Center', icon: CircleCheck },
   { href: '/shopping', label: 'Shopping', icon: ShoppingCart },
   { href: '/moments', label: 'Moments', icon: CalendarHeart },
   { href: '/settings', label: 'Settings', icon: Settings },

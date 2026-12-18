@@ -1,3 +1,4 @@
+import { blockedInput, refusal } from '@/lib/prompt-policy';
 import { createHash } from 'node:crypto';
 import { measuredJob, recordEvent } from '@/server/health/telemetry';
 import { observedFetch } from '@/server/health/telemetry';
@@ -67,6 +68,7 @@ export async function generateDraft(userId:string,input:unknown) {
  const version=await prisma.wishDraft.count({where:{momentID:moment.id}})+1;
  let body=moment.type==='festival' ? `${p.festivalName||moment.title}! Wishing you and your family a joyful celebration filled with happiness and new beginnings!` : fallback(moment.firstName,moment.type,p.tone,version); let usedAI=false;
  if(p.aiConsent) {
+  if(blockedInput([p.personalContext,p.festivalName,moment.firstName,moment.title]))throw new MomentError(refusal,422);
   const ai=await aiWish({firstName:p.shared?undefined:moment.firstName,festivalName:moment.type==='festival'?(p.festivalName||moment.title):undefined,eventType:moment.type,tone:p.tone,personalContext:p.personalContext});
   if('text' in ai) { body=ai.text;usedAI=true; }
   // Deterministic, editable fallback. Only the reason is logged: never the prompt, reply, names or key.

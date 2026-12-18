@@ -53,11 +53,19 @@ describe('task list timeline API', () => {
 });
 
 describe('typed smart life reminders', () => {
+  it('rejects email-only manual reminders before writing a task', async () => {
+    mocks.createTask.mockClear();
+    const response = await POST(new Request('http://localhost/api/tasks', { method: 'POST', body: JSON.stringify({
+      title: 'Water plants', startAt: '2099-01-01T16:00:00Z', reminder: true, notifyPush: false, notifyEmail: true,
+    }) }));
+    expect(response.status).toBe(400);
+    expect(mocks.createTask).not.toHaveBeenCalled();
+  });
   it('routes Quick Add through task metadata, recurrence and requested notifications', async () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-09-19T18:00:00Z'));
-      mocks.createTask.mockResolvedValue({ id: 'bill', critical: false, reminderAt: new Date('2026-09-20T16:00:00Z') });
+      mocks.createTask.mockImplementationOnce(data => ({ ...data, id: 'bill', notifyPush: true, notifyEmail: false }));
       const response = await POST(new Request('http://localhost/api/tasks', { method: 'POST', body: JSON.stringify({ title: 'Pay electricity bill on the 20th every month' }) }));
       expect(response.status).toBe(200);
       expect(mocks.createTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pay electricity bill', lifeReminderType: 'bill', originalUserText: 'Pay electricity bill on the 20th every month' }));

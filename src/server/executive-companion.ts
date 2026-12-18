@@ -84,7 +84,7 @@ export async function handleExecutiveTurn(userId: string, transcript: string, co
   if (direct && intent === 'FIX_SCHEDULE' && /meeting (?:ran|runs|is running).*late/.test(text)) {
     return simpleTurn(transcript, 'I can rebuild the rest of your day, but first I need the meeting’s updated end time in your calendar. Update or synchronize that event, then ask “Fix my afternoon.” I have not changed any tasks or appointments.');
   }
-  const options: ExecutiveOptions = direct ? { minutes: parsed.durationMin, period: /rest of|remaining|fix my day|fix my schedule|everything fit/.test(text) ? 'remaining' : 'afternoon' } : { ...prior!.options };
+  const options: ExecutiveOptions = direct ? { minutes: parsed.durationMin, period: parsed.schedulePeriod ?? (/rest of|remaining|fix my day|fix my schedule|everything fit/.test(text) ? 'remaining' : 'afternoon') } : { ...prior!.options };
   options.proactive = false;
   if (['NEXT_ACTION', 'COMPARE_TASKS', 'FREE_WINDOW'].includes(intent)) { inc('next_action_requested'); log('info', 'next_action_requested', { intent }); }
   if (intent === 'COMPARE_TASKS' && direct) {
