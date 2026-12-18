@@ -1,5 +1,16 @@
 name: NexDo Execute email checks
 on:
+  pull_request:
+    paths:
+      - 'src/server/execute-email/**'
+      - 'src/server/shopping-agent/**'
+      - 'src/app/api/execute-email/**'
+      - 'src/app/api/shopping-agent/**'
+      - 'src/app/execution-center/email/**'
+      - 'src/components/email-composer.tsx'
+      - 'src/components/execution-email-approval.tsx'
+      - 'src/components/shopping-agent*'
+      - '.github/workflows/execute-email-checks.yml'
   push:
     branches: [main]
     paths:
