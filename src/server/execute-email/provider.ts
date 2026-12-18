@@ -35,12 +35,19 @@ function unseal(value: string) {
   try { return JSON.parse(decryptCredential(value)!) as Record<string, unknown>; }
   catch { throw new ExecuteError('Connection expired.'); }
 }
-export async function startConnect(userId: string, provider: MailProvider) {
+type WebFlow = { task?: string; list?: string; nonce: string; userId: string };
+export function webFlow(provider: MailProvider, state: string) {
+  const data = unseal(state);
+  if (data.purpose !== 'execute-email-state' || data.provider !== provider)
+    throw new ExecuteError('Invalid connection.');
+  return data.web as WebFlow | undefined;
+}
+export async function startConnect(userId: string, provider: MailProvider, web?: WebFlow) {
   const c = requireConfig(provider);
   const id = randomUUID(), verifier = randomBytes(48).toString('base64url');
   await prisma.executeEmailOAuth.deleteMany({where:{userId,expiresAt:{lt:new Date()}}});
   await prisma.executeEmailOAuth.create({data:{id,userId,provider,verifier:encryptCredential(verifier)!,expiresAt:new Date(Date.now()+600000)}});
-  const state = seal({purpose:'execute-email-state',id,provider});
+  const state = seal({purpose:'execute-email-state',id,provider,web});
   const params = new URLSearchParams({client_id:c.client,redirect_uri:c.redirect,response_type:'code',scope:c.scope,state,
     code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'consent'});
   if (provider === 'gmail') params.set('access_type','offline');

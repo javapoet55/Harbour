@@ -40,7 +40,7 @@ function LoginForm() {
         setError('Those credentials were not accepted.');
         return;
       }
-      router.push(emailTask && emailTask.length <= 100 ? '/execution-center/email?task=' + encodeURIComponent(emailTask) : /^[a-f0-9]{64}$/.test(trip) ? '/shopping/agent?list='+trip : agent ? '/shopping/agent' : '/');
+      router.push(emailTask && emailTask.length <= 100 ? '/execution-center/email?task=' + encodeURIComponent(emailTask) : params.get('executeEmail') === '1' ? '/execution-center/email' : /^[a-f0-9]{64}$/.test(trip) ? '/shopping/agent?list='+trip : agent ? '/shopping/agent' : '/');
       router.refresh();
     } catch {
       setError('Could not connect. Please check your connection and try again.');

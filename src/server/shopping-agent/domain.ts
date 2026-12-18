@@ -53,9 +53,11 @@ export function occurrences(input: z.infer<typeof scheduleInput>) {
     return { day, start };
   });
 }
+export const destination = { sms: phone, email: z.email().max(254) };
 export const selection = z.object({
   listId: z.string().max(100),
-  store: z.string().max(100),
+  store: z.string().trim().min(1).max(100).regex(/^[^\r\n\t]+$/),
+  customRecipient: z.string().trim().min(1).max(254).optional(),
   provider: z.enum(['gmail', 'outlook', 'sms']),
   connectionKey: z.string().max(100),
 });

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
 import { jsonError } from '@/lib/http';
@@ -5,7 +7,8 @@ import { approvalInput, generateInput, approveAndSend, generateEmail, emailSnaps
 import { confirmConnect, startConnect, providers, ExecuteError } from '@/server/execute-email/provider';
 const headers={'Cache-Control':'private, no-store'};
 const command=z.discriminatedUnion('operation',[
-  z.object({operation:z.literal('connect'),provider:z.enum(providers)}),
+  z.object({operation:z.literal('connect'),provider:z.enum(providers),
+    web:z.object({task:z.string().min(1).max(100).optional(),list:z.string().regex(/^[a-f0-9]{64}$/).optional()}).optional()}),
   z.object({operation:z.literal('confirm'),ticket:z.string().min(1).max(16000)}),
   z.object({operation:z.literal('disconnect'),provider:z.enum(providers)}),
   z.object({operation:z.literal('generate'),input:generateInput}),
@@ -25,7 +28,17 @@ export async function POST(req:Request){
     const raw=await req.text();if(raw.length>40000)throw new ExecuteError('Request too large.',413);
     const cmd=command.parse(JSON.parse(raw));
     switch(cmd.operation){
-      case 'connect':return Response.json({url:await startConnect(user.id,cmd.provider)},{headers});
+      case 'connect': {
+        if (!cmd.web) return Response.json({url:await startConnect(user.id,cmd.provider)},{headers});
+        const nonce = randomUUID();
+        const url = await startConnect(user.id, cmd.provider, {...cmd.web, nonce, userId:user.id});
+        const res = NextResponse.json({url}, {headers});
+        res.cookies.set('execute_web_' + cmd.provider, nonce, {
+          path:'/api/execute-email/oauth', httpOnly:true, sameSite:'lax',
+          secure: process.env.NODE_ENV === 'production', maxAge:600,
+        });
+        return res;
+      }
       case 'confirm':await confirmConnect(user.id,cmd.ticket);return Response.json({ok:true},{headers});
       case 'disconnect':await disconnect(user.id,cmd.provider);return Response.json({ok:true},{headers});
       case 'generate':return Response.json(await generateEmail(user,cmd.input),{headers});

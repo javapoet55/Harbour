@@ -30,7 +30,7 @@ function Usage() {
   </details>;
 }
 
-export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
+export function ExecutionCenter({ compact = false, emailEnabled = false }: { emailEnabled?: boolean; compact?: boolean }) {
   const [category, setCategory] = useState<Category | ''>('');
   const [agent, setAgent] = useState<Agent | ''>('');
   const [query, setQuery] = useState('');
@@ -111,6 +111,7 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
       </div>
       <button aria-label="Refresh activity" onClick={refresh}><RefreshCw size={19}/></button>
     </header>
+    {emailEnabled && <a className="harbor-btn" href="/execution-center/email">Compose email</a>}
     <div className={styles.tools}>
       <form onSubmit={e=>{e.preventDefault();setPages([]);setSearch(query.trim());}}>
         <input type="search" aria-label="Search activity titles" placeholder="Search activity" value={query} maxLength={100}
