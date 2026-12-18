@@ -1,4 +1,4 @@
-import { mediaRefusal } from '@/server/ai-preflight';
+import { readPdf, type PdfText } from '@/server/listen-pdf';
 import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -126,7 +126,8 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       if (!opts || (pdf !== null && rawUrl !== null) || (pdf === null && rawUrl === null))
         return fail('Choose exactly one source: a PDF or a public webpage URL.');
       if (blockedInput([opts.focus,rawUrl])) return blockedResponse();
-      let sourceUrl: string;
+      let sourceUrl: string | null = null;
+      let document: PdfText | undefined;
 
       if (typeof rawUrl === 'string') {
         try { sourceUrl = articleUrl(rawUrl).href; }
@@ -137,7 +138,11 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
         const data = Buffer.from(await pdf.arrayBuffer());
         if (data.subarray(0, 5).toString() !== '%PDF-' || !data.subarray(-2048).includes('%%EOF'))
           return fail('Invalid or incomplete PDF.');
-        return mediaRefusal();
+        const result = await readPdf(data);
+        if (result === 'restricted') return blockedResponse();
+        if (result === 'busy') return fail('PDF processing is busy. Try again shortly.', 503);
+        if (result === 'invalid') return fail('Use an unlocked PDF with selectable text, up to 200 pages and 60,000 characters.', 422);
+        document = result;
       }
       const { language, format, minutes, requestId } = opts;
       const prior = await prisma.listenEpisode.findFirst({ where: { userId, requestId }, select });
@@ -148,8 +153,8 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
       if (blocked) return blocked;
       await takeAiQuota(user, 'listen');
       try {
-        const source = await fetchArticle(sourceUrl);
-        if (blockedInput([source.title, source.text])) {
+        const source = document ?? await fetchArticle(sourceUrl!);
+        if ('title' in source && blockedInput([source.title, source.text])) {
           await refundAiQuota(user, 'listen');
           return blockedResponse();
         }
@@ -183,6 +188,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
         if (saved) return Response.json(saved, { headers });
         if (error instanceof LibraryFullError) return fail(libraryFull, 409);
         if (error instanceof ArticleError) return fail(error.message, 422);
+        if (document) return fail('Could not narrate this PDF. Try a shorter document or retry later.', 502);
         return fail('Could not create the article podcast. Try another readable webpage or retry later.', 502);
       }
     }

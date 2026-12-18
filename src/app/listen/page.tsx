@@ -439,10 +439,10 @@ export default function Listen() {
               <br />
               Listen to it.
             </h2>
-            <p>Turn a public webpage into a conversation in your language.</p>
+            <p>Turn a PDF or public webpage into a conversation in your language.</p>
           </div>
           <input
-            hidden disabled
+            hidden
             ref={input}
             type="file"
             accept=".pdf,application/pdf"
@@ -453,17 +453,17 @@ export default function Listen() {
           />
           <div className="nl-sources">
           <button
-            className="nl-drop" disabled
+            className="nl-drop" disabled={!!busy || !!deleting || loading || library.length >= podcastLimit}
             onClick={() => input.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              setError("PDF uploads are paused. Use a public article link.");
+              if (!e.currentTarget.disabled) choose(e.dataTransfer.files[0]);
             }}
           >
             <CloudUpload size={36} />
-            <strong>PDF uploads paused</strong>
-            <span>Use a public article link instead.</span>
+            <strong>Choose a PDF</strong>
+            <span>Selectable text · 4 MB · 200 pages · 60,000 characters max</span>
           </button>
           <form className="nl-link-source" onSubmit={(e) => { e.preventDefault(); chooseArticle(); }}>
             <label htmlFor="listen-web-url"><Link2 size={20}/> Add a webpage or article</label>
@@ -651,7 +651,7 @@ export default function Listen() {
               <textarea name="focus" maxLength={300} placeholder="Key takeaways, business opportunities…" />
             </label>
             <p>
-              {article ? 'NexDo fetches this public webpage and sends extracted text to OpenAI. NexDo saves the source URL, transcript and MP3, not the downloaded page.' : 'OpenAI processes your PDF and generates AI voices. NexDo saves the transcript and MP3. The PDF is discarded after processing.'} Up to 3 episodes daily. Uses your voice minutes.
+              {article ? 'NexDo fetches this public webpage and sends extracted text to OpenAI. NexDo saves the source URL, transcript and MP3, not the downloaded page.' : 'NexDo extracts and screens PDF text on the server. Only screened text goes to OpenAI for narration. Images are skipped. NexDo saves the transcript and MP3. The PDF is discarded after processing.'} Up to 3 episodes daily. Uses your voice minutes.
             </p>
             <button className="nl-submit" disabled={!!busy || !!deleting || library.length >= podcastLimit}>
               <Sparkles size={18} /> Generate podcast

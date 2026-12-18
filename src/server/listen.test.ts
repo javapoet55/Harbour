@@ -18,10 +18,11 @@ it('passes extracted article text as untrusted model input, does not upload fake
   expect(JSON.stringify(body)).not.toContain('https://example.com/secret');
   expect(result.parts.map(p=>[p.speaker,p.page])).toEqual([['A',1],['B',1]]);
 });
-it('keeps PDF file input and real page references',async()=>{
-  const result=await plan(Buffer.from('%PDF-test'),options);
+it('sends PDF text only and preserves physical page references',async()=>{
+  const result=await plan({pages:[{page:4,text:'Chapter four'},{page:5,text:'Chapter five'}]},options);
   const body=JSON.parse(mock.mock.calls[0][1].body);
-  expect(body.input[0].content[0]).toMatchObject({type:'input_file',filename:'source.pdf'});
+  expect(body.input[0].content[0]).toMatchObject({type:'input_text', text:expect.stringContaining('Chapter four')});
+  expect(JSON.stringify(body)).not.toMatch(/input_file|file_data|base64/);
   expect(result.parts.map(p=>p.page)).toEqual([4,5]);
 });
 
@@ -37,6 +38,6 @@ it('requests usage-bearing SSE speech, decodes MP3 and carries the same conversi
   } finally { vi.unstubAllEnvs(); }
 });
 it('attributes script generation to the conversion request key',async()=>{
-  await plan(Buffer.from('%PDF-test'),options);
+  await plan({pages:[{page:4,text:'Chapter four'},{page:5,text:'Chapter five'}]},options);
   expect(mock.mock.calls[0][2]).toBe(options.requestId);
 });

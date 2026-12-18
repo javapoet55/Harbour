@@ -49,6 +49,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils util-linux
       - run: npm ci
       - run: node scripts/build-listen-voice.mjs && node --test tests/listen-voice.mjs
       - run: npm run typecheck
