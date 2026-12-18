@@ -9,8 +9,10 @@ describe('passwordIssue', () => {
     expect(passwordIssue('old', 'new1', 'new2')).toBe('The new passwords do not match.');
     expect(passwordIssue('old', 'é'.repeat(37), 'é'.repeat(37))).toMatch(/72 bytes/);
     expect(passwordIssue('old', 'a'.repeat(72), 'a'.repeat(72))).toBeNull();
-    expect(passwordIssue('old', 'new', 'new')).toMatch(/15 characters/);
-    expect(passwordIssue('old', ' '.repeat(15), ' '.repeat(15))).toMatch(/15 characters/);
+    expect(passwordIssue('old', 'new', 'new')).toMatch(/Add 3 more letters/);
+    expect(passwordIssue('old', ' '.repeat(15), ' '.repeat(15))).toMatch(/6 letters/);
+    expect(passwordIssue('old', 'abcde123!', 'abcde123!')).toMatch(/Add 1 more letter\./);
+    expect(passwordIssue('old', 'abc123def', 'abc123def')).toBeNull();
     expect(passwordIssue('a', 'a new passphrase', 'a new passphrase')).toBeNull();
   });
 });

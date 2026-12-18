@@ -81,7 +81,7 @@ describe('the layout (sign-up-v4)', () => {
     for (const caption of ['Full name', 'Email address', 'Password', 'Confirm password']) expect(screen.getByText(caption, { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByPlaceholderText('Your name')).toBeTruthy();
     expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
-    expect(screen.getByText('Use at least 15 characters, excluding spaces at either end (72 bytes maximum).')).toBeTruthy();
+    expect(screen.getByText('Use at least 6 letters. Numbers, symbols, and spaces don’t count.')).toBeTruthy();
     expect(screen.getByLabelText('Already have an account? Sign In')).toBeTruthy();
   });
 
@@ -105,10 +105,11 @@ describe('the layout (sign-up-v4)', () => {
     expect(screen.queryByTestId('sign-up-error')).toBeNull();
   });
 
-  it.each(['a', ' '.repeat(15)])('disables signup for weak passwords: %p', async (password) => {
+  it.each(['a', ' '.repeat(15), '   abcde123!  '])('disables signup for weak passwords: %p', async (password) => {
     await renderSignUp();
     await fillIn({ password });
     expect(submitState().disabled).toBe(true);
+    if (password.includes('abcde')) expect(screen.getByText(/Add 1 more letter\./)).toBeTruthy();
     expect(mockRegister).not.toHaveBeenCalled();
   });
 

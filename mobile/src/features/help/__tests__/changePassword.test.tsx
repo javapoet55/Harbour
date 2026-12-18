@@ -56,10 +56,12 @@ afterEach(() => {
   client?.clear();
 });
 
-test('valid: current present, 15 characters minimum, at most 72 bytes, confirmed, different', () => {
+test('valid: current present, 6 letters minimum, at most 72 bytes, confirmed, different', () => {
   expect(passwordChangeValid('old', 'a-long-enough-pw', 'a-long-enough-pw')).toBe(true);
   expect(passwordChangeValid('', 'a-long-enough-pw', 'a-long-enough-pw')).toBe(false);
   expect(passwordChangeValid('old', 'short', 'short')).toBe(false);
+  expect(passwordChangeValid('x', 'abc123def', 'abc123def')).toBe(true);
+  expect(passwordChangeValid('x', 'abcde123!', 'abcde123!')).toBe(false);
   expect(passwordChangeValid('old', 'a-long-enough-pw', 'a-long-enough-px')).toBe(false);
   expect(passwordChangeValid('a-long-enough-pw', 'a-long-enough-pw', 'a-long-enough-pw')).toBe(false);
   // 25 emoji: 25 characters but 100 bytes.
@@ -70,7 +72,7 @@ test('valid: current present, 15 characters minimum, at most 72 bytes, confirmed
 test('shows the footer and the mismatch line; the button waits for a valid form', async () => {
   await open();
   expect(screen.getByRole('header')).toHaveTextContent('Change password');
-  expect(screen.getByText('Use at least 15 characters, excluding spaces at either end (72 bytes maximum). You’ll need to sign in again after changing your password.')).toBeTruthy();
+  expect(screen.getByText('Use at least 6 letters. Numbers, symbols, and spaces don’t count. You’ll need to sign in again after changing your password.')).toBeTruthy();
   expect(screen.getByTestId('change-password-new').props.secureTextEntry).toBe(true);
   await fill('old-password', 'a-long-enough-pw', 'a-long-enough-px');
   expect(screen.getByTestId('change-password-mismatch')).toHaveTextContent('The new passwords do not match.');
@@ -139,7 +141,7 @@ describe('Change password, Phase 14', () => {
 
   it('explains and enforces both password limits', async () => {
     await open();
-    expect(screen.getByText('Use at least 15 characters, excluding spaces at either end (72 bytes maximum). You’ll need to sign in again after changing your password.')).toBeTruthy();
+    expect(screen.getByText('Use at least 6 letters. Numbers, symbols, and spaces don’t count. You’ll need to sign in again after changing your password.')).toBeTruthy();
     expect(passwordChangeValid('old', 'a', 'a')).toBe(false);
     expect(passwordChangeValid('old', 'é'.repeat(37), 'é'.repeat(37))).toBe(false);
   });

@@ -677,7 +677,7 @@ private struct SignUpView: View {
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 28))
                         .overlay(RoundedRectangle(cornerRadius: 28).stroke(Color.nexdoIndigo.opacity(0.10), lineWidth: 1))
                         .shadow(color: .black.opacity(0.04), radius: 16, y: 6)
-                        Label(NewPasswordPolicy.hint, systemImage: "lock.shield")
+                        Label(NewPasswordPolicy.issue(password) ?? NewPasswordPolicy.hint, systemImage: "lock.shield")
                             .font(.footnote).foregroundStyle(Color.nexdoSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let localError {
@@ -826,7 +826,7 @@ struct PasswordResetView: View {
                             }
                         RevealablePasswordField(title: "New password", text: $password)
                         RevealablePasswordField(title: "Confirm new password", text: $confirmation)
-                        Text(NewPasswordPolicy.hint).font(.footnote).foregroundStyle(.secondary)
+                        Text(NewPasswordPolicy.issue(password) ?? NewPasswordPolicy.hint).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 if let localError { Section { Text(localError).foregroundStyle(.red) } }

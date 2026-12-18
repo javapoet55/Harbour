@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { isValidNewPassword, PASSWORD_HINT } from './passwordPolicy';
-export { MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH, utf8Length } from './passwordPolicy';
+export { MAX_PASSWORD_BYTES, MIN_PASSWORD_LETTERS, utf8Length } from './passwordPolicy';
 
 export const CODE_LENGTH = 6;
 

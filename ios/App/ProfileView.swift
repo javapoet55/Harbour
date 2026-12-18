@@ -187,7 +187,7 @@ private struct ChangePasswordView: View {
                 SecureField("New password", text: $new).textContentType(.newPassword)
                 SecureField("Confirm new password", text: $confirmation).textContentType(.newPassword)
             } footer: {
-                Text("\(NewPasswordPolicy.hint) You’ll need to sign in again after changing your password.")
+                Text("\(NewPasswordPolicy.issue(new) ?? NewPasswordPolicy.hint) You’ll need to sign in again after changing your password.")
             }
             Section {
                 Button("Forgot password?") { showsPasswordReset = true }

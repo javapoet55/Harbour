@@ -5,7 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, KeyRound, Mail } from 'lucide-react';
-import { isValidNewPassword, MIN_PASSWORD_LENGTH, PASSWORD_HINT } from '@/lib/password-policy';
+import { newPasswordIssue, PASSWORD_HINT } from '@/lib/password-policy';
 import { AuthAlert, AuthButton, AuthField, AuthPassword, AuthShell } from '@/components/auth/auth-ui';
 
 export default function ResetPasswordPage() {
@@ -37,7 +37,8 @@ export default function ResetPasswordPage() {
 
   async function reset(event: FormEvent) {
     event.preventDefault(); setError(''); setMessage('');
-    if (!isValidNewPassword(password)) { setError(PASSWORD_HINT); return; }
+    const issue = newPasswordIssue(password);
+    if (issue) { setError(issue); return; }
     setBusy(true);
     try {
       const response = await fetch('/api/auth/password-reset/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code, password }) });
@@ -72,8 +73,8 @@ export default function ResetPasswordPage() {
         </div>
         <form onSubmit={reset} className="au-form">
           <AuthField label="Reset code" icon={KeyRound} code inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} placeholder="000000" />
-          <AuthPassword label="New password" minLength={MIN_PASSWORD_LENGTH} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Create a new password" autoComplete="new-password" />
-          <p className="au-note">{PASSWORD_HINT}</p>
+          <AuthPassword label="New password" required value={password} onChange={(event) => { setPassword(event.target.value); setError(''); }} placeholder="Create a new password" autoComplete="new-password" />
+          {!error && <p className="au-note" aria-live="polite">{newPasswordIssue(password) ?? PASSWORD_HINT}</p>}
           {message && <AuthAlert kind="ok">{message}</AuthAlert>}
           {error && <AuthAlert kind="error">{error}</AuthAlert>}
           <AuthButton type="submit" disabled={busy}>{busy ? 'Working…' : 'Set new password'}</AuthButton>

@@ -12,7 +12,7 @@ import { withAlpha } from '../../src/components/SignInBackdrop';
 import { useSecureScreen } from '../../src/features/bugReport/coordinator';
 import { signupChallenge } from '../../src/lib/signupChallenge';
 import { accountExists, useSignUp } from '../../src/query/useAuth';
-import { isValidNewPassword, PASSWORD_HINT } from '../../src/schemas/passwordPolicy';
+import { isValidNewPassword, newPasswordIssue, PASSWORD_HINT } from '../../src/schemas/passwordPolicy';
 import { signUpSchema, type SignUpValues } from '../../src/schemas/auth';
 import { androidBar, brand, inputText, textStyles, useTheme } from '../../src/theme';
 
@@ -299,7 +299,7 @@ export default function SignUp() {
             {/* `Label(…, systemImage: "lock.shield")`, footnote, secondary. */}
             <View style={styles.policy}>
               <Ionicons color={theme.colors.secondary} name="shield-half-outline" size={14} style={styles.policyIcon} />
-              <Text style={[textStyles.footnote, styles.policyText, { color: theme.colors.secondary }]}>{PASSWORD_HINT}</Text>
+              <Text accessibilityLiveRegion="polite" style={[textStyles.footnote, styles.policyText, { color: theme.colors.secondary }]}>{newPasswordIssue(password) ?? PASSWORD_HINT}</Text>
             </View>
 
             {inlineError ? (

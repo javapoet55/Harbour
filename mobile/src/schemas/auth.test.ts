@@ -46,7 +46,7 @@ describe('signUpSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it.each(['a', '123', 'password', ' '.repeat(15), 'a'.padEnd(15), '🔒'.repeat(14)])('rejects weak passwords: %p', password => {
+  it.each(['a', '123456', 'abcde123!', '  abcde  ', ' '.repeat(15), 'a'.padEnd(15), '🔒'.repeat(14)])('rejects weak passwords: %p', password => {
     expect(signUpSchema.safeParse({ ...valid, password, confirmation: password }).success).toBe(false);
     expect(passwordResetConfirmSchema.safeParse({ code: '123456', password, confirmation: password }).success).toBe(false);
   });
@@ -94,7 +94,7 @@ describe('passwordResetConfirmSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it.each(['a'.repeat(15), '🔒'.repeat(18), '  a new passphrase  '])('preserves a valid new password: %p', password => {
+  it.each(['Abcdef', 'a1b2c3d!ef', 'é'.repeat(36), '  a new passphrase  '])('preserves a valid new password: %p', password => {
     expect(passwordResetConfirmSchema.parse({ code: '123456', password, confirmation: password }).password).toBe(password);
   });
 });

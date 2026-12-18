@@ -1,13 +1,22 @@
-export const MIN_PASSWORD_LENGTH = 15;
+export const MIN_PASSWORD_LETTERS = 6;
 export const MAX_PASSWORD_BYTES = 72;
-export const PASSWORD_HINT = `Use at least ${MIN_PASSWORD_LENGTH} characters, excluding spaces at either end (${MAX_PASSWORD_BYTES} bytes maximum).`;
+export const PASSWORD_HINT = `Use at least ${MIN_PASSWORD_LETTERS} letters. Numbers, symbols, and spaces don’t count.`;
 
-// New passwords only. Count Unicode code points, not UTF-16 units. Never
-// alter the value we hash; bcrypt must receive all bytes, including spaces.
+// Only new passwords are checked. Count Unicode letters without altering
+// the original value, including spaces, that bcrypt will receive.
+export function newPasswordIssue(value: string): string | null {
+  if (value.length > MAX_PASSWORD_BYTES || new TextEncoder().encode(value).length > MAX_PASSWORD_BYTES) {
+    return `Shorten your password to ${MAX_PASSWORD_BYTES} bytes or fewer.`;
+  }
+  const letters = value.match(/\p{L}/gu)?.length ?? 0;
+  if (letters === 0) return PASSWORD_HINT;
+  const missing = MIN_PASSWORD_LETTERS - letters;
+  if (missing <= 0) return null;
+  return `Add ${missing} more ${missing === 1 ? 'letter' : 'letters'}. Numbers, symbols, and spaces don’t count.`;
+}
+
 export function isValidNewPassword(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= MAX_PASSWORD_BYTES
-    && Array.from(value.replace(/^[\s\u0085\u200B]+|[\s\u0085\u200B]+$/g, '')).length >= MIN_PASSWORD_LENGTH
-    && new TextEncoder().encode(value).length <= MAX_PASSWORD_BYTES;
+  return typeof value === 'string' && newPasswordIssue(value) === null;
 }
 
 export function validatePassword(value: unknown): string {

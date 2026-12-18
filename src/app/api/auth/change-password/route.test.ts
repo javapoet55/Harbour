@@ -10,7 +10,7 @@ import { revokeAllSessions } from '@/server/session-store';
 import { prisma } from '@/server/db';
 import { POST } from './route';
 const oldPassword = 'old-password-123';
-const newPassword = 'a new passphrase';
+const newPassword = 'Abc123def';
 const request = (body: unknown) => POST(new Request('http://localhost/api/auth/change-password', { method: 'POST', body: JSON.stringify(body) }));
 beforeEach(async () => {
   vi.resetAllMocks();
@@ -28,6 +28,7 @@ describe('change password', () => {
     { currentPassword: oldPassword, newPassword, confirmPassword: 'different-password' },
     { currentPassword: oldPassword, newPassword: '', confirmPassword: '' },
     { currentPassword: oldPassword, newPassword: 'a', confirmPassword: 'a' },
+    { currentPassword: oldPassword, newPassword: ' abcde123! ', confirmPassword: ' abcde123! ' },
     { currentPassword: oldPassword, newPassword: ' '.repeat(20), confirmPassword: ' '.repeat(20) },
     { currentPassword: oldPassword, newPassword: oldPassword, confirmPassword: oldPassword },
     { currentPassword: oldPassword, newPassword: '🔒'.repeat(20), confirmPassword: '🔒'.repeat(20) },

@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GradientButton } from '../../components/GradientButton';
 import { InlineNavBar } from '../../components/InlineNavBar';
 import { closePresentedScreens, replaceWithSignIn } from '../../lib/sessionNavigation';
-import { isValidNewPassword, PASSWORD_HINT } from '../../schemas/passwordPolicy';
+import { isValidNewPassword, newPasswordIssue, PASSWORD_HINT } from '../../schemas/passwordPolicy';
 import { useChangePassword } from '../../query/useAuth';
 import { useTheme } from '../../theme';
 import { FormButton, FormField, FormRow, FormScroll, FormSection, FormText } from '../moments/form';
@@ -62,7 +62,7 @@ export function ChangePasswordScreen({ onBack, onForgotPassword }: { onBack: () 
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.fill, { backgroundColor: theme.colors.groupedBackground }]} testID="change-password-screen">
       <InlineNavBar backHidden={saving} onBack={onBack} testID="change-password-nav" title="Change password" />
       <FormScroll>
-        <FormSection disabled={saving} footer={`${PASSWORD_HINT} You’ll need to sign in again after changing your password.`}>
+        <FormSection disabled={saving} footer={`${newPasswordIssue(next) ?? PASSWORD_HINT} You’ll need to sign in again after changing your password.`}>
           <FormRow>
             <FormField autoCapitalize="none" autoComplete="current-password" autoCorrect={false} onChangeText={setCurrent} placeholder="Current password" secureTextEntry testID="change-password-current" textContentType="password" value={current} />
           </FormRow>

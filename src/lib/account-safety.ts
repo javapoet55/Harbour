@@ -1,6 +1,6 @@
 /** Pure helpers for the web Account & Safety cards: change password, report a bug, delete account. */
 
-import { isValidNewPassword, PASSWORD_HINT } from './password-policy';
+import { newPasswordIssue } from './password-policy';
 
 /** The first thing wrong with a password change, or null. The server checks all of it again. */
 export function passwordIssue(current: string, next: string, confirm: string): string | null {
@@ -8,8 +8,7 @@ export function passwordIssue(current: string, next: string, confirm: string): s
   if (next === '') return 'Enter a new password.';
   if (next === current) return 'Choose a different new password.';
   if (next !== confirm) return 'The new passwords do not match.';
-  if (!isValidNewPassword(next)) return PASSWORD_HINT;
-  return null;
+  return newPasswordIssue(next);
 }
 
 export const BUG_MAX = 2000;

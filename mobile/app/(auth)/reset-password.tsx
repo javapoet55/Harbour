@@ -5,7 +5,7 @@ import { Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AuthFieldRow, GradientButton, KeyboardAvoidingView, KeyboardAwareScrollView, RevealablePasswordField, Text } from '../../src/components';
 import { RESET_CODE_FAILED, RESET_PASSWORD_FAILED, resetFailure, useConfirmPasswordReset, useRequestPasswordReset } from '../../src/query/useAuth';
-import { isValidNewPassword, PASSWORD_HINT } from '../../src/schemas/passwordPolicy';
+import { isValidNewPassword, newPasswordIssue, PASSWORD_HINT } from '../../src/schemas/passwordPolicy';
 import { sanitizeCode } from '../../src/schemas/auth';
 import { androidGroup, androidLabel, inputText, isAndroid, textStyles, useTheme } from '../../src/theme';
 import { closePresentedScreens, replaceWithSignIn } from '../../src/lib/sessionNavigation';
@@ -122,7 +122,7 @@ export default function ResetPassword() {
           </FormSection>
 
           {codeSent ? (
-            <FormSection header="Verification" footer={PASSWORD_HINT}>
+            <FormSection header="Verification" footer={newPasswordIssue(password) ?? PASSWORD_HINT}>
               <FormRow>
                 <TextInput
                   // Android draws its own underline drawable behind a TextInput; it showed

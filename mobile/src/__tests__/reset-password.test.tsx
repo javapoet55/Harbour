@@ -76,7 +76,8 @@ describe('Reset password on Android', () => {
     expect(flat('reset-update-gradient')).toMatchObject({ opacity: ANDROID_DISABLED_GRADIENT_OPACITY });
 
     await fireEvent.changeText(screen.getByTestId('reset-code'), '123456');
-    await fireEvent.changeText(screen.getByLabelText('New password'), 'a'.padEnd(15));
+    await fireEvent.changeText(screen.getByLabelText('New password'), ' abcde123! ');
+    expect(screen.getByText(/Add 1 more letter\./)).toBeTruthy();
     expect(screen.getByTestId('reset-update').props.accessibilityState.disabled).toBe(true);
     await fireEvent.changeText(screen.getByLabelText('New password'), 'correct horse battery');
     expect(screen.getByTestId('reset-update').props.accessibilityState.disabled).toBe(false);

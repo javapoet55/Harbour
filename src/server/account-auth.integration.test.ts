@@ -32,11 +32,11 @@ describe('native account authentication', () => {
   });
 
   it('enforces the password policy', () => {
-    for (const value of ['', 'a', '123', 'password', ' '.repeat(15), '\u00a0'.repeat(20), 'a'.padEnd(20),
-      'a'.repeat(14), '🔒'.repeat(14), 'a'.repeat(73), '🔒'.repeat(19), {}, ['not a password string']]) {
+    for (const value of ['', 'a', '123456', 'abcde123!', ' '.repeat(15), '\u00a0'.repeat(20), 'a'.padEnd(20),
+      '  abcde  ', '🔒'.repeat(14), 'a'.repeat(73), '🔒'.repeat(19), {}, ['not a password string']]) {
       expect(() => validatePassword(value)).toThrow('PASSWORD_POLICY');
     }
-    for (const value of ['a'.repeat(15), 'a'.repeat(72), '🔒'.repeat(18), '  correct horse battery staple  ']) {
+    for (const value of ['Abcdef', 'a1b2c3d!ef', 'a'.repeat(72), 'é'.repeat(36), '  correct horse battery staple  ']) {
       expect(validatePassword(value)).toBe(value);
     }
   });
@@ -110,7 +110,7 @@ describe('native account authentication', () => {
     const user = await registerAccount({ name: 'Reset Policy', email: `policy-${crypto.randomUUID()}@nexdo.test`, password: 'original-password-123' });
     createdIds.push(user.id);
     const { developmentCode } = await createPasswordReset(user.email);
-    for (const password of ['', 'a', ' '.repeat(20), '🔒'.repeat(14), 'too short']) {
+    for (const password of ['', 'a', ' '.repeat(20), '🔒'.repeat(14), 'abcd 1 2 3!']) {
       await expect(resetPassword({ email: user.email, code: developmentCode!, password })).rejects.toThrow('PASSWORD_POLICY');
     }
     await resetPassword({ email: user.email, code: developmentCode!, password: 'replacement-password-123' });
