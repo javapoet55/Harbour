@@ -5,8 +5,10 @@ import { Linking } from 'react-native';
 
 const mockPush = jest.fn();
 const mockQuery = jest.fn();
+let mockFocused = true;
 jest.mock('expo-router', () => ({
   router: { push: (...args: unknown[]) => mockPush(...args) },
+  useIsFocused: () => mockFocused,
 }));
 jest.mock('@tanstack/react-query', () => ({
   useQuery: (options: unknown) => mockQuery(options),
@@ -37,6 +39,7 @@ const item = {
 };
 beforeEach(() => {
   jest.clearAllMocks();
+  mockFocused = true;
   mockQuery.mockReturnValue({
     data: { counts, items: [item], nextCursor: 'next' },
   });
@@ -45,6 +48,7 @@ it('opens the center from the owner summary', async () => {
   await render(<ExecutionSummary />);
   await fireEvent.press(screen.getByRole('button'));
   expect(mockPush).toHaveBeenCalledWith('/execution-center');
+  expect(mockQuery.mock.calls[0][0]).toMatchObject({refetchInterval:15000, refetchIntervalInBackground:false,retry:1});
   expect(mockQuery.mock.calls[0][0].queryKey).toEqual([
     'executions',
     'owner',
@@ -52,6 +56,11 @@ it('opens the center from the owner summary', async () => {
     '',
     1,
   ]);
+});
+it('stops polling when the screen is not focused', async () => {
+  mockFocused = false;
+  await render(<ExecutionSummary />);
+  expect(mockQuery.mock.calls[0][0]).toMatchObject({enabled:false,refetchInterval:false});
 });
 it('routes to the task, filters, and pages without offering review for an ambiguous send', async () => {
   await render(<ExecutionCenter />);
@@ -68,6 +77,7 @@ it('routes to the task, filters, and pages without offering review for an ambigu
     '',
     'next',
     25,
+    30,
   ]);
   await fireEvent.press(screen.getByText('Needs attention (1)'));
   expect(mockQuery.mock.lastCall[0].queryKey).toEqual([
@@ -76,7 +86,13 @@ it('routes to the task, filters, and pages without offering review for an ambigu
     'attention',
     '',
     25,
+    30,
   ]);
+});
+it('changes analytics period and keys the request separately from the history filter', async () => {
+  await render(<ExecutionCenter />);
+  await fireEvent.press(screen.getByText('7 days'));
+  expect(mockQuery.mock.lastCall[0].queryKey).toEqual(['executions','owner','','',25,7]);
 });
 it('opens the occurrence-specific shopping review on the configured server', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
