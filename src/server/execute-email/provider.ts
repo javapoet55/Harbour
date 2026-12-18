@@ -10,8 +10,11 @@ export class ExecuteError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 export function enabled() { return process.env.NEXDO_EXECUTE_EMAIL_ENABLED === 'true'; }
+export function sharedGmailClient() {
+  return process.env.EXECUTE_GMAIL_USE_MOMENTS === 'true';
+}
 function config(provider: MailProvider) {
-  const prefix = provider === 'gmail' ? 'EXECUTE_GMAIL' : 'EXECUTE_OUTLOOK';
+  const prefix = provider === 'gmail' ? (sharedGmailClient() ? 'MOMENTS_GOOGLE' : 'EXECUTE_GMAIL') : 'EXECUTE_OUTLOOK';
   return {
     client: process.env[prefix + '_CLIENT_ID'], secret: process.env[prefix + '_CLIENT_SECRET'],
     redirect: process.env[prefix + '_REDIRECT_URI'],
@@ -35,12 +38,19 @@ function unseal(value: string) {
   try { return JSON.parse(decryptCredential(value)!) as Record<string, unknown>; }
   catch { throw new ExecuteError('Connection expired.'); }
 }
-export async function startConnect(userId: string, provider: MailProvider) {
+type WebFlow = { task?: string; list?: string; nonce: string; userId: string };
+export function webFlow(provider: MailProvider, state: string) {
+  const data = unseal(state);
+  if (data.purpose !== 'execute-email-state' || data.provider !== provider)
+    throw new ExecuteError('Invalid connection.');
+  return data.web as WebFlow | undefined;
+}
+export async function startConnect(userId: string, provider: MailProvider, web?: WebFlow) {
   const c = requireConfig(provider);
   const id = randomUUID(), verifier = randomBytes(48).toString('base64url');
   await prisma.executeEmailOAuth.deleteMany({where:{userId,expiresAt:{lt:new Date()}}});
   await prisma.executeEmailOAuth.create({data:{id,userId,provider,verifier:encryptCredential(verifier)!,expiresAt:new Date(Date.now()+600000)}});
-  const state = seal({purpose:'execute-email-state',id,provider});
+  const state = seal({purpose:'execute-email-state',id,provider,web});
   const params = new URLSearchParams({client_id:c.client,redirect_uri:c.redirect,response_type:'code',scope:c.scope,state,
     code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'consent'});
   if (provider === 'gmail') params.set('access_type','offline');

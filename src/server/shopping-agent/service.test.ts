@@ -46,9 +46,36 @@ async function setup() {
   };
 }
 describe('Shopping List Agent', () => {
-  it.each(['gmail', 'outlook'] as const)(
-    'uses the authorized %s sender and treats provider acceptance as waiting',
-    async (provider) => {
+  it('allows a typed number without a directory and binds approval to it', async () => {
+    vi.stubEnv('SHOPPING_AGENT_CONTACTS', '[]');
+    const { ids: [listId] } = await schedule(owner, plan);
+    const choice = { listId, store: 'Corner Market', provider: 'sms' as const, connectionKey: 'sms',
+      customRecipient: '+12025550103' };
+    const msg = await preview(owner, choice);
+    expect(msg.recipient).toBe(choice.customRecipient);
+    expect(mocks.sms).not.toHaveBeenCalled();
+    const input = { ...choice, token: msg.token, hash: msg.hash, approved: true as const };
+    await expect(send(owner, { ...input, customRecipient: '+12025550104' })).rejects.toThrow(/changed/);
+    await expect(send(owner, { ...input, store: 'Other' })).rejects.toThrow(/changed/);
+    expect(mocks.sms).not.toHaveBeenCalled();
+    await send(owner, input);
+    expect(mocks.sms).toHaveBeenCalledWith({ to: choice.customRecipient, text: msg.body });
+    expect((await snapshot(owner, listId)).contacts).toEqual([]);
+  });
+  it('rejects malformed contacts and prevents switching from directory to manual', async () => {
+    const { choice, approved } = await setup();
+    for (const value of ['2025550101', '+000', 'a@example.test', '+12025550101, +12025550102'])
+      await expect(preview(owner, { ...choice, customRecipient: value })).rejects.toThrow(/country code/);
+    for (const value of ['+12025550101', 'a@example.test\r\nBcc: b@example.test'])
+      await expect(preview(owner, { ...choice, provider: 'gmail', customRecipient: value })).rejects.toThrow(/email/);
+    await expect(send(owner, { ...approved, customRecipient: '+12025550101' })).rejects.toThrow(/changed/);
+    expect(mocks.sms).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['gmail', false], ['outlook', false], ['gmail', true], ['outlook', true],
+  ] as const)(
+    'uses the authorized %s sender and waits for store confirmation (manual = %s)',
+    async (provider, manual) => {
       vi.stubEnv('NEXDO_EXECUTE_EMAIL_ENABLED', 'true');
       const prefix = 'EXECUTE_' + provider.toUpperCase();
       for (const key of ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI'])
@@ -70,7 +97,10 @@ describe('Shopping List Agent', () => {
           connectionKey,
         },
       });
-      const choice = { listId, store: 'Test market', provider, connectionKey };
+      const recipient = manual ? 'orders@example.test' : 'store@example.test';
+      if (manual) vi.stubEnv('SHOPPING_AGENT_CONTACTS', '[]');
+      const choice = { listId, store: 'Test market', provider, connectionKey,
+        ...(manual ? { customRecipient: recipient } : {}) };
       const message = await preview(owner, choice);
       mocks.mail
         .mockResolvedValueOnce(Response.json({ access_token: 'simulated' }))
@@ -80,16 +110,19 @@ describe('Shopping List Agent', () => {
       await send(owner, { ...choice, hash: message.hash, token: message.token, approved: true });
       expect(mocks.mail).toHaveBeenCalledTimes(2);
       const payload = JSON.parse(mocks.mail.mock.calls[1][1].body);
-      if (provider === 'outlook') expect(payload.message.body.content).toBe(message.body);
+      if (provider === 'outlook') {
+        expect(payload.message.body.content).toBe(message.body);
+        expect(payload.message.toRecipients[0].emailAddress.address).toBe(recipient);
+      }
       else {
         const mime = Buffer.from(payload.raw, 'base64url').toString();
-        expect(mime).toContain('To: store@example.test');
+        expect(mime).toContain('To: ' + recipient);
         expect(Buffer.from(mime.split('\r\n\r\n')[1], 'base64').toString()).toBe(message.body);
       }
       expect(await snapshot(owner, listId)).toMatchObject({
         response: 'WAITING',
         submission: 'ACCEPTED',
-        recipient: 'store@example.test',
+        recipient,
       });
     },
   );

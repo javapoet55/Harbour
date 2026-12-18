@@ -16,6 +16,7 @@ import { smsProvider } from '@/providers';
 import {
   approval,
   contacts,
+  destination,
   digest,
   occurrences,
   reply,
@@ -192,9 +193,12 @@ async function envelope(
     !['DRAFT', 'FAILED'].includes(trip.submission)
   )
     throw conflict('This trip is closed or has already been submitted. Refresh its status.');
-  const store = contacts().find((c) => c.store === choice.store);
   const sms = choice.provider === 'sms';
-  const recipient = sms ? store?.sms : store?.email;
+  const manual = choice.customRecipient !== undefined;
+  const store = manual ? undefined : contacts().find((c) => c.store === choice.store);
+  const recipient = manual ? choice.customRecipient : sms ? store?.sms : store?.email;
+  if (manual && !destination[sms ? 'sms' : 'email'].safeParse(recipient).success)
+    throw new ExecuteError(sms ? 'Enter the store number with country code, e.g. +14155550123.' : 'Enter a valid store email address.');
   if (!recipient) throw new ExecuteError('Choose a verified store contact.');
   const account = sms
     ? null
@@ -226,6 +230,7 @@ async function envelope(
     token,
     hash: digest(
       JSON.stringify([
+        manual ? 'manual' : 'directory',
         choice.listId,
         choice.store,
         choice.provider,
@@ -240,6 +245,7 @@ async function envelope(
 }
 export async function preview(userId: string, choice: z.infer<typeof selection>) {
   requireAgent();
+  choice = selection.parse(choice);
   return prisma.$transaction(
     async (tx) => {
       const message = await envelope(tx, userId, choice, randomBytes(32).toString('hex'));
@@ -251,7 +257,7 @@ export async function preview(userId: string, choice: z.infer<typeof selection>)
 }
 export async function send(userId: string, input: z.infer<typeof approval>) {
   requireAgent();
-  approval.parse(input);
+  input = approval.parse(input);
   const message = await prisma.$transaction(
     async (tx) => {
       const message = await envelope(tx, userId, input, input.token);

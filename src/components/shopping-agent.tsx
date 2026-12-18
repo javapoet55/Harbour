@@ -55,11 +55,15 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
       setBusy(false);
     }
   }
+  const [custom, setManual] = useState(false);
+  const manual = custom || !data?.contacts.length;
+  const [recipient, setRecipient] = useState('');
   const contact = data?.contacts.find((c) => c.store === store);
   const account = data?.accounts.find((a) => a.connectionKey === channel);
   const choice = {
     listId,
     store,
+    ...(manual ? { customRecipient: recipient.trim() } : {}),
     provider: channel === 'sms' ? 'sms' : account?.provider,
     connectionKey: channel,
   };
@@ -195,6 +199,22 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
           {!needsRefresh && ['DRAFT', 'FAILED'].includes(data.submission) && (
             <fieldset disabled={busy} className="agent-fields">
               <label>
+                Store contact
+                <select className="nx-field" value={manual ? 'manual' : 'directory'}
+                  onChange={(e) => {
+                    setManual(e.target.value === 'manual');
+                    setStore(''); setRecipient(''); setChannel(''); setReview(null);
+                  }}>
+                  {data.contacts.length > 0 && <option value="directory">Verified directory</option>}
+                  <option value="manual">Enter a new contact</option>
+                </select>
+              </label>
+              {manual ? (
+                <label>Store name
+                  <input className="nx-field" value={store} maxLength={100}
+                    onChange={(e) => { setStore(e.target.value); setReview(null); }} />
+                </label>
+              ) : <label>
                 Verified store contact
                 <select
                   className="nx-field"
@@ -210,40 +230,47 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
                     <option key={c.store}>{c.store}</option>
                   ))}
                 </select>
-              </label>
+              </label>}
               <label>
                 Send via
                 <select
                   className="nx-field"
                   value={channel}
                   onChange={(e) => {
-                    setChannel(e.target.value);
+                    setChannel(e.target.value); setRecipient('');
                     setReview(null);
                   }}
                 >
                   <option value="">Select sender</option>
-                  {contact?.email &&
+                  {(manual || contact?.email) &&
                     data.accounts.map((a) => (
                       <option key={a.connectionKey} value={a.connectionKey}>
-                        {a.email} → {contact.email}
+                        {a.email}{!manual && contact && ' → ' + contact.email}
                       </option>
                     ))}
-                  {contact?.sms && data.sms && <option value="sms">SMS to {contact.sms}</option>}
+                  {(manual || contact?.sms) && data.sms && <option value="sms">{manual ? 'SMS' : 'SMS to ' + contact?.sms}</option>}
                 </select>
               </label>
-              {!data.contacts.length && <p>No verified store contacts have been configured.</p>}
-              {contact?.email && !data.accounts.length && (
-                <p>Connect Gmail or Outlook in NexDo Execute on your mobile device to use email.</p>
+              {manual && channel && (
+                <label>{channel === 'sms' ? 'Store phone with country code' : 'Store email'}
+                  <input className="nx-field" type={channel === 'sms' ? 'tel' : 'email'} value={recipient}
+                    maxLength={channel === 'sms' ? 16 : 254} placeholder={channel === 'sms' ? '+14155550123' : 'orders@store.com'}
+                    onChange={(e) => { setRecipient(e.target.value); setReview(null); }} />
+                </label>
+              )}
+              {(manual || contact?.email) && !data.accounts.length && (
+                <p><a className="underline" href={'/execution-center/email?list=' + listId}>Connect Gmail or Outlook</a> to send by email.</p>
               )}
               <button
                 className="nx-outline-button"
-                disabled={!channel}
+                disabled={!channel || !store.trim() || (manual && !recipient.trim())}
                 onClick={() => void run(async () => setReview(await command('preview', choice)))}
               >
                 Review exact message
               </button>
               {review && (
                 <>
+                  {manual && <p>Unverified contact. Check the destination carefully. Anyone with this link can confirm pickup.</p>}
                   <p>
                     From {review.sender}
                     <br />
@@ -268,7 +295,7 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
                       })
                     }
                   >
-                    Approve and send to {store}
+                    Approve and send to {manual ? review.recipient : store}
                   </button>
                 </>
               )}

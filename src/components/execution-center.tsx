@@ -11,7 +11,7 @@ const review = { assistant: 'Ask NexDo', email: 'Review email', shopping: 'Revie
 const labels = { approval: 'To review', attention: 'Needs attention', waiting: 'Waiting', completed: 'Completed', cancelled: 'Cancelled' };
 const commands = { pause: 'Pause', resume: 'Resume', retry: 'Retry research', cancel: 'Stop research' };
 
-export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
+export function ExecutionCenter({ compact = false, emailEnabled = false }: { emailEnabled?: boolean; compact?: boolean }) {
   const [days, setDays] = useState<AnalyticsDays>(30);
   const [category, setCategory] = useState<Category | ''>('');
   const [agent, setAgent] = useState<Agent | ''>('');
@@ -94,6 +94,7 @@ export function ExecutionCenter({ compact = false }: { compact?: boolean }) {
       </div>
       <button aria-label="Refresh activity" onClick={refresh}><RefreshCw size={19}/></button>
     </header>
+    {emailEnabled && <a className="harbor-btn" href="/execution-center/email">Compose email</a>}
     <div className={styles.tools}>
       <form onSubmit={e=>{e.preventDefault();setPages([]);setSearch(query.trim());}}>
         <input type="search" aria-label="Search activity titles" placeholder="Search activity" value={query} maxLength={100}

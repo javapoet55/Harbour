@@ -61,10 +61,9 @@ export function EmailApproval({
     }
   }
   if (message) return <div role="status"><p>{message}</p><p>Before another attempt, refresh the latest server status. If the outcome is unknown, check Sent mail; never resend automatically.</p><button className="underline" onClick={() => window.location.reload()}>Refresh status and review</button></div>;
-  if (!accounts.length)
-    return <p>Connect a sending account in the NexDo mobile email review.</p>;
   return (
     <div className="my-4 grid max-w-2xl gap-3">
+      {!accounts.length && <p>Connect a sending account above to send.</p>}
       <label>
         From{' '}
         <select
