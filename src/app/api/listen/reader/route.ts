@@ -42,7 +42,7 @@ export const POST=healthRoute('POST /api/listen/reader',async(request:Request)=>
       item=await stationArticle(id);
     }
     if(!item)return reply({error:'This pick is no longer available. Refresh Discover or open the original.'},404);
-    const article=await fetchArticle(item.url);
+    const article=await fetchArticle(item.url, undefined, item.sourceDomain);
     if(mode==='article')return reply({text:article.text,owner:user.id});
     if(item.category === 'india' || blockedInput([item.title,article.title,article.text]))return blockedResponse();
     const key=process.env.OPENAI_API_KEY;

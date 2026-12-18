@@ -298,6 +298,7 @@ export type AssistantScheduleChange = {
 };
 
 export type AssistantTurn = {
+  voiceEnabled?: boolean;
   createdTaskId?: string | null;
   spoken: string;
   // DIVERGENCE: the web `PlanPayload.visual` requires appointments, tasks, overdue, next and rangeLabel;

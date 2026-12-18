@@ -19,8 +19,9 @@ export function ExecuteEmailReview({taskId,recipient,recipientName,onClose,onNat
   const [subject,setSubject]=useState(''),[body,setBody]=useState(''),[instructions,setInstructions]=useState('');
   const [selected,setSelected]=useState<Provider|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const locked=useRef(false),live=useRef(true);
+  const [needsRefresh,setNeedsRefresh]=useState(false);
   const install=(d:Draft|null)=>{setDraft(d);setSubject(d?.subject??'');setBody(d?.body??'');};
-  const refresh=async()=>{const value=await getApi().get<Snapshot>(endpoint+'?taskId='+encodeURIComponent(taskId));if(!live.current)return;setSnapshot(value);install(value.draft);setSelected(old=>value.accounts.some(a=>a.provider===old)?old:value.accounts[0]?.provider??null);};
+  const refresh=async()=>{const value=await getApi().get<Snapshot>(endpoint+'?taskId='+encodeURIComponent(taskId));if(!live.current)return;setSnapshot(value);install(value.draft);setNeedsRefresh(false);setSelected(old=>value.accounts.some(a=>a.provider===old)?old:value.accounts[0]?.provider??null);};
   useEffect(()=>{live.current=true;void refresh().catch(()=>{if(live.current)setNotice('Could not load email execution. Try refreshing or use your mail app.');});return()=>{live.current=false;};},[taskId]);
   const run=async(fn:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;setBusy(true);setNotice('');try{await fn();}catch(e){if(live.current)setNotice(e instanceof Error?e.message:'Email action failed. Refresh to check status.');}finally{locked.current=false;if(live.current)setBusy(false);}};
   const connect=(provider:Provider)=>void run(async()=>{
@@ -37,17 +38,18 @@ export function ExecuteEmailReview({taskId,recipient,recipientName,onClose,onNat
     if(live.current)install(result.draft);
   });
   const account=snapshot?.accounts.find(a=>a.provider===selected);
-  const editable=!draft||['READY','FAILED'].includes(draft.status);
+  const editable=!needsRefresh&&(!draft||['READY','FAILED'].includes(draft.status));
   const matches=draft?.recipient.toLowerCase()===recipient.toLowerCase();
   const send=()=>{
     if(!account||!draft||!matches||!editable||!subject.trim()||!body.trim()||busy)return;
     const input={taskId,draftId:draft.id,revision:draft.revision,provider:account.provider,connectionKey:account.connectionKey,sender:account.email,recipient:draft.recipient,subject,body,approved:true};
     Alert.alert('Approve and send email?', 'From: '+input.sender+'\nTo: '+input.recipient+'\nSubject: '+input.subject,[
       {text:'Cancel',style:'cancel'},{text:'Send',onPress:()=>void run(async()=>{
+        setNeedsRefresh(true);
         try{
           const result=await getApi().post<{draft:Draft;message:string}>(endpoint,{operation:'send',input});
-          if(live.current){install(result.draft);setNotice(result.message);if(result.draft.status==='ACCEPTED')onAccepted();}
-        }catch(e){await refresh().catch(()=>undefined);throw e;}
+          if(live.current){install(result.draft);setNeedsRefresh(false);setNotice(result.message);if(result.draft.status==='ACCEPTED')onAccepted();}
+        }catch{await refresh().catch(()=>undefined);setNotice('Send result unavailable. Check the latest status and Sent mail before reviewing another attempt.');}
       })}
     ]);
   };
@@ -87,7 +89,8 @@ export function ExecuteEmailReview({taskId,recipient,recipientName,onClose,onNat
           </>:null}
         </>:snapshot?<Text style={{color:theme.colors.secondary}}>Connected sending is not enabled on this server.</Text>:null}
         {button('Refresh status',()=>void run(refresh))}
-        {(snapshot&&!draft)?button('Use device mail app instead',onNative):null}
+        {needsRefresh?<Text>Refresh status before another review or send.</Text>:null}
+        {(snapshot&&!draft&&!needsRefresh)?button('Use device mail app instead',onNative):null}
         {button('Close',onClose)}
       </ScrollView>
     </SafeAreaView>

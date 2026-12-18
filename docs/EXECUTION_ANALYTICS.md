@@ -1,0 +1,5 @@
+# Execution analytics
+
+The Execution Center offers 7-, 30-, and 90-day rolling UTC windows (default 30). The selected cohort consists of existing execution records created during the window, and reports their latest known status as of the response time. History category filters and pagination do not affect the aggregates. The API derives counts from the same authenticated owner-scoped read model as history; compact Home summaries do not request analytics.
+
+Metrics: unique execution records, provider accepted (not delivered), store confirmed (including ready), store ready, latest rejected submissions, uncertain/unknown outcomes, current status distribution, and per-agent breakdown. Some outcome metrics overlap; status buckets are mutually exclusive. Records may change status, be overwritten by draft regeneration, or be removed, so these are not immutable historical counts of every action or retry. No estimated time savings, model costs or cross-account data are exposed. Future event instrumentation is needed for historical throughput, latency, and retry analytics.

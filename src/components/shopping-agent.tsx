@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { scheduleFetch } from '@/lib/schedule-fetch';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { snapshot, preview } from '@/server/shopping-agent/service';
 import './tasks-screen.css';
 import './shopping-agent.css';
@@ -27,6 +27,8 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
     [repeat, setRepeat] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const running = useRef(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
   const listId = data?.listId;
   const [zone, setZone] = useState(initialZone);
   const [notice, setNotice] = useState('');
@@ -36,9 +38,12 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
     const next = await res.json();
     if (!res.ok) throw Error(next.error || 'Could not load shopping trip.');
     setData(next);
+    setNeedsRefresh(false);
+    setReview(null);
   }
   async function run(action: () => Promise<void>) {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError('');
     try {
@@ -46,6 +51,7 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Request failed.');
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
@@ -189,7 +195,8 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
               )}
             </p>
           )}
-          {['DRAFT', 'FAILED'].includes(data.submission) && (
+          {needsRefresh && <p role="alert">Submission status must be refreshed before another review. If the outcome is unknown, contact the store directly.</p>}
+          {!needsRefresh && ['DRAFT', 'FAILED'].includes(data.submission) && (
             <fieldset disabled={busy} className="agent-fields">
               <label>
                 Store contact
@@ -275,6 +282,8 @@ export function ShoppingAgent({ initial, initialZone }: { initial: Status | null
                     className="nx-outline-button"
                     onClick={() =>
                       void run(async () => {
+                        setReview(null);
+                        setNeedsRefresh(true);
                         await command('send', {
                           ...choice,
                           hash: review.hash,

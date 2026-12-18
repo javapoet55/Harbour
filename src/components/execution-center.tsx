@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { Activity, ArrowUpRight, Headphones, Mail, RefreshCw, Search, ShoppingCart, Sparkles } from 'lucide-react';
-import { agents, type ActivityUsage, type Agent, type Category, type Execution, type ExecutionPage, type ResearchAction } from '@/lib/execution-center';
+import type { AiUsageSummary } from '@/lib/ai-usage-summary';
+import { agents, categories, type AnalyticsDays, type ExecutionAnalytics, type ExecutionMetrics, type Agent, type Category, type Execution, type ExecutionPage, type ResearchAction } from '@/lib/execution-center';
 import styles from './execution-center.module.css';
 
 const icons = { assistant: Sparkles, email: Mail, shopping: ShoppingCart, listen: Headphones, research: Search };
@@ -10,27 +11,8 @@ const review = { assistant: 'Ask NexDo', email: 'Review email', shopping: 'Revie
 const labels = { approval: 'To review', attention: 'Needs attention', waiting: 'Waiting', completed: 'Completed', cancelled: 'Cancelled' };
 const commands = { pause: 'Pause', resume: 'Resume', retry: 'Retry research', cancel: 'Stop research' };
 
-function Usage() {
-  const [usage, setUsage] = useState<ActivityUsage | null>();
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/execution-center/usage', { cache: 'no-store', signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw Error();
-        setUsage(await response.json());
-      }).catch(() => { if (!controller.signal.aborted) setUsage(null); });
-    return () => controller.abort();
-  }, []);
-  return <details className={styles.usage}>
-    <summary>AI usage · Last 7 days</summary>
-    {!usage ? <p>{usage === null ? 'Usage unavailable.' : 'Loading usage…'}</p> : <>
-      <p>{usage.requests.toLocaleString()} requests · {usage.tokens.toLocaleString()} recorded tokens · {usage.estimatedUsd === null ? 'No cost estimate' : '$' + usage.estimatedUsd.toFixed(4) + ' estimated cost'}</p>
-      <small>Based on {usage.priced} priced requests out of {usage.requests} attributed to your account. This estimate is not a bill.</small>
-    </>}
-  </details>;
-}
-
 export function ExecutionCenter({ compact = false, emailEnabled = false }: { emailEnabled?: boolean; compact?: boolean }) {
+  const [days, setDays] = useState<AnalyticsDays>(30);
   const [category, setCategory] = useState<Category | ''>('');
   const [agent, setAgent] = useState<Agent | ''>('');
   const [query, setQuery] = useState('');
@@ -43,6 +25,7 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
   const [result, setResult] = useState<{ key: string; data?: ExecutionPage; time?: string; error?: boolean }>();
   const cursor = pages.at(-1) ?? '';
   const params = new URLSearchParams({ view:'activity', limit: compact ? '1' : '20' });
+  if (!compact) params.set('analyticsDays', String(days));
   if (agent) params.set('agent', agent);
   if (category) params.set('category', category);
   if (search) params.set('q', search);
@@ -69,7 +52,7 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
     document.addEventListener('visibilitychange',load);
     window.addEventListener('pageshow',load);
     window.addEventListener('focus',load);
-    const interval = compact ? undefined : window.setInterval(load,30000);
+    const interval = window.setInterval(load,15000);
     return () => {
       controller.abort();
       document.removeEventListener('visibilitychange',load);
@@ -107,7 +90,7 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
   return <section className={styles.center} aria-label="AI Activity & Execution Center">
     <header className={styles.hero}>
       <div><h1>AI Activity &amp; Execution Center</h1>
-        <p>{current?.time ? 'Updated '+current.time+' · ' : ''}Refreshes every 30 seconds</p>
+        <p>{current?.time ? 'Updated '+current.time+' · ' : ''}Refreshes every 15 seconds</p>
       </div>
       <button aria-label="Refresh activity" onClick={refresh}><RefreshCw size={19}/></button>
     </header>
@@ -163,6 +146,56 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
         {data.nextCursor && <button onClick={()=>setPages(p=>[...p,data.nextCursor!])}>Older activity</button>}
       </div>}
     </>}
-    <Usage key={version}/>
+    <details className={styles.usage}>
+      <summary>Execution analytics and AI usage · Last {days} days</summary>
+      <label>Analytics period <select value={days} onChange={e => setDays(Number(e.target.value) as AnalyticsDays)}>
+        {[7,30,90].map(n => <option key={n} value={n}>Last {n} days</option>)}
+      </select></label>
+      {data?.analytics && <AnalyticsPanel analytics={data.analytics} />}
+      {data && (data.aiUsage ? <AiUsagePanel usage={data.aiUsage}/> : <p>AI usage unavailable.</p>)}
+    </details>
+  </section>;
+}
+
+function AnalyticsPanel({ analytics }: { analytics: ExecutionAnalytics }) {
+  const m = analytics.totals;
+  return <section aria-label="Execution analytics" className="grid gap-3 rounded-xl border border-[var(--line)] p-3">
+    <h2 className="text-lg font-semibold">Execution analytics</h2>
+    <small>Email and shopping records across all filters · latest known status · updated {new Date(analytics.asOf).toLocaleString()}</small>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {([['Execution records', m.total], ['Provider accepted', m.providerAccepted], ['Store-confirmed pickups', m.storeConfirmed], ['Ready for pickup', m.storeReady], ['Rejected submissions', m.rejected], ['Uncertain / unknown', m.uncertain]] as const).map(([label, n]) => (
+        <div key={label} className="rounded-lg border border-[var(--line)] p-2"><strong className="block text-xl">{n}</strong><small>{label}</small></div>
+      ))}
+    </div>
+    {!m.total ? <p>No execution records in this period.</p> : <div className="grid gap-2">
+      {Object.entries(categories).map(([key, label]) => <div key={key}>
+        <div className="flex justify-between"><span>{label}</span><span>{m.counts[key as Category]}</span></div>
+        <progress className="w-full" aria-label={label} value={m.counts[key as Category]} max={m.total} />
+      </div>)}
+    </div>}
+    <h3 className="font-semibold">Agent breakdown</h3>
+    {([['Email Execute', analytics.agents.email], ['Shopping List Agent', analytics.agents.shopping]] as [string, ExecutionMetrics][]).map(([name, value]) =>
+      <div key={name} className="rounded-lg border border-[var(--line)] p-2"><strong>{name}</strong><p>{value.total} records · {value.providerAccepted} provider accepted · {value.rejected} rejected · {value.uncertain} uncertain</p>{name === 'Shopping List Agent' && <p>{value.storeConfirmed} confirmed · {value.storeReady} ready</p>}</div>)}
+    <small>Provider acceptance is not proof of delivery. Outcome metrics can overlap; this is a current snapshot, not a count of every attempt or retry.</small>
+  </section>;
+}
+
+const usageUsd = (value: number | null) => value === null ? 'Unavailable' : '$' + value.toFixed(6);
+const usageNumber = (value: number | null) => value === null ? 'Unavailable' : value.toLocaleString();
+function AiUsagePanel({usage}: {usage: AiUsageSummary}) {
+  const m=usage.totals;
+  return <section aria-label="AI usage and cost tracking" className="grid gap-3 rounded-xl border border-[var(--line)] p-3">
+    <h2 className="text-lg font-semibold">AI Usage & Cost</h2>
+    <small>Recorded OpenAI server API usage in the selected period</small>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {([['API requests',usageNumber(m.requests)],['Estimated USD (priced only)',usageUsd(m.estimatedCostUsd)],['Reported input tokens',usageNumber(m.inputTokens)],['Reported output tokens',usageNumber(m.outputTokens)],['Priced requests',m.pricedRequests+'/'+m.requests],['Non-2xx or no response',usageNumber(m.nonSuccessfulRequests)]] as const).map(([label,value]) =>
+        <div key={label} className="rounded-lg border border-[var(--line)] p-2"><strong className="block text-lg break-all">{value}</strong><small>{label}</small></div>)}
+    </div>
+    {!m.requests ? <p>No attributed API receipts in this period.</p> : <details><summary>Usage by feature and model</summary><ul className="grid gap-2">
+      {usage.groups.map(g=><li key={JSON.stringify([g.feature,g.operation,g.model])} className="border-t border-[var(--line)] pt-2">
+        <strong>{g.feature}</strong><p>{g.model} · {g.operation}</p><p>{g.requests} requests · {g.pricedRequests} priced · {usageUsd(g.estimatedCostUsd)} estimated</p><small>{usageNumber(g.inputTokens)} input / {usageNumber(g.outputTokens)} output tokens reported</small>
+      </li>)}
+    </ul></details>}
+    <small>Estimates are not customer charges or provider invoices. Unpriced requests, unrecorded activity, Realtime voice, external service fees, discounts and taxes are excluded.</small>
   </section>;
 }

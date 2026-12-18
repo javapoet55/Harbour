@@ -1,4 +1,5 @@
 'use client';
+import { LocalVoice } from '@/lib/listen-local-voice';
 import {StoryActions} from '@/lib/radio-actions';
 import type {Lens} from '@/lib/radio-plan';
 import {Pause,Play,X,Sparkles} from 'lucide-react';
@@ -28,6 +29,7 @@ function DailyPlayer({r}:{r:Reader}){
  {r.station?.mode!=='Driving'&&<details><summary>Transcript</summary><p style={{whiteSpace:'pre-line'}}>{r.source!.text}</p></details>}
  </>
 }
+const backupVoice = 'nexdo-offline-en';
 function Narrator({reader}:{reader:Reader}){
   const chunks=useMemo(()=>splitText(reader.source!.text,210),[reader.source]);
   const lang=language(reader.active!.item);
@@ -35,6 +37,11 @@ function Narrator({reader}:{reader:Reader}){
   const [playing,play]=useState(true),{rate,speed}=reader;
   const [voices,setVoices]=useState<SpeechSynthesisVoice[]>([]),[voice,choose]=useState(()=>get(reader.key.split(':').slice(0,2).join(':')+':voice:'+lang));
   const [error,report]=useState('');
+  const [position, setPosition] = useState<{part:number; seconds:number}>();
+  const local = useRef<LocalVoice | null>(null);
+  const english = lang === 'en';
+  const backup = english && (voice === backupVoice || (typeof window !== 'undefined' && !window.speechSynthesis));
+  useEffect(() => () => { local.current?.dispose(); local.current = null; }, []);
   const next=useRef(reader.next);
   useEffect(()=>{next.current=reader.next;});
   useEffect(()=>{
@@ -43,31 +50,57 @@ function Narrator({reader}:{reader:Reader}){
     function refresh(){
       const list=synth.getVoices().filter(v=>v.localService&&(!lang||v.lang.toLowerCase().split(/[-_]/)[0]===lang));
       setVoices(list);
-      report(list.length?'':'No local voice found. Install a matching device voice or try another browser.');
+      if (!list.length && !english) report('No local voice found. Install a matching device voice or try another browser.');
+      else report('');
     }
     const start=window.setTimeout(refresh,0);synth.addEventListener('voiceschanged',refresh);
-    return ()=>{window.clearTimeout(start);synth.removeEventListener('voiceschanged',refresh);synth.cancel();};
-  },[lang]);
-  const current=voices.find(v=>v.voiceURI===voice)??voices[0];
+    const missing = setTimeout(() => {
+      if (english && !synth.getVoices().some(v => v.localService && /^en([-_]|$)/i.test(v.lang))) choose(backupVoice);
+    }, 1500);
+    return ()=>{clearTimeout(missing);window.clearTimeout(start);synth.removeEventListener('voiceschanged',refresh);synth.cancel();};
+  },[lang,english]);
+  const current=backup ? undefined : voices.find(v=>v.voiceURI===voice)??voices[0];
+  const ready = backup || !!current;
   useEffect(()=>{
     if(!reader.station?.budget)save(reader.key,String(at));
-    if(!playing||!current)return;
-    const synth=window.speechSynthesis;
-    let live=true;
-    const utterance=new SpeechSynthesisUtterance(chunks[at]);
-    utterance.voice=current;utterance.lang=current.lang;utterance.rate=rate;
-    const timer=setTimeout(()=>{if(live){play(false);report('Tap Play to start device speech.');}},5000);
-    utterance.onstart=()=>clearTimeout(timer);
-    utterance.onend=()=>{
-      if(!live)return;
-      clearTimeout(timer);
+    if(!playing)return;
+    const advance = () => {
       if(at+1<chunks.length)seek(at+1);
       else{if(!reader.station?.budget)save(reader.key,'0');next.current();}
     };
-    utterance.onerror=()=>{if(live){play(false);report('Tap Play or choose a different voice.');}};
-    synth.cancel();synth.speak(utterance);
+    const fail = () => { play(false); report('Tap Play or choose a different voice.'); };
+    if (backup) {
+      try {
+        local.current ??= new LocalVoice();
+        return local.current.speak(chunks[at], rate, advance, fail, seconds => setPosition({part:at,seconds}));
+      } catch { fail(); return; }
+    }
+    if(!current)return;
+    const synth=window.speechSynthesis;
+    let live=true, started=false;
+    const utterance=new SpeechSynthesisUtterance(chunks[at]);
+    utterance.voice=current;utterance.lang=current.lang;utterance.rate=rate;
+    const fallback = () => {
+      if (!live) return;
+      live=false;
+      clearTimeout(timer);
+      if (english && !started) choose(backupVoice);
+      else fail();
+    };
+    const timer=setTimeout(fallback,5000);
+    utterance.onstart=()=>{started=true;clearTimeout(timer);};
+    utterance.onend=()=>{
+      if(!live)return;
+      // Some installed voices report end without ever starting synthesis.
+      if (!started) return fallback();
+      live=false;
+      advance();
+    };
+    utterance.onerror=fallback;
+    synth.cancel();
+    try { synth.speak(utterance); } catch { fallback(); }
     return ()=>{live=false;clearTimeout(timer);synth.cancel();};
-  },[at,playing,current,rate,chunks,reader.key,reader.station?.budget]);
+  },[at,playing,current,backup,english,rate,chunks,reader.key,reader.station?.budget]);
   function preview(){
     play(false);
     setTimeout(()=>{
@@ -80,20 +113,22 @@ function Narrator({reader}:{reader:Reader}){
   const { setTransport } = reader;
   const channelId = reader.station?.channelId;
   useEffect(()=>{
-    if(!channelId || !current)return;
+    if(!channelId || !ready)return;
     setTransport({playing,toggle:()=>{report('');play(value=>!value)}});
     return ()=>setTransport(undefined);
-  },[channelId,current,playing,setTransport]);
-  const pause=<button className="air-pause" disabled={!current} aria-label={playing&&current?'Pause':'Play'} onClick={()=>{report('');play(!playing);}}>
-    {reader.station?(playing&&current?<Pause size={32} fill="currentColor"/>:<Play size={32} fill="currentColor"/>):(playing&&current?'Pause':'Play')}
+  },[channelId,ready,playing,setTransport]);
+  const pause=<button className="air-pause" disabled={!ready} aria-label={playing&&ready?'Pause':'Play'} onClick={()=>{report('');play(!playing);}}>
+    {reader.station?(playing&&ready?<Pause size={32} fill="currentColor"/>:<Play size={32} fill="currentColor"/>):(playing&&ready?'Pause':'Play')}
   </button>;
   const settings=<div className="nr-actions">
       <select aria-label="Reading speed" value={rate} onChange={e=>speed(Number(e.target.value))}>{rates.map(r=><option value={r} key={r}>{r}×</option>)}</select>
-      {!!current&&<><select aria-label="Device voice" value={current.voiceURI} onChange={e=>{choose(e.target.value);save(reader.key.split(':').slice(0,2).join(':')+':voice:'+lang,e.target.value);}}>
+      {ready&&<><select aria-label="Device voice" value={backup ? backupVoice : current?.voiceURI} onChange={e=>{report('');choose(e.target.value);save(reader.key.split(':').slice(0,2).join(':')+':voice:'+lang,e.target.value);}}>
         {voices.map(v=><option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
-      </select><button id="nr-preview" onClick={preview}>Preview</button></>}
+        {english&&<option value={backupVoice}>NexDo local · English</option>}
+      </select>{!backup&&<button id="nr-preview" onClick={preview}>Preview</button>}</>}
   </div>;
   return <>
+    {backup&&<small>{position?.part === at ? 'On-device English · '+position.seconds+'s in this section' : playing ? 'Preparing on-device English voice…' : 'On-device English'}</small>}
     {reader.station?.mode==='Playlist'&&<input type="range" aria-label="Reading position" min={0} max={Math.max(0,chunks.length-1)} value={at} onChange={e=>seek(Number(e.target.value))}/>}
     {reader.station&&<RadioNav reader={reader}>{pause}</RadioNav>}
     {reader.station?.mode!=='Playlist'&&(!reader.station||chunks.length>1)&&<div className="nr-actions">
@@ -103,7 +138,7 @@ function Narrator({reader}:{reader:Reader}){
       <span>{at+1} / {chunks.length}</span>
     </div>}
     {reader.station?.mode==='Driving'?null:reader.station?<details><summary>Voice &amp; speed · {rate}×</summary>{settings}</details>:settings}
-    {typeof window!=='undefined'&&!window.speechSynthesis&&<p role="alert">Device narration is unavailable in this browser.</p>}
+    {!english&&typeof window!=='undefined'&&!window.speechSynthesis&&<p role="alert">Device narration is unavailable in this browser.</p>}
     {error&&<p role="alert">{error}</p>}
     {reader.station?.mode!=='Driving'&&<details><summary>Show {reader.active?.mode==='brief'?'AI brief':reader.active?.mode==='headline'?'headline':'article text'}</summary><div className="nr-copy">{chunks.map((c,i)=><span key={i}>{i===at?<mark>{c}</mark>:c} </span>)}</div></details>}
   </>;

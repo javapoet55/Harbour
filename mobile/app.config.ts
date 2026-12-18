@@ -31,6 +31,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: 'nexdo',
   userInterfaceStyle: 'automatic',
   ios: {
+    infoPlist: { NSSpeechRecognitionUsageDescription: 'NexDo turns speech into text on this device for Ask NexDo.' },
     bundleIdentifier: 'com.pinslots.nexdo',
     // Sign in with Apple entitlement, matching ios/App/Nexdo.entitlements on the Swift app.
     // This is a native capability: it needs a new EAS build and cannot work in Expo Go.

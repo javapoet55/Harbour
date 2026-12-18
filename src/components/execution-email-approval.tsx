@@ -60,8 +60,7 @@ export function EmailApproval({
       );
     }
   }
-  if (message) return <p role="status">{message}</p>;
-
+  if (message) return <div role="status"><p>{message}</p><p>Before another attempt, refresh the latest server status. If the outcome is unknown, check Sent mail; never resend automatically.</p><button className="underline" onClick={() => window.location.reload()}>Refresh status and review</button></div>;
   return (
     <div className="my-4 grid max-w-2xl gap-3">
       {!accounts.length && <p>Connect a sending account above to send.</p>}
