@@ -204,3 +204,26 @@ it('rejects stale completion snapshots after preflight', async () => {
  expect((await prisma.task.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('WAITING');
 });
 
+it('refreshes the delivery plan without replaying an already delivered reminder', async () => {
+ const t = await task({ startAt: now });
+ await scheduleRequestedReminder(userId, t.id, now);
+ await prisma.reminder.updateMany({ where: { taskId: t.id }, data: { status: 'DELIVERED', channelPlan: 'push,email' } });
+ await scheduleRequestedReminder(userId, t.id, now, true);
+ expect(await prisma.reminder.findFirstOrThrow({ where: { taskId: t.id } })).toMatchObject({
+   generation: 0, critical: true, channelPlan: 'push,sms', status: 'DELIVERED',
+ });
+ await scheduleDefaultReminders(userId, t.id, now);
+ await scheduleDefaultReminders(userId, t.id, now, true);
+ const due = await prisma.reminder.findFirstOrThrow({ where: { taskId: t.id, offsetLabel: 'at due time' } });
+ expect(due).toMatchObject({ critical: true, channelPlan: 'push,sms' });
+});
+
+it('keeps recurring call-only reminders out of the notification queue', async () => {
+ const t = await task({ startAt: now, reminderAt: now, notifyPush: false, notifyEmail: false, notifyCall: true,
+   recurrence: { create: { frequency: 'MONTHLY', interval: 1 } } });
+ await completeTask(userId, t.id, true);
+ const next = await prisma.task.findFirstOrThrow({ where: { userId, id: { not: t.id } }, include: { reminders: true } });
+ expect(next.notifyCall).toBe(true);
+ expect(next.reminderAt).toBeTruthy();
+ expect(next.reminders).toHaveLength(0);
+});
