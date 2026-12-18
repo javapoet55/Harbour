@@ -15,7 +15,7 @@ export async function readPdf(data: Buffer): Promise<PdfText | 'restricted' | 'i
       const child = execFile(linux ? '/usr/bin/prlimit' : 'pdftotext',
         linux ? ['--as=268435456', '--cpu=5', '--', '/usr/bin/pdftotext', ...args] : args,
         { encoding: 'utf8', timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024,
-          env: { PATH: '/usr/bin:/usr/local/bin:/opt/homebrew/bin', LANG: 'C.UTF-8' } },
+          env: { NODE_ENV: 'production', PATH: '/usr/bin:/usr/local/bin:/opt/homebrew/bin', LANG: 'C.UTF-8' } },
         (error, stdout, stderr) => {
           if (error || /Syntax Error|Command Line Error/i.test(stderr)) reject(new Error('PDF unavailable'));
           else resolve(stdout);

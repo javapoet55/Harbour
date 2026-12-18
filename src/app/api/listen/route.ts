@@ -188,6 +188,7 @@ export const POST = healthRoute('POST /api/listen', async (req: Request) => {
         if (saved) return Response.json(saved, { headers });
         if (error instanceof LibraryFullError) return fail(libraryFull, 409);
         if (error instanceof ArticleError) return fail(error.message, 422);
+        if (document) return fail('Could not narrate this PDF. Try a shorter document or retry later.', 502);
         return fail('Could not create the article podcast. Try another readable webpage or retry later.', 502);
       }
     }
