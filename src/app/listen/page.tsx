@@ -325,6 +325,7 @@ export default function Listen() {
     setError(err instanceof Error ? err.message : 'Please try again.');
   }
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "library") setTab("My Library");
     let live = true;
     try {
       if (sessionStorage.getItem(dismissedKey)) setActive(null);
