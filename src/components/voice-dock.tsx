@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Mic, CalendarDays, ChevronRight, Sparkles } from 'lucide-react';
+import { listenLocal, readReply } from '@/lib/local-voice';
+import { converse, type Phase } from '../../mobile/src/voice/screened';
+import { Square, Mic, CalendarDays, ChevronRight, Sparkles } from 'lucide-react';
 import { takeAssistantShortcut } from '@/lib/assistant-shortcut';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -11,12 +13,10 @@ import { normalizeSectionTitle, splitSectionItem } from '@/lib/assistant-section
 import { DEFAULT_ASSISTANT_PROMPTS, normalizeAssistantPrompts } from '@/lib/assistant-prompts';
 import { useFocusSession, formatFocus } from './focus-session';
 
-type VoiceState = 'idle' | 'listening' | 'processing' | 'confirm' | 'error';
-
-/** The microphone and its "Voice is …" status line are hidden on the web app for now; typing still works. Set to true to bring them back. */
-const SHOW_MIC: boolean = false;
+type VoiceState = 'idle' | 'processing' | 'confirm' | 'error';
 
 type Turn = {
+  voiceEnabled?: boolean;
   spoken: string;
   visual: { summary: string; appointments: string[]; tasks: string[]; overdue: string[]; next: string; rangeLabel: string; sections?: Array<{ title: string; items: string[] }> };
   confirmation?: { prompt: string; actionId: string } | null;
@@ -53,40 +53,38 @@ export function VoiceDock() {
   const [turn, setTurn] = useState<Turn | null>(null);
   const [error, setError] = useState('');
   const [prompts, setPrompts] = useState(DEFAULT_ASSISTANT_PROMPTS);
-  const recRef = useRef<SpeechRecognition | null>(null);
+  const live = useRef<AbortController | null>(null);
+  const [phase, setPhase] = useState<Phase | null>(null);
   const turnRequestRef = useRef(0);
   const contextActionRef = useRef<string | undefined>(undefined);
-  const submitRef = useRef<((prompt: string) => Promise<void>) | null>(null);
+  const submitRef = useRef<((prompt: string) => Promise<Turn | undefined>) | null>(null);
   const [question, setQuestion] = useState('');
   const [history, setHistory] = useState<Array<{ question: string; answer: string; visual?: Turn['visual'] }>>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => () => {
-    turnRequestRef.current++;
-  }, []);
+  function stopVoice() {
+    live.current?.abort();
+    live.current = null;
+    setPhase(null);
+    setState(current => current === 'processing' ? 'idle' : current);
+  }
 
   useEffect(() => {
-    const Ctor = typeof window !== 'undefined'
-      ? (window.SpeechRecognition || window.webkitSpeechRecognition)
-      : undefined;
-    if (!Ctor) return;
-    const rec = new Ctor();
-    rec.lang = 'en-US';
-    rec.interimResults = false;
-    rec.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript ?? '';
-      setText(transcript);
-      void submitRef.current?.(transcript);
+    const requests = turnRequestRef;
+    function hide() {
+      if (document.hidden && live.current) stopVoice();
+    }
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      document.removeEventListener('visibilitychange', hide);
+      requests.current++;
+      live.current?.abort();
+      live.current = null;
     };
-    rec.onerror = () => {
-      setState('error');
-      setError('I could not hear that. Type the request instead.');
-    };
-    recRef.current = rec;
-    // SpeechRecognition is created once; submit always reads the latest transcript argument.
   }, []);
 
-  async function submit(transcript: string, confirmActionId?: string, rejectActionId?: string) {
-    if (state === 'processing') return;
+  async function submit(transcript: string, confirmActionId?: string, rejectActionId?: string, signal?: AbortSignal): Promise<Turn | undefined> {
+    if (!signal && state === 'processing') return;
+    if (!signal && live.current) stopVoice();
     if (!transcript.trim() && !confirmActionId && !rejectActionId) return;
     const requestId = ++turnRequestRef.current;
     setQuestion(transcript);
@@ -96,20 +94,21 @@ export function VoiceDock() {
     setError('');
     try {
       const res = await fetch('/api/assistant', {
-        method: 'POST',
+        method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ transcript, confirmActionId, rejectActionId, contextActionId: contextActionRef.current }),
       });
       const data = await res.json();
-      if (requestId !== turnRequestRef.current) return;
+      if (signal?.aborted || requestId !== turnRequestRef.current) return;
       if (!res.ok) throw new Error(data.error || 'Assistant failed');
       setTurn(data);
       contextActionRef.current = data.contextActionId;
       setHistory((items) => [...items.slice(-5), { question: transcript, answer: data.spoken || data.visual.summary, visual: data.visual }]);
       setState(data.confirmation ? 'confirm' : 'idle');
       if (confirmActionId) window.dispatchEvent(new Event('harbor:tasks-updated'));
+      return data;
     } catch (err) {
-      if (requestId !== turnRequestRef.current) return;
+      if (signal?.aborted || requestId !== turnRequestRef.current) return;
       setState('error');
       setError(err instanceof Error ? err.message : 'Something went wrong');
     }
@@ -129,21 +128,28 @@ export function VoiceDock() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  function listen() {
-    turnRequestRef.current++;
+  async function listen() {
+    if (live.current) return stopVoice();
+    const session = new AbortController();
+    live.current = session;
+    const { signal } = session;
     setError('');
-    setTurn(null);
-    if (!recRef.current) {
-      setError('This browser has no speech recognition. Type your request instead.');
-      setState('error');
-      return;
+    try {
+      await converse(signal, {
+        phase: setPhase,
+        listen: () => listenLocal(signal),
+        ask: words => submit(words, undefined, undefined, signal),
+        speak: reply => readReply(reply, signal),
+      });
+    } catch (err) {
+      if (!signal.aborted) setError(err instanceof Error ? err.message : 'Voice unavailable. Type your request instead.');
+    } finally {
+      if (live.current === session) stopVoice();
     }
-    setState('listening');
-    recRef.current.start();
   }
 
   useEffect(() => {
-    if (state === 'processing' || state === 'listening') return;
+    if (state === 'processing') return;
     const controller = new AbortController();
     void fetch('/api/assistant/prompts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -161,15 +167,16 @@ export function VoiceDock() {
     <section aria-label="Ask NexDo conversation">
       <div className="harbor-card p-3 sm:p-5">
         <div className="voice-composer flex items-center gap-2">
-          {SHOW_MIC && <button
+          <button
             type="button"
             className={cn('mic harbor-btn size-11 rounded-full p-0', state !== 'idle' && 'font-bold')}
             data-state={state}
-            aria-label={`Microphone, ${state}`}
+            aria-label={phase ? 'End conversation' : 'Start voice conversation'}
+            disabled={!phase && (state === 'confirm' || state === 'processing')}
             onClick={listen}
           >
-            <Mic className="size-5" />
-          </button>}
+            {phase ? <Square className="size-4" /> : <Mic className="size-5" />}
+          </button>
           <form
             className="flex min-w-0 flex-1 gap-2"
             onSubmit={(e) => {
@@ -187,14 +194,16 @@ export function VoiceDock() {
             <button type="submit" className="harbor-btn harbor-btn-brand shrink-0 whitespace-nowrap px-3" disabled={state === 'processing' || !text.trim()}>Ask NexDo</button>
           </form>
         </div>
-        {SHOW_MIC && <p className="voice-desktop-status mt-2 hidden text-xs uppercase tracking-wide text-[var(--faint)] sm:block">Voice is {state.replace('-', ' ')}</p>}
+        <p role="status" className="mt-2 text-xs text-[var(--muted)]">
+          {phase ? 'Voice is ' + phase + ' · Tap the square to stop' :
+            'Voice uses on-device English recognition and listens again after each reply. NexDo receives text only.'}
+        </p>
         <nav className="voice-suggestions" aria-label="Suggested questions">
           {prompts.map((prompt) => <button key={prompt} type="button" disabled={state === 'processing'} onClick={() => void submit(prompt)}><Sparkles size={15} aria-hidden="true" /><span>{prompt}</span></button>)}
         </nav>
         <div className="voice-conversation">
         {<>{history.slice(0, turn ? -1 : undefined).map((item, index) => <div key={index} className="voice-history"><p className="voice-question">{item.question}</p>{item.visual?.sections?.length ? <details><summary className="voice-response-summary">Previous answer · {item.visual.summary}</summary><AnswerSections visual={item.visual} /></details> : <p className="voice-answer">{item.answer}</p>}</div>)}{question && <p className="voice-question">{question}</p>}</>}
         {state === 'processing' && <p role="status" className="p-3 text-sm text-[var(--muted)]">Nexdo is thinking…</p>}
-        {state === 'listening' && <p role="status" className="p-3 text-sm text-[var(--muted)]">Listening…</p>}
         {error && <p role="alert" className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
         {turn && (
           <div className="voice-response mt-3 rounded-xl bg-[var(--bg)] p-3 text-sm">
@@ -226,22 +235,4 @@ export function VoiceDock() {
       </div>
     </section>
   );
-}
-
-declare global {
-  interface Window {
-    SpeechRecognition?: new () => SpeechRecognition;
-    webkitSpeechRecognition?: new () => SpeechRecognition;
-  }
-  interface SpeechRecognition extends EventTarget {
-    abort(): void;
-    lang: string;
-    interimResults: boolean;
-    start: () => void;
-    onresult: ((event: SpeechRecognitionEvent) => void) | null;
-    onerror: (() => void) | null;
-  }
-  interface SpeechRecognitionEvent {
-    results: ArrayLike<ArrayLike<{ transcript: string }>>;
-  }
 }
