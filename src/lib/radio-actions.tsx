@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import type { useRadio } from './use-radio';
 import type { Reader } from './use-reader';
-import { shareCode, readCode, type Profile } from './radio-plan';
-import { Action, Entry, Link, Label, Panel, Row, approve, post, share } from './radio-ui';
+import { Action, Entry, Link, Label, Panel, Row, approve, post } from './radio-ui';
 type Saved =
-  | { kind: 'station'; key: string; profile: Profile }
   | { kind: 'vault'; key: string; note: string; title: string; url: string; publisher: string }
   | { kind: 'vote'; key: string; title: string; direction: string };
 type Change = { id: string; label: string; previous?: string };
@@ -28,11 +26,8 @@ function useRequest() {
 }
 export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
   const [expanded, expand] = useState(false);
-  const [naming, setNaming] = useState(false);
   const [view, select] = useState(''),
     [entries, list] = useState<Saved[]>([]),
-    [name, rename] = useState(''),
-    [code, paste] = useState(''),
     [query, search] = useState(''),
     [updates, show] = useState<Change[]>([]);
   const { busy, run, status, note } = useRequest();
@@ -61,7 +56,7 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
         return '';
       });
   }
-  const kind = view === 'My stations' ? 'station' : view === 'Knowledge Vault' ? 'vault' : 'vote';
+  const kind = view === 'Knowledge Vault' ? 'vault' : 'vote';
   const visible = entries.filter(
     (e) =>
       e.kind === kind &&
@@ -82,19 +77,6 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
   const options = { format: s.format, count: s.count };
   const saving = busy || studio.busy;
   const disabled = saving || (studio.opened && !studio.valid);
-  function saveStation() {
-    const key = name.trim();
-    if (!key || disabled) return;
-    void studio.submit('save', async (profile) => {
-      const { entries } = await post<{ entries: Saved[] }>({ action: 'list' });
-      if (entries.some(e => e.kind === 'station' && e.key === key) && !confirm('Replace this station?')) return '';
-      await post({ action: 'saveStation', name: key, profile });
-      list([{ kind: 'station', key, profile }, ...entries.filter(e => e.kind !== 'station' || e.key !== key)]);
-      rename('');
-      setNaming(false);
-      return key;
-    }, options);
-  }
   return (
     <>
       <Row>
@@ -113,22 +95,11 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
         <button className="nd-primary" disabled={disabled} onClick={() => studio.submit('save', undefined, options)}>
           {studio.busy ? 'Working…' : studio.daily && !(studio.opened && studio.draft.minutes) ? 'Save Daily Mix' : 'Save playlist preferences'}
         </button>
-        <button disabled={saving} aria-expanded={naming} onClick={() => setNaming(!naming)}>
-          {naming ? 'Cancel' : 'Save as station'}
-        </button>
-        <Action title="My stations" disabled={saving} active={view === 'My stations'} press={() => toggle('My stations')} />
       </Row>
-      {naming && <Panel>
-        <label>Station name
-          <input style={{ minWidth: 0, padding: 10, borderRadius: 10, border: '1px solid #c9bfef', fontSize: 16 }} disabled={saving} maxLength={80} value={name} onChange={e => rename(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveStation(); } }} />
-        </label>
-        <button className="nd-primary" disabled={disabled || !name.trim()} onClick={saveStation}>Save station</button>
-      </Panel>}
       {studio.error && <p role="alert">{studio.error}</p>}
       {studio.notice && <p role="status">{studio.notice}</p>}
       <Action
-        title={expanded ? 'Close station tools' : 'Station tools · Vault, calendar & more'}
+        title={expanded ? 'Close mix tools' : 'Mix tools · Vault, calendar & more'}
         active={expanded}
         press={() => {
           expand(!expanded);
@@ -166,30 +137,6 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
       )}
       {!!view && (
         <Panel>
-          {view === 'My stations' && (
-            <>
-              <Label>
-                Sharing includes topics, focus, preferred sources, duration, story limit and language. Check your
-                focus for private information.
-              </Label>
-              <Entry title="Station code" value={code} set={paste} limit={2400} />
-              <Action
-                title="Review imported station"
-                disabled={!code.trim()}
-                press={() => {
-                  try {
-                    const p = readCode(code, s.current);
-                    s.studio.edit();
-                    s.studio.update(p);
-                    s.studio.show(true);
-                    select('');
-                  } catch {
-                    note('Invalid station code.');
-                  }
-                }}
-              />
-            </>
-          )}
           {view === 'Calendar' && (
             <>
               <Label>
@@ -242,44 +189,12 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
               More or less changes the priority of similar publishers and topics. Remove feedback to undo it.
             </Label>
           )}
-          {['My stations', 'Knowledge Vault', 'Feedback'].includes(view) && (
+          {['Knowledge Vault', 'Feedback'].includes(view) && (
             <>
               {!visible.length && !busy && <Label>No matching entries yet.</Label>}
               {visible.map((e) => (
                 <Panel key={e.key}>
-                  {e.kind === 'station' ? (
-                    <>
-                      <Label>
-                        {e.key} · {e.profile.focus || e.profile.topics.join(', ')}
-                      </Label>
-                      <Row>
-                        <Action
-                          title="Use station"
-                          press={() => {
-                            s.studio.apply(e.profile);
-                            select('');
-                          }}
-                        />
-                        <Action
-                          title="Share code"
-                          press={() =>
-                            approve(
-                              'Share this station? Focus: ' +
-                                (e.profile.focus || 'none') +
-                                '. Preferred sources: ' +
-                                (e.profile.sources || 'none'),
-                              () =>
-                                run(async () => {
-                                  const text = shareCode(e.profile);
-                                  paste(text);
-                                  return share(text);
-                                }),
-                            )
-                          }
-                        />
-                      </Row>
-                    </>
-                  ) : e.kind === 'vault' ? (
+                  {e.kind === 'vault' ? (
                     <>
                       <Label>{e.title}</Label>
                       <Label>{e.note}</Label>

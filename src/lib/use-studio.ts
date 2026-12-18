@@ -3,13 +3,13 @@ import type { DiscoveryData } from './listen-discovery';
 import { initial, type Profile } from './radio-plan';
 export type Send = (body: object) => Promise<{ profile: Profile | null }>;
 export type Studio = ReturnType<typeof useStudio>;
-export function useStudio(data: DiscoveryData, send: Send) {
+export function useStudio(data: DiscoveryData, send: Send, editingStation = false) {
   const [saved, save] = useState(data.radioProfile),
     [once, temporary] = useState<Profile>();
   const profile = once ?? saved;
   const [draft, setDraft] = useState(profile ?? initial(data)),
     [prompt, write] = useState('');
-  const [opened, open] = useState(false),
+  const [opened, open] = useState(editingStation),
     [review, show] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState('');

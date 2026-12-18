@@ -84,17 +84,17 @@ function Dictate({ s }: { s: Studio }) {
     </>
   );
 }
-export function StudioPanel({ s, summary, matched }: { s: Studio; summary: string; matched?: number }) {
+export function StudioPanel({ s, summary, matched, station = false, customTopics = [] }: { customTopics?: string[]; station?: boolean; s: Studio; summary: string; matched?: number }) {
   const p = s.draft;
   const custom = Number(s.custom),
     valid = Number.isInteger(custom) && custom > 0 && custom <= 60;
   return (
     <div className="mix-setup">
-      <button className="mix-builder" disabled={s.busy} onClick={s.opened ? () => s.open(false) : s.edit}>
+      {!station && <button className="mix-builder" disabled={s.busy} onClick={s.opened ? () => s.open(false) : s.edit}>
         <Sparkles size={18} />
         {s.opened ? 'Close editor' : s.profile ? 'Edit listening profile' : 'Tell NexDo what you want to hear'}
-      </button>
-      {s.profile && (
+      </button>}
+      {!station && s.profile && (
         <div className="mix-active">
           <strong>
             {s.once ? 'Just this time' : 'My profile'} ·{' '}
@@ -117,9 +117,9 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
         <div className="mix-editor">
           <div className="air-row">
             <strong>What would you like to hear?</strong>
-            <button aria-label="Cancel changes" disabled={s.busy} onClick={() => s.open(false)}>
+            {!station && <button aria-label="Cancel changes" disabled={s.busy} onClick={() => s.open(false)}>
               <X size={18} />
-            </button>
+            </button>}
           </div>
           <div className="air-row">
             {examples.map((v, i) => (
@@ -156,7 +156,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
             <fieldset disabled={s.busy}>
               <legend>Review your mix</legend>
               <div className="air-row">
-                {topics.map((t) => (
+                {[...topics, ...customTopics.map(id => ({id, label: labelOf(id)}))].map((t) => (
                   <button
                     key={t.id}
                     aria-pressed={p.topics.includes(t.id)}
@@ -208,15 +208,15 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
                     onChange={(e) => s.update({ limit: +e.target.value })}
                   />
                 </label>
-                <label>
+                {!station && <label>
                   Routine
                   <select value={p.routine} onChange={(e) => s.update({ routine: e.target.value })}>
                     {routines.map((v) => (
                       <option key={v}>{v}</option>
                     ))}
                   </select>
-                </label>
-                {p.routine !== 'On demand' && (
+                </label>}
+                {!station && p.routine !== 'On demand' && (
                   <label>
                     Local time
                     <input type="time" value={p.time} onChange={(e) => s.update({ time: e.target.value })} />
@@ -224,10 +224,10 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
                 )}
               </div>
               <p>
-                Language filters original articles. AI briefs use your role, level, focus and style. Save a
-                routine, then add a recurring reminder if you want a notification.
+                Language filters original articles. AI briefs use your role, level, focus and style.
+                {!station && ' Save a routine, then add a recurring reminder if you want a notification.'}
               </p>
-              <div className="air-row">
+              {!station && <div className="air-row">
                 <button className="nd-primary" disabled={!s.valid || !!s.prompt.trim()} onClick={() => s.apply({ ...p, mode: s.mode, daily: s.daily && !p.minutes })}>
                   Use once
                 </button>
@@ -240,7 +240,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
                     Clear profile
                   </button>
                 )}
-              </div>
+              </div>}
             </fieldset>
           )}
           {!s.valid && (
@@ -251,7 +251,7 @@ export function StudioPanel({ s, summary, matched }: { s: Studio; summary: strin
 
         </div>
       )}
-      {!s.daily && <>
+      {!station && !s.daily && <>
       <strong className="air-row">
         <Clock3 size={17} />{' '}
         Playlist length · Device voice

@@ -85,7 +85,10 @@ export function useReader(
     if (session.daily || session.channelId || session.mode === 'Playlist') {
       const recording: RecordingRequest = session.daily
         ? { ids: items.map((i) => i.id), index, lens: session.lens }
-        : session.channelId ? { pick: item.id, station: true } : { pick: item.id };
+        // Personal stations use the owner's Discover catalog, including private custom topics.
+        : session.channelId && !session.channelId.startsWith('personal:')
+          ? { pick: item.id, station: true }
+          : { pick: item.id };
       load(item.id, 'article', undefined, recording)
         .then((value) => {
           if (request !== pending.current) return;

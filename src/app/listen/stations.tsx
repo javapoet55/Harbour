@@ -21,6 +21,7 @@ import {
 import { stations, duration, type Channel } from '@/lib/listen-stations';
 import { useListenStations } from '@/lib/use-listen-stations';
 import type { Reader } from '@/lib/use-reader';
+import { PersonalStations } from './personal-stations';
 import './stations.css';
 
 const icons = {
@@ -149,6 +150,7 @@ export function Stations({ reader, library = false }: { reader: Reader; library?
       </p>}
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading stations…</p>}
+      {data && !library && <PersonalStations key={data.owner} owner={data.owner} reader={reader} />}
       {data && !library && entry(featured, true)}
       <div className="station-heading">
         <h2>{library ? 'Saved stations' : 'More stations'}</h2>
