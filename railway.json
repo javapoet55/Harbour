@@ -13,12 +13,13 @@
       "next.config.*",
       "tsconfig.json",
       "postcss.config.*",
+      "railpack.json",
       "railway.json"
     ]
   },
   "deploy": {
     "preDeployCommand": [
-      "npm run db:migrate:deploy"
+      "prlimit --as=268435456 --cpu=5 -- pdftotext -v && npm run db:migrate:deploy"
     ],
     "startCommand": "npm run start:railway",
     "healthcheckPath": "/login",

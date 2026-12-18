@@ -1,0 +1,67 @@
+name: Production readiness regression
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/production-readiness.yml'
+      - 'railpack.json'
+      - 'railway.json'
+      - 'src/server/listen-pdf.ts'
+      - 'src/app/api/listen/route.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HARBOR_DATABASE_URL: postgresql://test:test@localhost:5432/test
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils util-linux
+      - run: npm ci
+      - name: Isolated release regression (no production credentials)
+        run: >-
+          npm test -- --reporter=verbose --minWorkers=1 --maxWorkers=1
+          src/server/core-reliability.integration.test.ts
+          src/server/calendar-sync-auth.integration.test.ts
+          src/server/calendar-sync-batching.integration.test.ts
+          src/server/event-calendar-writeback.integration.test.ts
+          src/server/executive-readiness.integration.test.ts
+          src/server/harbor.integration.test.ts
+          src/server/task-lifecycle.integration.test.ts
+          src/server/reminder-escalation.integration.test.ts
+          src/app/api/tasks/route.test.ts
+          src/server/core-reliability-extra.integration.test.ts
+          src/app/api/calendar/events/[id]/route.test.ts
+          src/lib/calendar-events.test.ts
+          src/server/reminder-edit.test.ts
+          src/server/reminder-history.test.ts
+          src/server/execute-email/reliability.integration.test.ts
+          src/server/execute-email/service.test.ts
+          src/server/shopping-agent/service.test.ts
+          src/server/execution-center.test.ts
+          src/server/ai-activity.integration.test.ts
+          src/server/task-agent/agent.integration.test.ts
+          src/server/onboarding-policy.test.ts
+          src/server/onboarding-agent.integration.test.ts
+          src/server/onboarding-feature.integration.test.ts
+          src/server/listen-window.integration.test.ts
+          src/server/listen-discovery-policy.test.ts
+          src/server/listen.integration.test.ts
+          src/server/listen.test.ts
+          src/server/listen-budget.test.ts
+          src/server/listen-stations.test.ts
+          src/server/listen-cost-report.test.ts
+          src/server/daily-mix.integration.test.ts
+          src/server/radio.integration.test.ts
+          src/server/ai-preflight.test.ts
+          src/lib/llm-guard.test.ts
+          src/lib/account-safety.test.ts
+          src/app/api/listen/route.test.ts
+          src/app/api/listen/reader/route.test.ts
