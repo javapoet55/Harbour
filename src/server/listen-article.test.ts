@@ -44,3 +44,59 @@ describe('Listen article importer', () => {
     await expect(fetchArticle('https://example.com',{resolve,download:async()=>({status:403})})).rejects.toThrow('could not be opened');
   });
 });
+
+describe('Google News publisher resolution', () => {
+  const id = 'CBMi_fake-123';
+  const link = 'https://news.google.com/rss/articles/' + id + '?oc=5';
+  const wrapper = { status: 200, type: 'text/html', body:
+    '<div data-n-a-id="another-id" data-n-a-sg="other" data-n-a-ts="1"></div>' +
+    '<div data-n-a-ts="12345" data-n-a-id="' + id + '" data-n-a-sg="signed-token"></div>' + content };
+  const resolve = async (host: string) => host === 'news.google.com' ? ['8.8.8.8'] : ['93.184.216.34'];
+  const rpc = (url: string) => ({ status: 200, type: 'application/json',
+    body: ")]}'\n\n" + JSON.stringify([['wrb.fr', 'Fbv4je', JSON.stringify(['garturlres', url, 1])]]) });
+
+  it('resolves the matching signed story, keeps the saved URL and pins each publisher hop', async () => {
+    const download = vi.fn().mockResolvedValueOnce(wrapper)
+      .mockResolvedValueOnce(rpc('https://publisher.org/story?x=1&y=2'))
+      .mockResolvedValueOnce({status:302, location:'https://www.publisher.org/story'})
+      .mockResolvedValueOnce(page);
+    const result = await fetchArticle(link, {resolve, download}, 'publisher.org');
+    expect(result).toMatchObject({url:link, text:content.trim(), title:'Science & Technology'});
+    expect(download.mock.calls.map(([url, address]) => [url.hostname, address])).toEqual([
+      ['news.google.com','8.8.8.8'], ['news.google.com','8.8.8.8'],
+      ['publisher.org','93.184.216.34'], ['www.publisher.org','93.184.216.34'],
+    ]);
+    const [preview, lookup, publisher, final] = download.mock.calls;
+    expect(lookup[0].pathname).toBe('/_/DotsSplashUi/data/batchexecute');
+    const batch = JSON.parse(new URLSearchParams(lookup[3]).get('f.req')!);
+    expect(JSON.parse(batch[0][0][1]).slice(-3)).toEqual([id,12345,'signed-token']);
+    expect(publisher[0].search).toBe('?x=1&y=2');
+    expect([preview[3], publisher[3], final[3]]).toEqual([undefined,undefined,undefined]);
+    expect(final[2]).toBe(preview[2]);
+  });
+  it('never narrates a wrapper, malformed response or login challenge', async () => {
+    for (const replies of [
+      [page], [wrapper,{status:429}], [wrapper,{status:200,body:'malformed'}],
+      [wrapper,rpc(link)], [wrapper,rpc('https://publisher.org/'),{...page,body:'<title>Sign in</title>'+page.body}],
+      [wrapper,rpc('https://publisher.org/'),{...page,body:'<script><p>'+content+'</p></script><nav>'+content+'</nav>'}],
+    ]) {
+      const download = vi.fn(async () => replies.shift()!);
+      await expect(fetchArticle(link,{resolve,download})).rejects.toThrow();
+      expect(download.mock.calls.length).toBeLessThanOrEqual(3);
+    }
+  });
+  it('does not follow RPC redirects or send signed data to a publisher', async () => {
+    const download = vi.fn().mockResolvedValueOnce(wrapper)
+      .mockResolvedValueOnce({status:307,location:'https://publisher.org/'});
+    await expect(fetchArticle(link,{resolve,download})).rejects.toThrow();
+    expect(download).toHaveBeenCalledTimes(2);
+  });
+  it('checks publisher domain and DNS before following the resolved URL', async () => {
+    const download = vi.fn().mockResolvedValueOnce(wrapper).mockResolvedValueOnce(rpc('https://fakepublisher.org/story'));
+    await expect(fetchArticle(link,{resolve,download},'publisher.org')).rejects.toThrow('different publisher');
+    expect(download).toHaveBeenCalledTimes(2);
+    download.mockResolvedValueOnce(wrapper).mockResolvedValueOnce(rpc('https://publisher.org/story'));
+    await expect(fetchArticle(link,{download,resolve:async host=>host==='publisher.org'?['127.0.0.1']:resolve(host)})).rejects.toThrow('publicly reachable');
+    expect(download).toHaveBeenCalledTimes(4);
+  });
+});
