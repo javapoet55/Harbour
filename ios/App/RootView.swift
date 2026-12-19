@@ -1197,10 +1197,10 @@ private struct TodayView: View {
     }
 
     private var schedule: [TodayScheduleItem] {
-        guard let agenda = model.agenda else { return [] }
+        // Today can load independently of the five-day agenda.
         if range == .today, let snapshot = model.scheduleIntelligence?.today {
             return snapshot.timeline.map { item in
-                let task = item.kind == "task" ? (model.tasks.first(where: { $0.id == item.sourceId }) ?? agenda.tasks.first(where: { $0.id == item.sourceId })) : nil
+                let task = item.kind == "task" ? (model.tasks.first(where: { $0.id == item.sourceId }) ?? model.agenda?.tasks.first(where: { $0.id == item.sourceId })) : nil
                 return TodayScheduleItem(
                     id: item.id,
                     sourceId: item.sourceId,
@@ -1214,24 +1214,22 @@ private struct TodayView: View {
             }
         }
 
+        guard let agenda = model.agenda else { return [] }
+        let days = selectedDays
         let eventItems = agenda.events.filter { event in
-            selectedDays.contains { ServerDate.occurs(event, on: $0, timeZone: agenda.timeZone) }
+            days.contains { ServerDate.occurs(event, on: $0, timeZone: agenda.timeZone) }
         }.map { event in
             TodayScheduleItem(id: "event:\(event.id)", sourceId: event.id, title: event.title, dateValue: event.startAt,
                               timeLabel: event.allDay == true ? "All day" : ServerDate.time(event.startAt, timeZone: agenda.timeZone),
                               detail: "Calendar appointment", task: nil,
                               isPast: (ServerDate.parse(event.endAt) ?? .distantFuture) < Date())
         }
-        let taskItems = agenda.tasks.filter { task in
-            guard !task.isDone, task.status != "CANCELLED", let date = task.startAt ?? task.dueAt else { return false }
-            let zone = task.timeZone ?? agenda.timeZone
-            return selectedDays.contains(ServerDate.day(date, timeZone: zone) ?? "")
-        }.map { task in
-            let value = task.startAt ?? task.dueAt!
-            let zone = task.timeZone ?? agenda.timeZone
-            return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: value,
-                                     timeLabel: task.startAt == nil ? "Due \(ServerDate.time(value, timeZone: zone))" : ServerDate.time(value, timeZone: zone),
-                                     detail: taskDetail(task, deadlineOnly: task.startAt == nil), task: task, isPast: false)
+        let taskItems = agenda.tasks.compactMap { task -> TodayScheduleItem? in
+            guard let slot = task.todayPlacement(days: days, accountZone: agenda.timeZone) else { return nil }
+            let time = ServerDate.time(slot.timestamp, timeZone: agenda.timeZone)
+            return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: slot.timestamp,
+                                     timeLabel: slot.deadlineOnly ? "Due \(time)" : time,
+                                     detail: taskDetail(task, deadlineOnly: slot.deadlineOnly), task: task, isPast: false)
         }
         return (eventItems + taskItems).sorted(by: scheduleOrder)
     }

@@ -126,3 +126,30 @@ private func queue(_ pairs: [(TaskAction, NexdoTask)], now: Date = queueNow) -> 
     #expect(ActionTimeLabel.text(seconds: -(47 * 3600 + 59 * 60)) == "47 hr 59 min overdue")
     #expect(ActionTimeLabel.text(seconds: 72 * 3600) == "in 72 hr")
 }
+
+@Test func todayPlacementKeepsDeadlineWhenStartOutsideSelectedDays() {
+    let start = "2026-12-18T18:00:00Z"
+    let due = "2026-12-20T01:00:00Z" // Dec 19, 5 PM Pacific
+    let zone = "America/Los_Angeles"
+    var task = NexdoTask(id: "a", title: "Draft", status: "PLANNED", priority: "NORMAL",
+                         durationMin: 30, notes: nil, startAt: start, dueAt: due)
+    task.timeZone = "UTC"
+    for count in [1, 3, 5] {
+        let days = Set((19..<(19 + count)).map { "2026-12-\($0)" })
+        let slot = task.todayPlacement(days: days, accountZone: zone)
+        #expect(slot?.timestamp == due)
+        #expect(slot?.deadlineOnly == true)
+    }
+    let both = task.todayPlacement(days: ["2026-12-18", "2026-12-19"], accountZone: zone)
+    #expect(both?.timestamp == start)
+    #expect(both?.deadlineOnly == false)
+    #expect(task.todayPlacement(days: ["2026-12-20"], accountZone: zone) == nil)
+}
+
+@Test func todayPlacementExcludesClosedTasks() {
+    for status in ["COMPLETED", "CANCELLED"] {
+        let task = NexdoTask(id: "b", title: "Done", status: status, priority: "NORMAL",
+                             durationMin: 30, notes: nil, startAt: nil, dueAt: "2026-12-19T12:00:00Z")
+        #expect(task.todayPlacement(days: ["2026-12-19"], accountZone: "UTC") == nil)
+    }
+}

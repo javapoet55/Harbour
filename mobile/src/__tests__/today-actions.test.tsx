@@ -12,6 +12,7 @@ import { useSession } from '../store/session';
 
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
+  useIsFocused: () => true,
   router: { push: (...args: unknown[]) => mockPush(...args), replace: jest.fn(), back: jest.fn() },
   useLocalSearchParams: () => ({}),
   Stack: { Screen: () => null },

@@ -85,15 +85,13 @@ export function buildSchedule({
   range: TodayRange;
   now?: number;
 }): TodayScheduleItem[] {
-  if (!agenda) return [];
-
   if (range === 1 && intelligence?.today) {
     const snapshot = intelligence.today;
     return snapshot.timeline.map((item) => {
       const task =
         item.kind === 'task'
           ? (tasks.find((candidate) => candidate.id === item.sourceId) ??
-            agenda.tasks.find((candidate) => candidate.id === item.sourceId) ??
+            agenda?.tasks.find((candidate) => candidate.id === item.sourceId) ??
             null)
           : null;
       return {
@@ -113,6 +111,8 @@ export function buildSchedule({
     });
   }
 
+  if (!agenda) return [];
+
   // `selectedDays` (RootView.swift:928): the first `range` days of the agenda's range.
   const selectedDays = new Set((agenda.range.days ?? []).slice(0, range));
 
@@ -129,29 +129,31 @@ export function buildSchedule({
       isPast: (parseServerDate(event.endAt) ?? DISTANT_FUTURE) < now,
     }));
 
-  const taskItems: TodayScheduleItem[] = agenda.tasks
-    .filter((task) => {
-      if (isDone(task) || task.status === 'CANCELLED') return false;
-      const value = task.startAt ?? task.dueAt;
-      if (!value) return false;
-      const at = parseServerDate(value);
-      if (at === null) return false;
-      return selectedDays.has(dayKey(at, task.timeZone ?? agenda.timeZone));
-    })
-    .map((task) => {
-      const value = (task.startAt ?? task.dueAt) as string;
-      const zone = task.timeZone ?? agenda.timeZone;
-      return {
-        id: `task:${task.id}`,
-        sourceId: task.id,
-        title: task.title,
-        dateValue: value,
-        timeLabel: task.startAt ? serverTime(value, zone) : `Due ${serverTime(value, zone)}`,
-        detail: taskDetail(task, !task.startAt),
-        task,
-        isPast: false,
-      };
+  const taskItems: TodayScheduleItem[] = [];
+  const zone = agenda.timeZone;
+  const inRange = (value: string | null | undefined): value is string => {
+    if (!value) return false;
+    const at = parseServerDate(value);
+    return at !== null && selectedDays.has(dayKey(at, zone));
+  };
+  for (const task of agenda.tasks) {
+    if (isDone(task) || task.status === 'CANCELLED') continue;
+    // As in the server timeline, use the deadline if the planned block is outside the range.
+    const value = inRange(task.startAt) ? task.startAt : inRange(task.dueAt) ? task.dueAt : null;
+    if (!value) continue;
+    const deadlineOnly = value !== task.startAt;
+    const time = serverTime(value, zone);
+    taskItems.push({
+      id: `task:${task.id}`,
+      sourceId: task.id,
+      title: task.title,
+      dateValue: value,
+      timeLabel: deadlineOnly ? `Due ${time}` : time,
+      detail: taskDetail(task, deadlineOnly),
+      task,
+      isPast: false,
     });
+  }
 
   return [...eventItems, ...taskItems].sort(scheduleOrder);
 }

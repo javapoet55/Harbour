@@ -48,3 +48,18 @@ public enum CalendarEventFilter {
         return event.completedAt != nil
     }
 }
+
+extension NexdoTask {
+    /// The agenda selects both timestamps in the account zone. Keep one row per task,
+    /// preferring its planned time only if that time is inside the displayed range.
+    public func todayPlacement(days: Set<String>, accountZone: String) -> (timestamp: String, deadlineOnly: Bool)? {
+        guard !isDone, status != "CANCELLED" else { return nil }
+        if let startAt, let day = ServerDate.day(startAt, timeZone: accountZone), days.contains(day) {
+            return (startAt, false)
+        }
+        if let dueAt, let day = ServerDate.day(dueAt, timeZone: accountZone), days.contains(day) {
+            return (dueAt, true)
+        }
+        return nil
+    }
+}
