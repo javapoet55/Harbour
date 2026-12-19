@@ -32,6 +32,7 @@ const input = z.discriminatedUnion('action', [
     task: z.enum(['why', 'compare', 'ask', 'translate']),
     language: z.enum(['English', 'Spanish', 'Tamil', 'Hindi']),
     question: z.string().trim().max(500).optional(),
+    previous: z.object({question:z.string().max(500),answer:z.string().max(1200)}).strict().optional(),
     lens: lens.optional(),
   }),
 ]);
@@ -142,7 +143,7 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
         return reply({ error: 'A second publisher covering this story is not available yet.' }, 422);
     }
     const now = new Date();
-    if ([item, ...others].some(i => i.category === 'india' || blockedInput(i.title))) return blockedResponse();
+    if ([item, ...others].some(i => i.aiRestricted || i.category === 'india' || blockedInput(i.title))) return blockedResponse();
     await takeAiQuota(user, 'listen_insight', now);
     try {
       const result = await answer(item, a, others);

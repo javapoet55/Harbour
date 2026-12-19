@@ -1,4 +1,4 @@
-import {StoryActions} from './radio-actions';
+import {BriefLengths,StoryActions} from './radio-actions';
 import type {Lens} from './radio-plan';
 import {RadioControls} from './Radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
@@ -9,13 +9,13 @@ import { File,Paths } from 'expo-file-system';
 import { setAudioModeAsync,useAudioPlayer,useAudioPlayerStatus } from 'expo-audio';
 import Storage from '@react-native-async-storage/async-storage';
 import { getApi } from './api';
-import { endpoint,language,rates,splitText,type Reader,type Mode,type DailyRequest,type Source } from './use-reader';
+import { endpoint,language,rates,splitText,type Reader,type BriefVoice,type Mode,type DailyRequest,type Source } from './use-reader';
 
 type Voice={id:string;lang:string;name:string};
 const speech=requireOptionalNativeModule<{voices:()=>Promise<Voice[]>;render:(text:string,voice:string)=>Promise<string>}>('NexdoReader');
-export function loadReading(id:string,mode:Mode,lens?:Lens,daily?:DailyRequest){
+export function loadReading(id:string,mode:Mode,lens?:Lens,daily?:DailyRequest,seconds?:Source["seconds"],voice?:BriefVoice){
   if(daily)return getApi().post<Source>('/api/listen/daily',daily,{timeoutMs:125000});
-  return getApi().post<Source>(endpoint,{id,mode,lens},{timeoutMs:50000});
+  return getApi().post<Source>(endpoint,{id,mode,lens,seconds,voice},{timeoutMs:seconds?120000:50000});
 }
 function Button({label,press,active=false}:{label:string;press:()=>void;active?:boolean}){
   return <Pressable accessibilityRole="button" style={[styles.button,active&&{backgroundColor:'#6044c5',minHeight:54,paddingHorizontal:19}]} onPress={press}>
@@ -23,6 +23,30 @@ function Button({label,press,active=false}:{label:string;press:()=>void;active?:
   </Pressable>;
 }
 function remove(uri:string){try{new File(uri).delete();}catch{}}
+function BriefPlayer({r}:{r:Reader}){
+ const {mp3,voiceNotice,text}=r.source!;
+ const [uri,setUri]=useState(''),[failed,fail]=useState(false),[open,show]=useState(false);
+ useEffect(()=>{
+   if(!mp3)return;
+   const file=new File(Paths.cache,randomUUID()+'.mp3');
+   try{
+     file.create();
+     file.write(mp3,{encoding:'base64'});
+     setUri(file.uri);
+   }catch{fail(true);}
+   return ()=>remove(file.uri);
+ },[mp3]);
+ return <>
+   {!!uri&&<Section uri={uri} title={r.active!.item.title} rate={r.rate} resume={0} save={()=>{}} done={r.station?r.next:()=>{}}/>}
+   {r.station&&<RadioControls reader={r}/>}
+   {!!voiceNotice&&<Text style={styles.white}>{voiceNotice}</Text>}
+   {failed&&<Text style={styles.white}>Audio could not play. Read the transcript below.</Text>}
+   {r.station?.mode!=='Driving'&&<>
+     {!!uri&&<Button label={open?'Hide transcript':'Transcript'} press={()=>show(!open)}/>}
+     {(open||failed||!mp3)&&<Text selectable style={styles.white}>{text}</Text>}
+   </>}
+ </>;
+}
 function DailyPlayer({r}:{r:Reader}){
  const audio=r.source!.audio!;
  const [uri,set]=useState(''),[failed,fail]=useState(false),[show,toggle]=useState(false);
@@ -161,7 +185,7 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
       {r.active&&<>
         <Text style={styles.white}>{r.answer?'AI ANSWER':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</Text>
         <Text style={[styles.white,{fontWeight:'700',fontSize:21}]}>{r.active.item.title}</Text>
-        {r.explore?null:r.error?<><Text style={styles.white}>{r.error}</Text>{r.station?.daily&&<Button label="Retry" press={()=>r.jump(r.station!.index)}/>}</>:r.source?r.source.audio?<DailyPlayer key={r.key} r={r}/>:<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>{r.station?.daily?'Preparing your two-host podcast…':'Loading article…'}</Text>}
+        {r.explore?null:r.active.mode==='brief'&&!r.station&&!r.active.seconds?<BriefLengths r={r}/>:r.error?<><Text style={styles.white}>{r.error}</Text>{r.station?.daily&&<Button label="Retry" press={()=>r.jump(r.station!.index)}/>}</>:r.source?r.source.seconds?<BriefPlayer key={r.key} r={r}/>:r.source.audio?<DailyPlayer key={r.key} r={r}/>:<Narrator reader={r} key={r.key}/>:<Text style={styles.white}>{r.station?.daily?'Preparing your two-host podcast…':'Loading article…'}</Text>}
         {r.source&&r.station?.mode!=='Driving'&&<StoryActions key={r.active.item.id} r={r}/>}
         {r.station&&!r.source&&<RadioControls reader={r}/>}
         <View style={styles.row}>

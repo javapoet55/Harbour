@@ -53,7 +53,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}
     </div>}
     {!library?<Playlist state={s} reader={reader}/>:<>
-    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief sends article text to OpenAI for summarization.</p>
+    <p className="nr-disclosure">Listen Now uses a local voice. AI Quick Brief offers personalized OpenAI narration in three lengths.</p>
     {rows.map((item,i)=><div className="nd-card" key={item.id}>
       <div><p>{item.publisher} · {item.publishedAt} · {item.language}</p>
         {!!s.labels(item).length&&<div className="nd-labels">{s.labels(item).map(label=><span key={label}>{label}</span>)}</div>}
@@ -61,7 +61,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         <div className="nr-actions">
           {item.kind==='article'&&<div className="nd-action-pair">
             <button className="nd-primary" onClick={()=>reader.start(item,'article')}>▶ Listen Now</button>
-            <button title="Summarize with GPT and read with your device" onClick={()=>reader.start(item,'brief')}>✦ AI Quick Brief</button>
+            {!item.aiRestricted && item.category !== 'india' && <button title="Choose a 30-second, 1-minute or 3-minute AI brief" onClick={()=>reader.start(item,'brief')}>✦ AI Quick Brief</button>}
           </div>}
           <div className="nd-action-pair">
             {item.kind==='article'&&<button aria-pressed={reader.queue.some(i=>i.id===item.id)} onClick={()=>reader.toggle(item)}>{reader.queue.some(i=>i.id===item.id)?'✓ Queued':'+ Queue'}</button>}

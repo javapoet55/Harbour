@@ -8,7 +8,7 @@ export const topicName = (id: string) => topics.find((t) => t.id === id)?.label 
 export const hints = {
   headline: 'Titles and publishers read by your device. No AI credits used.',
   brief:
-    'About 1 min each. Each requested summary sends article text to OpenAI and uses your daily Quick Brief allowance.',
+    'About 1 min each. OpenAI uses the article and listening preferences for AI narration. Daily brief and monthly voice limits apply.',
   article: 'Full text read by your device. Listening times vary.',
 };
 export type Station = {

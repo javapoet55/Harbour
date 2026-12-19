@@ -179,7 +179,7 @@ it('only sends audience preferences when making an AI brief', async () => {
   const lens = { role: p.role, style: 'Detailed', level: 'Advanced', focus: p.focus };
   await req({ mode: 'article', id: item.id, lens }, read);
   expect(m.fetch).not.toHaveBeenCalled();
-  m.fetch.mockResolvedValueOnce(response('Brief'));
+  m.fetch.mockResolvedValueOnce(response(JSON.stringify({summary:'Brief',why:'Relevance',task:'Review options'})));
   expect((await req({ mode: 'brief', id: item.id, lens }, read)).status).toBe(200);
   expect(m.fetch.mock.calls[0][1].body).toContain(p.role);
 });
@@ -199,4 +199,16 @@ it('feedback and calendar adjust the order of picks', () => {
     rankVotes(pool, [{ key: item.id, direction: 'less', publisher: item.publisher, category: 'ai' }], [])[0],
   ).toBe(pool[1]);
   expect(rankVotes(pool, [], [pool[1].id])[0]).toBe(pool[1]);
+});
+
+it('screens and passes the previous exchange when asking a follow-up',async()=>{
+  const question={action:'insight',task:'ask',id:item.id,language:'English',question:'What about the second one?'};
+  const previous={question:'Which products were mentioned?',answer:'Two scheduling tools.'};
+  expect((await req({...question,previous:{...previous,answer:'Election results'}})).status).toBe(422);
+  expect(m.fetch).not.toHaveBeenCalled();
+  m.fetch.mockResolvedValueOnce(response('The publisher only listed the name.'));
+  expect((await req({...question,previous})).status).toBe(200);
+  const request=JSON.parse(m.fetch.mock.calls[0][1].body);
+  expect(JSON.parse(request.input).previous).toEqual(previous);
+  expect(request.store).toBe(false);
 });
