@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   manifest: '/manifest.json',
   applicationName: 'Nexdo',
   appleWebApp: { capable: true, title: 'Nexdo', statusBarStyle: 'default' },
-  icons: { icon: '/favicon.ico', apple: '/nexdo-app-180.png' },
+  icons: { icon: '/favicon.ico?v=nexdo-n', apple: '/nexdo-app-180.png?v=nexdo-n' },
 };
 
 export const viewport: Viewport = {

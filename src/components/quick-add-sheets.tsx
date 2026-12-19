@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlignLeft, Bell, BellRing, CalendarDays, Check, Clock, FileText, Mail, MapPin, Phone, Trash2 } from 'lucide-react';
+import { AlignLeft, Bell, BellRing, CalendarDays, Check, Clock, FileText, MapPin, Phone, Trash2 } from 'lucide-react';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 import { zonedDateTime } from '@/lib/time';
 import { ymdInZone } from '@/lib/task-list';
@@ -74,11 +74,10 @@ export function ReminderSheet({ timeZone, reminder, onClose, onSaved, onDeleted 
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
   const [popup, setPopup] = useState(reminder ? has('popup') : true);
-  const [email, setEmail] = useState(reminder ? has('email') : true);
   const [call, setCall] = useState(reminder ? has('call') : false);
   const callSetup = useReminderCallSetup(call);
   const at = instant(date, time, timeZone);
-  const chosen = popup || email || call;
+  const chosen = popup || call;
   const callReady = !call || callSetup.verified;
   // Editing keeps a past time as it is (to fix the wording); only a new time has to be in the future.
   // The form works in whole minutes, so an unchanged date and time means the original (to the second) is kept.
@@ -95,8 +94,8 @@ export function ReminderSheet({ timeZone, reminder, onClose, onSaved, onDeleted 
     setError('');
     try {
       const response = reminder
-        ? await fetch(`/api/reminders/${reminder.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title.trim(), notes, at: moved ? new Date(at).toISOString() : reminder.at, notifyPush: popup, notifyEmail: email, notifyCall: call }) })
-        : await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title.trim(), notes, startAt: new Date(at).toISOString(), reminder: true, notifyPush: popup, notifyEmail: email, notifyCall: call, idempotencyKey: key.current }) });
+        ? await fetch(`/api/reminders/${reminder.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title.trim(), notes, at: moved ? new Date(at).toISOString() : reminder.at, notifyPush: popup, notifyEmail: false, notifyCall: call }) })
+        : await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title.trim(), notes, startAt: new Date(at).toISOString(), reminder: true, notifyPush: popup, notifyEmail: false, notifyCall: call, idempotencyKey: key.current }) });
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error(payload?.error || 'Couldn’t save your reminder. Please try again.');
       onSaved(title.trim(), at);
@@ -141,10 +140,10 @@ export function ReminderSheet({ timeZone, reminder, onClose, onSaved, onDeleted 
         <legend className="nx-label"><BellRing size={15} aria-hidden="true" />REMIND ME BY</legend>
         <div className="qa-delivery-options">
           <DeliveryToggle icon={<Bell size={18} aria-hidden="true" />} label="Pop-up" detail="Browser notification" checked={popup} onChange={setPopup} />
-          <DeliveryToggle icon={<Mail size={18} aria-hidden="true" />} label="Email" detail="To your inbox" checked={email} onChange={setEmail} />
           <DeliveryToggle icon={<Phone size={18} aria-hidden="true" />} label="Call" detail="Reads it aloud" checked={call} onChange={setCall} />
         </div>
       </fieldset>
+      <p className="nx-hint">Email updates are combined into one daily briefing at 6:00 AM in your profile time zone. Manage daily emails in Settings.</p>
       {call && <CallSetup setup={callSetup} disabled={busy} />}
       {past && <p className="nx-hint qa-past">This reminder’s time has passed. Choose a new date and time to be reminded again.</p>}
       <p className="nx-hint">{call

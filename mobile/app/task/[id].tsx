@@ -1,14 +1,16 @@
+import { useShoppingTripLink } from '../../src/features/shopping/useShoppingTripLink';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoLogoMark, TaskSymbol, Text } from '../../src/components';
 import type { ScrollTarget } from '../../src/components/keyboard';
 import { useCoordinator } from '../../src/actions/coordinator';
+import { telUrl } from '../../src/actions/composers';
 import type { TasksResponse } from '../../src/api/types';
 import { ClarifyTaskActionCard } from '../../src/components/ClarifyTaskActionCard';
 import { TaskActionCard } from '../../src/components/TaskActionCard';
@@ -62,8 +64,78 @@ import { androidBar, brand, isAndroid, useTheme, type Theme } from '../../src/th
 /** `NexdoTheme.saveGradient`: blue → indigo → magenta (RootView.swift:2119). */
 const SAVE_GRADIENT = [brand.nexdoBlue, brand.nexdoIndigo, brand.nexdoMagenta] as const;
 
+type TaskTitlePart = { text: string; href?: string };
+
+// Keep link destinations independent of the two-line visual title clamp.
+function taskTitleWebParts(title: string): TaskTitlePart[] {
+  const parts: TaskTitlePart[] = [];
+  let cursor = 0;
+  for (const match of title.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
+    const start = match.index!;
+    if (start > 0 && title[start - 1] === '@') continue;
+    let text = match[0];
+    // Strip sentence punctuation and unmatched closing delimiters, not balanced URL parentheses.
+    while (text) {
+      const last = text[text.length - 1];
+      const opening = ({ ')': '(', ']': '[', '}': '{' } as Record<string, string>)[last];
+      if (/[.,!?;:’”]/.test(last) || (opening && text.split(last).length > text.split(opening).length)) {
+        text = text.slice(0, -1);
+      } else break;
+    }
+    try {
+      const candidate = /^www\./i.test(text) ? 'https://' + text : text;
+      // Validate the authority without relying on optional native URL credential getters.
+      const authority = /^https?:\/\/([^/?#\\]+)/i.exec(candidate)?.[1];
+      if (!authority || authority.includes('@') || candidate.includes('\\')) continue;
+      const url = new URL(candidate);
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) continue;
+      if (start > cursor) parts.push({ text: title.slice(cursor, start) });
+      parts.push({ text, href: url.href });
+      cursor = start + text.length;
+    } catch { /* Invalid URLs remain plain title text. */ }
+  }
+  if (cursor < title.length) parts.push({ text: title.slice(cursor) });
+  return parts;
+}
+
+function taskTitlePhoneParts(text: string): TaskTitlePart[] {
+  const parts: TaskTitlePart[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(/(?:\+?[0-9]|\([0-9]{2,4}\))[0-9 ().\u00a0-]*[0-9]/g)) {
+    const start = match.index!;
+    const raw = match[0];
+    const end = start + raw.length;
+    // Avoid numbers embedded in IDs, paths, dates, and extensions/pause sequences.
+    if ((start > 0 && /[\w/@.#+\\]/.test(text[start - 1])) ||
+        /^[\w/@\\]|^\.[a-z]|^(?:\s*(?:ext(?:ension)?\.?|x|#)\s*[:.=]?\s*\d|[,;]\d)/i.test(text.slice(end))) continue;
+    const normalized = raw.replace(/\u00a0/g, ' ');
+    if (/^(?:\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}[-.]\d{1,2}[-.]\d{4}|\d{1,3}(?:\.\d{1,3}){3})$/.test(normalized)) continue;
+    const digits = normalized.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15 || /^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(digits)) continue;
+    const href = telUrl(normalized);
+    if (!href) continue;
+    if (start > cursor) parts.push({ text: text.slice(cursor, start) });
+    parts.push({ text: raw, href });
+    cursor = end;
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor) });
+  return parts;
+}
+
+function taskTitleParts(title: string): TaskTitlePart[] {
+  // Detect web URLs first so phone-like strings inside URL paths/query strings never become calls.
+  return taskTitleWebParts(title).flatMap((part) => part.href ? [part] : taskTitlePhoneParts(part.text));
+}
+
+const isTitlePhone = (href: string) => href.startsWith('tel:');
+const titleDestination = (href: string) => isTitlePhone(href) ? href.slice(4) : href;
+
+// Maintain the branded light-mode color while making title actions readable at night.
+const taskDetailHeaderAccent = (theme: Theme) => theme.scheme === 'dark' ? '#B8ADFF' : theme.colors.link;
+
 export default function TaskDetail() {
   const theme = useTheme();
+  const headerAccent = taskDetailHeaderAccent(theme);
   const insets = useSafeAreaInsets();
   const android = isAndroid();
   // `section`: `TaskDetailsView(task:initialSection:)` (TaskDetailsView.swift:9, :81-85), from the Daily
@@ -74,6 +146,7 @@ export default function TaskDetail() {
   const profile = useSession((state) => state.profile);
   const queryClient = useQueryClient();
   const task = useTask(id);
+  const tripURL = useShoppingTripLink(id);
   const contactAction = useCoordinator((state) => state.actions.find((item) => item.taskId === id));
 
   const original = useMemo(() => (task ? draftFrom(task) : null), [task]);
@@ -87,6 +160,7 @@ export default function TaskDetail() {
   // `showMoreDetails` (`:15`); an `initialSection` turns it on (`:81-82`).
   const [showMoreDetails, setShowMoreDetails] = useState(section === 'notes' || section === 'schedule');
   const [detailsMenuOpen, setDetailsMenuOpen] = useState(false);
+  const [titleLinksOpen, setTitleLinksOpen] = useState(false);
   // `@FocusState focus` (`:18`): the footer hides while any of these fields has focus (`:95-97`).
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const focusOn = useCallback((field: string) => setFocusedField(field), []);
@@ -130,6 +204,37 @@ export default function TaskDetail() {
   // `dirty` (TaskDetailsView.swift:26)
   const dirty = !draftsEqual(current, original) || newStep.trim().length > 0;
   const valid = isDraftValid(current);
+  const headerTitle = current.title.trim().length === 0 ? task.title : current.title;
+  const titleParts = taskTitleParts(headerTitle);
+  const titleLinks = [...new Set(titleParts.flatMap((part) => part.href ? [part.href] : []))];
+  const allPhones = titleLinks.every(isTitlePhone);
+  const allWeb = titleLinks.every((href) => !isTitlePhone(href));
+  const titleActionLabel = titleLinks.length === 1
+    ? (allPhones ? 'Call number' : 'Open link')
+    : allPhones ? 'Call numbers' : allWeb ? 'Open links' : 'Call or open link';
+  const openTitleLink = (href: string) => {
+    if (blocked) return;
+    setTitleLinksOpen(false);
+    void Linking.openURL(href).catch(() => Alert.alert(
+      isTitlePhone(href) ? 'Unable to open phone dialer' : 'Unable to open link',
+      'Please check the destination or try again.',
+    ));
+  };
+  const titleLinkButton = titleLinks.length > 0 ? (
+    <Pressable
+      accessibilityRole={titleLinks.length === 1 ? 'link' : 'button'}
+      accessibilityLabel={titleActionLabel}
+      accessibilityHint={titleLinks.length === 1 ? titleDestination(titleLinks[0]) : 'Choose a destination'}
+      accessibilityState={{ disabled: blocked }}
+      disabled={blocked}
+      onPress={() => titleLinks.length === 1 ? openTitleLink(titleLinks[0]) : setTitleLinksOpen(true)}
+      testID="detail-open-title-link"
+      style={[styles.titleLinkButton, blocked && styles.dimmed]}
+    >
+      <Ionicons name={allPhones ? 'call-outline' : 'open-outline'} size={17} color={headerAccent} />
+      <Text style={[styles.titleLinkLabel, { color: headerAccent }]}>{titleActionLabel}</Text>
+    </Pressable>
+  ) : null;
 
   /** `addStep` (TaskDetailsView.swift:236-241). */
   const addStep = (from: TaskDraft = current): TaskDraft => {
@@ -188,7 +293,7 @@ export default function TaskDetail() {
       ) : (
       <View style={[styles.header, { borderBottomColor: withAlpha(brand.nexdoIndigo, 0.1) }]}>
         <View style={styles.headerText}>
-          <Text style={[styles.eyebrow, { color: theme.colors.link }]}>TASK DETAILS</Text>
+          <Text style={[styles.eyebrow, { color: headerAccent }]}>TASK DETAILS</Text>
           {/* `Label(lifeReminderLabel, systemImage: "sparkles")`, `.caption.weight(.semibold)`, magenta
               (TaskDetailsView.swift:98-102). Read as one element: "Smart reminder: <label>". */}
           {reminderLabel ? (
@@ -198,8 +303,22 @@ export default function TaskDetail() {
             </View>
           ) : null}
           <Text accessibilityRole="header" numberOfLines={2} style={[styles.headerTitle, { color: theme.colors.ink }]}>
-            {current.title.trim().length === 0 ? task.title : current.title}
+            {titleLinks.length === 0 ? headerTitle : titleParts.map((part, index) => {
+              const href = part.href;
+              return href ? (
+                <NativeText
+                  key={index}
+                  accessibilityRole="link"
+                  accessibilityState={{ disabled: blocked }}
+                  onPress={blocked ? undefined : () => openTitleLink(href)}
+                  style={[styles.inlineLink, { color: headerAccent }]}
+                >{part.text}</NativeText>
+              ) : part.text;
+            })}
           </Text>
+          {/* Keep full phone numbers and URLs reachable even when the title is truncated. */}
+          {tripURL ? <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(tripURL).catch(()=>Alert.alert("Could not open shopping list"))}>Review shopping list</Text> : null}
+          {titleLinkButton}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -208,9 +327,9 @@ export default function TaskDetail() {
           disabled={blocked}
           onPress={() => router.back()}
           testID="detail-close"
-          style={[styles.close, { backgroundColor: withAlpha(brand.nexdoIndigo, 0.09) }]}
+          style={[styles.close, { backgroundColor: withAlpha(headerAccent, theme.scheme === 'dark' ? 0.12 : 0.09) }]}
         >
-          <TaskSymbol name="xmark" size={17} color={theme.colors.link} />
+          <TaskSymbol name="xmark" size={17} color={headerAccent} />
         </Pressable>
       </View>
       )}
@@ -368,6 +487,7 @@ export default function TaskDetail() {
                     onBlur={() => blurFrom('title')}
                     testID="detail-title"
                   />
+                  {titleLinkButton}
                 </View>
               </View>
               <View style={styles.informationPair}>
@@ -680,6 +800,39 @@ export default function TaskDetail() {
       </View>
       ) : null}
 
+      {/* A scrollable picker keeps every phone number and URL reachable. */}
+      {titleLinks.length > 1 ? (
+        <Modal visible={titleLinksOpen} animationType="slide" transparent onRequestClose={() => setTitleLinksOpen(false)}>
+          <View style={styles.sheetBackdrop}>
+            <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 20 + insets.bottom }]}>
+              <View style={styles.sheetBar}>
+                <Text accessibilityRole="header" style={[styles.sheetTitle, { color: theme.colors.ink }]}>{titleActionLabel}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => setTitleLinksOpen(false)} style={styles.sheetDone}>
+                  <Text style={[theme.typography.body, { color: theme.colors.link }]}>Cancel</Text>
+                </Pressable>
+              </View>
+              <ScrollView style={styles.timeGrid} keyboardShouldPersistTaps="handled">
+                {titleLinks.map((href, index) => (
+                  <Pressable
+                    key={href}
+                    accessibilityRole="link"
+                    accessibilityLabel={isTitlePhone(href) ? `Call ${titleDestination(href)}` : href}
+                    accessibilityState={{ disabled: blocked }}
+                    disabled={blocked}
+                    onPress={() => openTitleLink(href)}
+                    testID={`detail-title-link-${index}`}
+                    style={[styles.titleLinkRow, { borderBottomColor: theme.colors.separator }]}
+                  >
+                    <Text style={[styles.inlineLink, styles.grow, { color: headerAccent }]}>{isTitlePhone(href) ? `Call ${titleDestination(href)}` : href}</Text>
+                    <Ionicons name={isTitlePhone(href) ? 'call-outline' : 'open-outline'} size={17} color={headerAccent} />
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
       {/* The two `.datePickerStyle(.compact)` pickers (TaskDetailsView.swift:156-163). */}
       <Modal visible={picking !== null} animationType="slide" transparent onRequestClose={() => setPicking(null)}>
         <View style={styles.sheetBackdrop}>
@@ -717,7 +870,8 @@ const SYSTEM_ORANGE = '#FF9500';
  * same as Close; it is gone, and the system Back still closes the page.
  */
 function BusinessHeader({ theme, blocked, onClose }: { theme: Theme; blocked: boolean; onClose: () => void }) {
-  const circle = [styles.headerCircle, { backgroundColor: withAlpha(brand.nexdoIndigo, 0.04), borderColor: withAlpha(brand.nexdoIndigo, 0.12) }];
+  const accent = taskDetailHeaderAccent(theme);
+  const circle = [styles.headerCircle, { backgroundColor: withAlpha(accent, theme.scheme === 'dark' ? 0.12 : 0.04), borderColor: withAlpha(accent, theme.scheme === 'dark' ? 0.25 : 0.12) }];
   return (
     <View style={styles.businessHeader} testID="detail-business-header">
       {/* Where Back was: an empty slot as wide as Close, so the title stays centred. */}
@@ -734,7 +888,7 @@ function BusinessHeader({ theme, blocked, onClose }: { theme: Theme; blocked: bo
         style={circle}
         testID="detail-close"
       >
-        <TaskSymbol name="xmark" size={20} color={theme.colors.link} />
+        <TaskSymbol name="xmark" size={20} color={accent} />
       </Pressable>
     </View>
   );
@@ -818,6 +972,10 @@ const styles = StyleSheet.create({
   reminderText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
   // `.font(.title3.weight(.semibold))`
   headerTitle: { fontSize: 20, lineHeight: 25, fontWeight: '600' },
+  inlineLink: { textDecorationLine: 'underline' },
+  titleLinkButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6 },
+  titleLinkLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  titleLinkRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   // `.padding(20)` with `VStack(spacing: 24)`.
   scroll: { padding: 20, gap: 24 },

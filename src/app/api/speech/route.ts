@@ -1,3 +1,4 @@
+import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { speechAudio } from '@/server/voice/speech-stream';
@@ -17,6 +18,7 @@ async function healthHandlerPOST(req: Request) {
     if (typeof body?.text !== 'string' || !body.text.trim() || body.text.length > 4000) {
       return Response.json({ error: 'Speech requires between 1 and 4,000 characters.' }, { status: 400 });
     }
+    if (blockedInput(body.text)) return blockedResponse();
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) return Response.json({ error: 'OpenAI voice is not configured.' }, { status: 503 });
     const allowance = await voiceAllowanceResponse(user.id, user.timeZone);

@@ -16,7 +16,7 @@ import { useAttentionSheet } from '../src/store/attention';
 import { useFocus } from '../src/store/focus';
 import { GlassCapsule } from '../src/components/PushedHeader';
 import { useSheetSurface } from '../src/components/SheetSurface';
-import { brand, useTheme } from '../src/theme';
+import { readableIndigo, useTheme } from '../src/theme';
 
 /**
  * Port of `TodayAttentionSheet` (ios/App/TodayAttentionSheet.swift), `body` at `:17-100`, presented
@@ -120,7 +120,7 @@ export default function AttentionSheet() {
         <View style={styles.barSide}>
           {check ? (
             <Pressable accessibilityLabel="Back" accessibilityRole="button" hitSlop={8} onPress={() => setCheck(null)} testID="attention-check-back">
-              <TaskSymbol color={theme.colors.link} name="chevron.backward" size={20} />
+              <TaskSymbol color={readableIndigo(theme.scheme, theme.colors.link)} name="chevron.backward" size={20} />
             </Pressable>
           ) : null}
         </View>
@@ -139,7 +139,7 @@ export default function AttentionSheet() {
           >
             {/* A `.confirmationAction` on iOS 26 sits on a glass capsule. */}
             <GlassCapsule>
-              <Text style={[styles.barButton, { color: theme.colors.link, opacity: saving ? 0.35 : 1 }]}>Close</Text>
+              <Text style={[styles.barButton, { color: readableIndigo(theme.scheme, theme.colors.link), opacity: saving ? 0.35 : 1 }]}>Close</Text>
             </GlassCapsule>
           </Pressable>
         </View>
@@ -272,7 +272,7 @@ function OverdueRow({
         testID={`attention-complete-${task.id}`}
       >
         {/* `Image(systemName: "circle").font(.title2)` in the tint. */}
-        <TaskSymbol color={theme.colors.link} name="circle" size={26} />
+        <TaskSymbol color={readableIndigo(theme.scheme, theme.colors.link)} name="circle" size={26} />
       </Pressable>
       <Pressable accessibilityRole="button" onPress={onEdit} style={styles.grow} testID={`attention-open-${task.id}`}>
         <Text style={[styles.headline, { color: theme.colors.ink }]}>{task.title}</Text>
@@ -284,11 +284,11 @@ function OverdueRow({
         accessibilityLabel={`Reschedule ${task.title}`}
         accessibilityRole="button"
         onPress={onEdit}
-        // `.frame(width: 44, height: 44).background(Color.nexdoIndigo.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))`
-        style={[styles.square44, styles.calendarButton, { backgroundColor: withAlpha(brand.nexdoIndigo, 0.06) }]}
+        // Give the calendar action a visible but subtle plate in either appearance.
+        style={[styles.square44, styles.calendarButton, { backgroundColor: withAlpha(readableIndigo(theme.scheme, theme.colors.link), theme.scheme === 'dark' ? 0.12 : 0.06) }]}
         testID={`attention-reschedule-${task.id}`}
       >
-        <TaskSymbol color={theme.colors.link} name="calendar" size={17} />
+        <TaskSymbol color={readableIndigo(theme.scheme, theme.colors.link)} name="calendar" size={17} />
       </Pressable>
     </View>
   );
@@ -304,7 +304,7 @@ function CheckDetails({ check, tasks, onTask, rowColor }: { check: ScheduleAtten
     <Text key="recommended" style={[styles.body, { color: theme.colors.secondary }]}>{check.recommendedAction}</Text>,
     ...affected.map((task) => (
       <Pressable accessibilityRole="button" key={task.id} onPress={() => onTask(task)} testID={`attention-check-task-${task.id}`}>
-        <Text style={[styles.body, { color: theme.colors.link }]}>{task.title}</Text>
+        <Text style={[styles.body, { color: readableIndigo(theme.scheme, theme.colors.link) }]}>{task.title}</Text>
       </Pressable>
     )),
   ];

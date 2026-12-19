@@ -12,7 +12,8 @@ import { withAlpha } from '../../src/components/SignInBackdrop';
 import { useSecureScreen } from '../../src/features/bugReport/coordinator';
 import { signupChallenge } from '../../src/lib/signupChallenge';
 import { accountExists, useSignUp } from '../../src/query/useAuth';
-import { MAX_PASSWORD_BYTES, signUpSchema, utf8Length, type SignUpValues } from '../../src/schemas/auth';
+import { isValidNewPassword, newPasswordIssue, PASSWORD_HINT } from '../../src/schemas/passwordPolicy';
+import { signUpSchema, type SignUpValues } from '../../src/schemas/auth';
 import { androidBar, brand, inputText, textStyles, useTheme } from '../../src/theme';
 
 /**
@@ -98,7 +99,7 @@ export default function SignUp() {
   const [checking, setChecking] = useState(false);
   const working = checking || signUp.isPending;
   // `canCreate` (:752-754).
-  const canCreate = !working && name.trim().length > 0 && email.includes('@') && password.length > 0 && utf8Length(password) <= MAX_PASSWORD_BYTES && password === confirmation;
+  const canCreate = !working && name.trim().length > 0 && email.includes('@') && isValidNewPassword(password) && password === confirmation;
 
   // The inline footnote slot: a schema message, or whatever the server said.
   const inlineError = errors.confirmation?.message ?? errors.password?.message ?? errors.email?.message ?? errors.name?.message ?? errors.root?.message;
@@ -298,7 +299,7 @@ export default function SignUp() {
             {/* `Label(…, systemImage: "lock.shield")`, footnote, secondary. */}
             <View style={styles.policy}>
               <Ionicons color={theme.colors.secondary} name="shield-half-outline" size={14} style={styles.policyIcon} />
-              <Text style={[textStyles.footnote, styles.policyText, { color: theme.colors.secondary }]}>We protect your password and never store a readable copy.</Text>
+              <Text accessibilityLiveRegion="polite" style={[textStyles.footnote, styles.policyText, { color: theme.colors.secondary }]}>{newPasswordIssue(password) ?? PASSWORD_HINT}</Text>
             </View>
 
             {inlineError ? (

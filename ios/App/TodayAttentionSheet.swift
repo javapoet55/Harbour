@@ -4,6 +4,7 @@ import SwiftUI
 struct TodayAttentionSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var editing: NexdoTask?
     @State private var rescheduling = false
     @State private var start = Date().addingTimeInterval(3600)
@@ -35,6 +36,7 @@ struct TodayAttentionSheet: View {
                                 }
                             } label: {
                                 Image(systemName: "circle").font(.title2).frame(width: 44, height: 44)
+                                    .foregroundStyle(Color.nexdoReadableIndigo)
                             }.buttonStyle(.borderless).disabled(model.busy || saving)
                                 .accessibilityLabel("Complete \(task.title)")
                             Button { editing = task } label: {
@@ -48,7 +50,8 @@ struct TodayAttentionSheet: View {
                             }.buttonStyle(.borderless)
                             Button { editing = task } label: {
                                 Image(systemName: "calendar").frame(width: 44, height: 44)
-                                    .background(Color.nexdoIndigo.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                                    .foregroundStyle(Color.nexdoReadableIndigo)
+                                    .background(Color.nexdoReadableIndigo.opacity(colorScheme == .dark ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 12))
                             }.buttonStyle(.borderless).accessibilityLabel("Reschedule \(task.title)")
                         }.padding(.vertical, 12)
                             .listRowBackground(Color(uiColor: .systemGray5))
@@ -88,9 +91,9 @@ struct TodayAttentionSheet: View {
             if let failure { Text(failure).foregroundStyle(.red) }
         }
         .listSectionSpacing(24)
-        .tint(.nexdoIndigo)
+        .tint(.nexdoReadableIndigo)
         .navigationTitle("Needs attention").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() }.disabled(saving) } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() }.tint(.nexdoReadableIndigo).disabled(saving) } }
         .interactiveDismissDisabled(saving)
         .refreshable { await model.refreshTasks(); await model.refreshScheduleIntelligence() }
         .sheet(item: $editing, onDismiss: { Task { await model.refreshTasks(); await model.refreshScheduleIntelligence() } }) { task in
@@ -105,9 +108,9 @@ struct TodayAttentionSheet: View {
                     Button(saving ? "Rescheduling…" : "Reschedule \(tasks.count) task\(tasks.count == 1 ? "" : "s")") { Task { await rescheduleAll() } }
                         .disabled(saving || model.busy || tasks.isEmpty || start <= Date())
                 }.navigationTitle("Reschedule all").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { rescheduling = false }.disabled(saving) } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { rescheduling = false }.tint(.nexdoReadableIndigo).disabled(saving) } }
                     .interactiveDismissDisabled(saving)
-            }.presentationDetents([.medium, .large])
+            }.tint(.nexdoReadableIndigo).presentationDetents([.medium, .large])
         }
     }
 

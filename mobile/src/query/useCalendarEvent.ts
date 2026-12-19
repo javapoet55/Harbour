@@ -20,6 +20,8 @@ export function useCalendarEvent(id: string | null | undefined, { enabled = true
     queryKey: queryKeys.calendar.event(owner, id ?? ''),
     queryFn: () => calendarEventApi.get(id!),
     enabled: enabled && owner !== '' && !!id,
+    // Calendar rows may seed a stale/partial copy; always revalidate server-backed details on open.
+    refetchOnMount: 'always',
   });
 }
 

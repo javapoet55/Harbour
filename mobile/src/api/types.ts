@@ -39,6 +39,7 @@ export type NextActionPreference = {
 
 /** GET /api/me → `user`. No web type exists; the shape comes from src/app/api/me/route.ts. */
 export type Profile = {
+  shoppingAgentEnabled?: boolean;
   id: string;
   name: string;
   email: string;
@@ -297,6 +298,7 @@ export type AssistantScheduleChange = {
 };
 
 export type AssistantTurn = {
+  voiceEnabled?: boolean;
   createdTaskId?: string | null;
   spoken: string;
   // DIVERGENCE: the web `PlanPayload.visual` requires appointments, tasks, overdue, next and rangeLabel;

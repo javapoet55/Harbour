@@ -147,6 +147,30 @@ describe('full authenticated API → real SQLite → engines → real provider a
     expect((await prisma.task.findUniqueOrThrow({ where: { id: work.id } })).status).toBe('IN_PROGRESS');
     expect(writes()).toEqual([]);
   });
+  it.each(['deleted', 'cancelled'])('skips a scheduled task %s before its first export', async (state) => {
+    await google();
+    const work = await task('Never exported', { startAt: at('14:00') });
+    await prisma.task.update({ where: { id: work.id }, data: state === 'deleted' ? { deletedAt: new Date() } : { status: 'CANCELLED' } });
+
+    await expect(pushTaskToExternal(userId, work.id)).resolves.toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(await prisma.calendarEvent.count({ where: { userId } })).toBe(0);
+  });
+
+  it('removes an exported task once and never recreates it on a deletion retry', async () => {
+    await google();
+    const work = await task('Previously exported', { startAt: at('14:00') });
+    await pushTaskToExternal(userId, work.id);
+    await prisma.task.update({ where: { id: work.id }, data: { deletedAt: new Date() } });
+
+    await expect(pushTaskToExternal(userId, work.id)).resolves.toEqual({ deleted: true });
+    await expect(pushTaskToExternal(userId, work.id)).resolves.toBeNull();
+    expect(writes().map(call => call.method)).toEqual(['POST', 'DELETE']);
+    expect(writes()[1].url).toContain('/events/owned-export-1');
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: work.id } })).toMatchObject({ externalEventId: null, calendarEventId: null });
+    expect(await prisma.calendarEvent.count({ where: { userId, deletedAt: null } })).toBe(0);
+  });
+
   it('protects the original export calendar when the default changes, and fails closed on ambiguous links', async () => {
     const original = await google('original'); const next = await google('new-default');
     const work = await task('Exported work', { startAt: at('14:00'), externalEventId: 'saved-id' });

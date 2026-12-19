@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useCoordinator } from '../../src/actions/coordinator';
@@ -25,6 +25,7 @@ import {
 } from '../../src/actions/contacts';
 import { ACTION_ERRORS, TaskActionError } from '../../src/actions/errors';
 import { taskAgentApi, type TaskAgentEnvelope, type TaskAgentRun } from '../../src/api/taskAgent';
+import { ExecuteEmailReview } from '../../src/components/ExecuteEmailReview';
 import { ActionContactDetailsSheet } from '../../src/components/ActionContactDetailsSheet';
 import { TaskSymbol } from '../../src/components/TaskSymbol';
 import { Text } from '../../src/components/Text';
@@ -32,7 +33,7 @@ import { withAlpha } from '../../src/components/SignInBackdrop';
 import { pickContact } from '../../src/features/moments/device';
 import { followUpApi } from '../../src/api/followUp';
 import { actionChannels, isValidRecipient, type TaskActionRecipient } from '../../src/lib/actionNeeded';
-import { contactSearchName } from '../../src/lib/taskActionDetector';
+import { contactSearchName, explicitTaskRecipient } from '../../src/lib/taskActionDetector';
 import { isBusinessAction } from '../../src/lib/taskAgent';
 import { isDone } from '../../src/lib/taskQuery';
 import type { TaskActionChannel } from '../../src/lib/taskAction';
@@ -77,7 +78,7 @@ export default function TaskAction() {
   const [checkFailed, setCheckFailed] = useState(false);
   const [businessFlow, setBusinessFlow] = useState(false);
   const [businessRun, setBusinessRun] = useState<TaskAgentRun | null>(null);
-  const [channel, setChannel] = useState<TaskActionChannel | null>(null);
+  const [channel, setChannel] = useState<TaskActionChannel | null>(startSelectedAction ? preferred : null);
   const [contacts, setContacts] = useState<ActionContact[]>([]);
   const [contact, setContact] = useState<ActionContact | null>(null);
   const [addresses, setAddresses] = useState<ActionAddress[]>([]);
@@ -85,6 +86,7 @@ export default function TaskAction() {
   const [busy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
+  const [emailReview,setEmailReview]=useState<{address:ActionAddress;person:ActionContact;taskId:string}|null>(null);
   const [enteringDetails, setEnteringDetails] = useState<TaskActionRecipient | null>(null);
   const started = useRef(false);
   // `businessDraft` and `businessFlow` are read by handlers that run before a re-render.
@@ -153,6 +155,15 @@ export default function TaskAction() {
     setContacts([]);
     setAddresses([]);
     try {
+      // Explicit destinations in the current title take precedence over stale saved contacts.
+      const explicit = explicitTaskRecipient(current.sourceTitle);
+      if (explicit) {
+        setFlow(false);
+        const typed = manualActionContact(explicit);
+        setContact(typed);
+        businessDraft.current = current.preparation?.draft ?? null;
+        return typed;
+      }
       // 6f079c0 (TaskActionView.swift:348-355): a saved preparation's draft goes into the composer, and a
       // preparation naming someone reachable is who to contact — no business search.
       if (current.preparation) {
@@ -243,6 +254,8 @@ export default function TaskAction() {
    */
   const resolve = (option: TaskActionChannel, known: ActionContact | null = contact) => {
     if (!currentAction() || !usableRef.current || busy || !known) return;
+    const status = currentAction()?.status;
+    if (status === 'completed' || status === 'executing') useCoordinator.getState().transitionTo(actionID, 'awaitingApproval');
     setChannel(option);
     setContacts([]);
     setAddresses([]);
@@ -257,7 +270,7 @@ export default function TaskAction() {
     setContact(value);
     setContacts([]);
     setError(null);
-    if (!businessFlowRef.current && !currentAction()?.manualRecipient) {
+    if (!businessFlowRef.current && value.id !== 'manual' && !currentAction()?.manualRecipient) {
       useCoordinator.getState().remember(value);
       useCoordinator.getState().update(actionID, (item) => ({ ...item, contactIdentifier: value.id }));
     }
@@ -269,7 +282,7 @@ export default function TaskAction() {
   };
 
   /** `prepare(_:)` (TaskActionView.swift:380-390). */
-  const prepare = async (address: ActionAddress, person: ActionContact | null = contact, option: TaskActionChannel | null = channel) => {
+  const prepare = async (address: ActionAddress, person: ActionContact | null = contact, option: TaskActionChannel | null = channel, nativeEmail = false) => {
     const current = currentAction();
     if (!usableRef.current || !option || !current || !person) return;
     setAddresses([]);
@@ -283,6 +296,7 @@ export default function TaskAction() {
       return;
     }
 
+    if(option==='email'&&!nativeEmail){setEmailReview({address,person,taskId:current.taskId});return;}
     const available = option === 'message' ? await canSendMessage() : await canSendEmail();
     if (!available) {
       setError(ACTION_ERRORS.unavailable);
@@ -292,13 +306,22 @@ export default function TaskAction() {
     if (!useCoordinator.getState().approveExecution(actionID)) return;
 
     // `Composer(… context: preparation's purpose or the action's, body: preparation's draft ?? businessDraft)` (:424).
-    const purpose = current.preparation?.purpose;
+    // Never reuse a saved draft for a different explicit address.
+    const explicit = explicitTaskRecipient(current.sourceTitle);
+    const matchingPreparation = !explicit || (option === 'email' && current.preparation?.email.toLowerCase() === address.value.toLowerCase());
+    const purpose = matchingPreparation ? current.preparation?.purpose : null;
     const context = purpose ? purpose : current.context;
-    const body = current.preparation?.draft ?? businessDraft.current;
+    const body = matchingPreparation ? current.preparation?.draft ?? businessDraft.current : null;
     const result =
       option === 'message'
         ? await composeMessage({ recipient: address.value, body: body ?? messageBody({ name: person.name, context }) })
         : await composeEmail(emailDraft({ recipient: address.value, name: person.name, context, body }));
+    // Expo MailComposer reports SENT on Android even when the user cancels. Keep the action
+    // unverified, just like opening Phone, and let the user record the outcome explicitly.
+    if (option === 'email' && Platform.OS === 'android' && result === 'submitted') {
+      setReceipt('Opened the email draft. NexDo can’t verify whether you sent it. Record the outcome when you’re done.');
+      return;
+    }
     finishCompose(result);
   };
 
@@ -440,7 +463,8 @@ export default function TaskAction() {
     // `.task` runs after the view is on screen, so this is deferred rather than run during the commit.
     const timer = setTimeout(() => {
       if (!mounted.current) return;
-      useCoordinator.getState().transitionTo(actionID, 'awaitingApproval');
+      const status = currentAction()?.status;
+      if (status !== 'completed' && status !== 'executing') useCoordinator.getState().transitionTo(actionID, 'awaitingApproval');
       void (async () => {
         // 6f079c0 (:325-327): the saved preparation is loaded and kept on the action before anything else.
         const current = useCoordinator.getState().actions.find((item) => item.id === actionID);
@@ -473,7 +497,7 @@ export default function TaskAction() {
           <Text style={[theme.typography.body, { color: theme.colors.ink }]}>Close</Text>
         </Pressable>
         <Text accessibilityRole="header" style={[styles.navTitle, styles.grow, { color: theme.colors.ink }]}>
-          Nexdo Action
+          NexDo Execute
         </Text>
       </View>
 
@@ -717,6 +741,7 @@ export default function TaskAction() {
         )}
       </ScrollView>
 
+      {emailReview?<ExecuteEmailReview taskId={emailReview.taskId} recipient={emailReview.address.value} recipientName={emailReview.person.name} onClose={()=>setEmailReview(null)} onNative={()=>{const target=emailReview;setEmailReview(null);void prepare(target.address,target.person,'email',true);}} onAccepted={()=>{if(useCoordinator.getState().approveExecution(actionID))useCoordinator.getState().transitionTo(actionID,'completed');setReceipt('Email provider accepted the email. Delivery is not verified.');}}/>:null}
       {enteringDetails ? (
         <ActionContactDetailsSheet initial={enteringDetails} onCancel={() => setEnteringDetails(null)} onSave={saveDetails} visible />
       ) : null}

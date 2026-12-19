@@ -111,6 +111,18 @@ export function resolveCreationDate(choice: TaskCreationDate, customYmd: string,
   return startOfDay(Date.UTC(year, month - 1, day, 12), timeZone) + sinceMidnight;
 }
 
+/** Keep a Tomorrow task in the selected calendar day even when late slots are occupied. */
+export function taskCreationStart(choice: TaskCreationDate, customYmd: string, zone: string, duration: number, tasks: Parameters<typeof spacedCreationStart>[2], now = Date.now()): number {
+  const proposed = resolveCreationDate(choice, customYmd, zone, now);
+  const start = spacedCreationStart(proposed, duration, tasks);
+  if (choice !== 'Tomorrow') return start;
+  const end = addDays(now, 2, zone);
+  if (start < end) return start;
+  const earlier = spacedCreationStart(addDays(now, 1, zone), duration, tasks);
+  if (earlier >= end) throw new Error('Tomorrow is fully booked. Choose another date or adjust your schedule.');
+  return earlier;
+}
+
 /** The `yyyy-mm-dd` of an instant in the account's zone, for the date input. */
 export function ymdInZone(at: number, timeZone: string): string {
   return dayKey(at, timeZone);

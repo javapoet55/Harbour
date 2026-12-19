@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DISTANT_FUTURE } from './task-query';
 import {
   folderResults, folderTasks, lifeReminderLabel, moveTask, movingId, orderedTasks, parseTaskDisplayOrders, reorderTasks,
-  DEFAULT_TASK_FILTERS, dateBucket, resolveCreationDate, sectionTitle, sortedIds, spacedCreationStart, taskRowIcon, taskSections, taskStats, taskSubtitle, validFolderName, weeklyProgress, type Folder, type TaskFilters,
+  DEFAULT_TASK_FILTERS, dateBucket, taskCreationStart, resolveCreationDate, sectionTitle, sortedIds, spacedCreationStart, taskRowIcon, taskSections, taskStats, taskSubtitle, validFolderName, weeklyProgress, type Folder, type TaskFilters,
 } from './task-list';
 
 const ZONE = 'Asia/Kolkata';
@@ -207,4 +207,16 @@ describe('tasks dashboard', () => {
     // Completed Tuesday; open this week: late (Mon), today x2, tomorrow. Next Monday and beyond are outside.
     expect(progress).toMatchObject({ completed: 1, total: 5, percent: 20, todayIndex: 2, days: [0, 1, 0, 0, 0, 0, 0] });
   });
+});
+
+it('creates in the Tomorrow bucket even when late-night spacing crosses midnight', () => {
+  const now = Date.parse('2026-12-14T07:46:00Z'); // Sunday night in Los Angeles
+  const tasks = [{ status: 'TODO', startAt: '2026-12-15T07:37:00Z', durationMin: 30 }];
+  const startAt = new Date(taskCreationStart('Tomorrow', '', 'America/Los_Angeles', 30, tasks, now)).toISOString();
+  expect(startAt.slice(0, 10)).toBe('2026-12-14');
+  expect(dateBucket({ startAt }, 'America/Los_Angeles', now)).toBe('tomorrow');
+});
+it('uses the account calendar date east of the date line', () => {
+  const now = Date.parse('2026-12-13T10:30:00Z'); // Monday in Kiritimati
+  expect(new Date(taskCreationStart('Tomorrow', '', 'Pacific/Kiritimati', 30, [], now))).toEqual(new Date('2026-12-14T10:30:00Z'));
 });

@@ -26,10 +26,10 @@ export function noticeOutcome(
   const mine = reminder.attempts.filter((a) => a.channel === channel && a.generation === reminder.generation);
   if (mine.some((a) => SENT.includes(a.status))) return 'sent';
   if (reminder.status === 'CANCELLED') return 'cancelled';
-  if (reminder.status === 'EXPIRED') return 'skipped';
+  if (reminder.status === 'EXPIRED' || channel === 'email') return 'skipped';
   if (mine.length && ['FAILED', 'DELIVERED'].includes(reminder.status)) return 'failed';
   if (reminder.fireAt > now) return 'scheduled';
-  // Due, not yet tried on this channel: email waits for the escalation delay after the pop-up.
+  // Due push notices are waiting for the scheduler; individual email delivery is disabled.
   if (['FAILED', 'DELIVERED'].includes(reminder.status)) return 'skipped';
   return mine.length ? 'failed' : 'sending';
 }
@@ -68,7 +68,7 @@ export async function reminderHistory(userId: string, now = new Date()): Promise
     const reminder = task.reminders.find((r) => r.fireAt.getTime() === task.reminderAt!.getTime()) ?? task.reminders[0] ?? null;
     const channels: ReminderHistoryItem['channels'] = [];
     if (task.notifyPush) channels.push({ channel: 'popup', outcome: noticeOutcome('push', reminder, now) });
-    if (task.notifyEmail) channels.push({ channel: 'email', outcome: noticeOutcome('email', reminder, now) });
+    if (reminder?.attempts.some(a => a.channel === 'email' && a.generation === reminder.generation)) channels.push({ channel: 'email', outcome: noticeOutcome('email', reminder, now) });
     if (task.notifyCall) channels.push({ channel: 'call', outcome: callOutcome(task.reminderCalls, task.reminderAt, now, done) });
     return {
       id: task.id, title: task.title, notes: task.notes, at: task.reminderAt!.toISOString(), done, status: task.status,
@@ -99,20 +99,20 @@ export async function updateReminder(userId: string, id: string, raw: unknown, n
   if (!parsed.success) throw new Error('INVALID_REMINDER');
   const input = parsed.data;
   const at = new Date(input.at);
-  if (!input.notifyPush && !input.notifyEmail && !input.notifyCall) throw new Error('REMINDER_NO_DELIVERY');
+  if (!input.notifyPush && !input.notifyCall) throw new Error('REMINDER_NO_DELIVERY');
   const task = await prisma.task.findFirst({ where: { id, userId, deletedAt: null, reminderAt: { not: null } } });
   if (!task) throw new Error('NOT_FOUND');
   const moved = at.getTime() !== task.reminderAt!.getTime();
   if (moved && at <= now) throw new Error('REMINDER_TIME_PASSED');
   if (input.notifyCall && (!task.notifyCall || moved)) await assertReminderCallsUsable(userId);
   const reopen = moved && task.status === 'COMPLETED';
-  const notices = input.notifyPush || input.notifyEmail;
-  const addedNotices = notices && !(task.notifyPush || task.notifyEmail) && at > now;
+  const notices = input.notifyPush;
+  const addedNotices = notices && !task.notifyPush && at > now;
 
   await prisma.$transaction(async (tx) => {
     await tx.task.update({ where: { id }, data: {
       title: input.title, notes: input.notes,
-      notifyPush: input.notifyPush, notifyEmail: input.notifyEmail, notifyCall: input.notifyCall,
+      notifyPush: input.notifyPush, notifyEmail: false, notifyCall: input.notifyCall,
       ...(moved ? { reminderAt: at, startAt: at, dueAt: at } : {}),
       ...(reopen ? { status: 'PLANNED', completedAt: null } : {}),
     } });
@@ -120,8 +120,8 @@ export async function updateReminder(userId: string, id: string, raw: unknown, n
     if (moved || addedNotices) {
       const key = `${id}:requested`;
       const existing = await tx.reminder.findUnique({ where: { idempotencyKey: key } });
-      if (existing) await tx.reminder.update({ where: { id: existing.id }, data: { fireAt: at, status: 'SCHEDULED', generation: { increment: 1 } } });
-      else await tx.reminder.create({ data: { userId, taskId: id, fireAt: at, offsetLabel: 'requested reminder', critical: task.critical, idempotencyKey: key, channelPlan: 'push,email' } });
+      if (existing) await tx.reminder.update({ where: { id: existing.id }, data: { fireAt: at, critical: task.critical, channelPlan: task.critical ? 'push,sms' : 'push', status: 'SCHEDULED', generation: { increment: 1 } } });
+      else await tx.reminder.create({ data: { userId, taskId: id, fireAt: at, offsetLabel: 'requested reminder', critical: task.critical, idempotencyKey: key, channelPlan: task.critical ? 'push,sms' : 'push' } });
     }
   });
   if (task.startAt || moved) await pushTaskToExternal(userId, id).catch(() => undefined);

@@ -1,5 +1,6 @@
 import { startOfDay } from './taskQuery';
 import type { TaskActionChannel } from './todayActionQueue';
+import type { TaskActionRecipient } from './actionNeeded';
 
 /**
  * `DeterministicTaskActionDetector` (ios/Sources/NexdoCore/TaskActionDetector.swift:4-77) —
@@ -74,12 +75,13 @@ function trimNameOrContext(value: string): string {
  * five words, at most 100 characters, and contains a letter.
  */
 export function detectTaskAction(title: string, now: number, timeZone: string): DetectedTaskAction | null {
-  const text = title.trim().replace(LEAD_IN, '');
+  const text = title.trim().replace(LEAD_IN, '').replace(/^send (?:an? )?email to\s+/i, 'email ');
   const match = VERB.exec(text);
   if (!match) return null;
 
   const verb = match[1].toLowerCase();
-  const tail = match[2];
+  const explicit = explicitDestination(text);
+  const tail = explicit ? `${explicit.recipient.name}${explicit.suffix}` : match[2];
   if (TAIL_STARTS_WITH_TIME.test(tail)) return null;
 
   const nameEnd = NAME_END.exec(tail);
@@ -111,6 +113,39 @@ export function detectTaskAction(title: string, now: number, timeZone: string): 
   }
 
   return { intent, contactName: name, preferredAction: channel, scheduledAt: parseTime(suffix, now, timeZone), context };
+}
+
+
+/** Only a single explicit destination in the recipient portion of a call/email task is trusted.
+ * Context (e.g. an order number), time, extensions and multiple destinations are not dialled.
+ */
+function explicitDestination(title: string): { recipient: TaskActionRecipient; suffix: string } | null {
+  const text = title.trim().replace(LEAD_IN, '').replace(/^send (?:an? )?email to\s+/i, 'email ');
+  const match = /^(call|email)\s+([\s\S]+)$/i.exec(text);
+  if (!match) return null;
+  const email = match[1].toLowerCase() === 'email';
+  const tail = match[2];
+  const end = /\s+(?:about\b|regarding\b|to\b|for\b|at\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b|today\b|tomorrow\b|tonight\b|on\b|this\b|next\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b)/i.exec(tail);
+  const destination = (end ? tail.slice(0, end.index) : tail).trim().replace(/[.,;]+$/, '');
+  const suffix = end ? tail.slice(end.index) : '';
+  const address = email
+    ? /(?:^|[\s(<])([A-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+)[)>]?$/i.exec(destination)
+    : /(?:^|\s|\()(\+?(?:\(\d{3}\)|\d)[\d ().-]*\d)\)?$/.exec(destination);
+  if (!address) return null;
+  const value = address[1];
+  const namePart = destination.slice(0, address.index).trim().replace(/[(:,\s-]+$/, '').replace(/\s+(?:at|with)(?:\s+(?:phone(?: number)?|number|email(?: address)?|address))?$/i, '').trim();
+  // Refuse multiple recipients/number fragments and malformed extensions instead of choosing one.
+  if (/[\d@]|\b(?:or|and|ext|extension)\b/i.test(namePart)) return null;
+  if (!email) {
+    const digits = value.replace(/\D/g, '');
+    if (value.startsWith('+') ? digits.length < 8 || digits.length > 15 : !(digits.length === 7 || digits.length === 10 || (digits.length === 11 && digits.startsWith('1')))) return null;
+  }
+  const name = namePart || (email ? 'there' : 'Phone number');
+  return { recipient: { name, phone: email ? '' : value, email: email ? value : '' }, suffix };
+}
+
+export function explicitTaskRecipient(title: string): TaskActionRecipient | null {
+  return explicitDestination(title)?.recipient ?? null;
 }
 
 /**

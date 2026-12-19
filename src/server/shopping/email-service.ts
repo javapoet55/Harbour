@@ -6,19 +6,20 @@ import {nextWeekly,oneTimeSendAt,scheduleInput,shoppingEmail} from './email-doma
 const WEEK_MS=7*86400000;
 const active=()=>process.env.SHOPPING_EMAIL_ENABLED==='true';
 async function owned(userId:string,listId:string){
- const list=await prisma.shoppingList.findFirst({where:{id:listId,userId},include:{items:{orderBy:{sortOrder:'asc'}}}});
+ const list=await prisma.shoppingList.findFirst({where:{id:listId,userId},include:{shoppingTrip:{select:{listId:true}},items:{orderBy:{sortOrder:'asc'}}}});
  if(!list)throw new MomentError('List not found.',404);return list;
 }
 export async function emailSchedule(userId:string,listId:string){
- await owned(userId,listId);
+ const list=await owned(userId,listId);
  const [schedule,account]=await Promise.all([
   prisma.shoppingEmailSchedule.findUnique({where:{listId},include:{runs:{orderBy:{dueAt:'desc'},take:10}}}),
   prisma.momentEmailAccount.findUnique({where:{userId},select:{email:true,status:true}}),
  ]);
- return {schedule,account,supportsOneTime:true,available:active()&&emailConfigured()};
+ return {schedule,account,supportsOneTime:true,available:!list.shoppingTrip&&active()&&emailConfigured()};
 }
 export async function saveEmailSchedule(userId:string,listId:string,raw:unknown,now=new Date()){
  const input=scheduleInput.parse(raw);const list=await owned(userId,listId);
+ if(list.shoppingTrip)throw new MomentError("Open Shopping List Agent to review and approve this trip’s message.",409);
  if(list.completedAt)throw new MomentError('Schedule email on your current shopping list.');
  if(!active()||!emailConfigured())throw new MomentError('Scheduled shopping email is not enabled on this server.',503);
  const account=await prisma.momentEmailAccount.findUnique({where:{userId}});

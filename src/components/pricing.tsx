@@ -65,7 +65,7 @@ const featureGroups: Array<{ name: string; features: Array<{ name: string; descr
     { name: 'Call, Message, Email, or Remind Later for contact tasks', description: ["Open a contact action from a task.", "Review the contact or snooze it for later."], free: false, pro: true, max: true },
     { name: 'Weekly progress, focus time, and completed-work reviews', description: ["Look back at your weekly progress.", "Review completed work and focus time."], free: false, pro: true, max: true },
     { name: 'Browser push reminders', description: ["Receive reminders in your browser.", "Requires notification permission."], free: true, pro: true, max: true },
-    { name: 'Email reminders', description: ["Receive task reminders by email.", "Keep upcoming work in view."], free: false, pro: true, max: true },
+    { name: 'Daily briefing email', description: ["Get one email at 6:00 AM in your local time.", "Review your tasks and calendar events for the day."], free: false, pro: true, max: true },
     { name: 'SMS reminders', description: ["Receive reminders by text message.", "Requires a configured phone number."], free: false, pro: false, max: true },
     { name: 'Morning and evening summaries', description: ["Review plans at the start of the day.", "Reflect on progress in the evening."], free: 'Limited', pro: true, max: true },
     { name: 'Notification delivery history', description: ["Review recorded notification attempts.", "Check delivery status and failures."], free: true, pro: true, max: true },

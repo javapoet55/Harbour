@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { NexdoLogo } from './nexdo-logo';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  CalendarDays, CalendarHeart, CircleCheck, Home, LogOut, Settings, ShoppingCart, Sparkles, Sun, Plus, X,
+  Headphones, CalendarDays, CalendarHeart, CircleCheck, Home, LogOut, Settings, ShoppingCart, Sparkles, Sun, Plus, X,
 } from 'lucide-react';
-import { VoiceDock } from './voice-dock';
+import { queueAssistantShortcut } from '@/lib/assistant-shortcut';
 import { cn } from '@/lib/utils';
 import { FocusSessionProvider, FocusSessionBanner } from './focus-session';
 import { OfflineBanner } from './offline-banner';
@@ -18,9 +18,12 @@ import { InstallPrompt } from './install-prompt';
 // hidden from the web menus for now. Their pages (/inbox, /waiting, /notifications, /billing, /planner,
 // /insights, /import-export) still exist and open by address.
 const DESKTOP = [
+  { href: '/voice', label: 'Ask NexDo', icon: Sparkles },
+  { href: '/listen', label: 'Listen', icon: Headphones },
   { href: '/', label: 'My Day', icon: Home },
   { href: '/tasks', label: 'Tasks', icon: CircleCheck },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { href: '/execution-center', label: 'AI Activity & Execution Center', icon: CircleCheck },
   { href: '/shopping', label: 'Shopping', icon: ShoppingCart },
   { href: '/moments', label: 'Moments', icon: CalendarHeart },
   { href: '/settings', label: 'Settings', icon: Settings },
@@ -29,7 +32,7 @@ const DESKTOP = [
 const MOBILE = [
   { href: '/', label: 'Today', icon: Sun },
   { href: '/tasks', label: 'Tasks', icon: CircleCheck },
-  { href: '/voice', label: 'Ask AI', icon: Sparkles },
+  { href: '/voice', label: 'Ask NexDo', icon: Sparkles },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];
 
@@ -45,6 +48,15 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const moreRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const open = (event: Event) => {
+      queueAssistantShortcut((event as CustomEvent).detail);
+      router.push('/voice');
+    };
+    window.addEventListener('harbor:open-assistant', open);
+    return () => window.removeEventListener('harbor:open-assistant', open);
+  }, [router]);
 
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -79,11 +91,7 @@ export function AppShell({
           <Image src="/nexdo-hero-tracked-qr.png" alt="QR code to download Nexdo" width={112} height={112} />
           <small>Scan with your phone camera</small>
         </a>
-        <button type="button" className="side-ai" onClick={() => window.dispatchEvent(new Event('harbor:open-assistant'))}>
-          <Sparkles className="size-5" aria-hidden />
-          <strong>Nexdo AI</strong>
-          <span>Your personal AI productivity copilot</span>
-        </button>
+
       </aside>
 
       <div className="flex min-w-0 flex-col">
@@ -92,14 +100,13 @@ export function AppShell({
           <div className="flex items-center gap-3">{['/', '/calendar', '/tasks'].includes(pathname) && <button type="button" className="mobile-add-button" aria-label="Add a task" onClick={() => window.dispatchEvent(new Event(pathname === '/calendar' ? 'harbor:calendar-add' : pathname === '/tasks' ? 'harbor:tasks-add' : 'harbor:quick-add'))}><Plus size={24} aria-hidden="true" /></button>}{process.env.NODE_ENV !== 'production' && <span className="mobile-temperature" aria-label="72 degrees Fahrenheit, static preview" title="Static preview temperature">72°</span>}<button className="mobile-avatar overflow-hidden" aria-label={`Open More for ${userName}`} onClick={() => moreRef.current?.showModal()}><Image src="/donext-profile-v2.png" alt="Profile photo" width={42} height={42} className="h-full w-full object-cover" /></button></div>
         </header>
         <main className="harbor-main min-w-0 flex-1 px-3 py-4 sm:px-4 md:px-8 md:py-5">{children}</main>
-        <VoiceDock />
         <FocusSessionBanner />
         <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-[var(--line)] bg-[color:var(--bg-elev)]/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-4px_18px_rgba(31,36,48,0.08)] backdrop-blur md:hidden" aria-label="Mobile">
           {MOBILE.map((item) => {
             const Icon = item.icon;
             const active = item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
-              <Link key={item.href} href={item.href} onClick={(event) => { if (item.href === '/voice') { event.preventDefault(); window.dispatchEvent(new Event('harbor:open-assistant')); } }} className={cn('flex min-h-12 min-w-14 flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-medium', active ? 'bg-[var(--brand-soft)] text-[var(--brand)]' : 'text-[var(--muted)]')}>
+              <Link key={item.href} href={item.href} className={cn('flex min-h-12 min-w-14 flex-col items-center justify-center gap-0.5 rounded-xl px-2 text-[11px] font-medium', active ? 'bg-[var(--brand-soft)] text-[var(--brand)]' : 'text-[var(--muted)]')}>
                 <Icon className="size-5" strokeWidth={active ? 2.5 : 2} aria-hidden />
                 {item.label}
               </Link>

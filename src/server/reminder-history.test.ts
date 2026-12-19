@@ -10,7 +10,9 @@ describe('noticeOutcome', () => {
   it('reads the current generation only', () => {
     expect(noticeOutcome('push', rem({ fireAt: later }), NOW)).toBe('scheduled');
     expect(noticeOutcome('push', rem({ status: 'QUEUED', attempts: [{ channel: 'push', status: 'SENT', generation: 1 }] }), NOW)).toBe('sent');
-    expect(noticeOutcome('email', rem({ status: 'QUEUED', attempts: [{ channel: 'push', status: 'SENT', generation: 1 }] }), NOW)).toBe('sending');
+    expect(noticeOutcome('email', rem({ status: 'QUEUED', attempts: [{ channel: 'push', status: 'SENT', generation: 1 }] }), NOW)).toBe('skipped');
+    expect(noticeOutcome('email', rem({ fireAt: later }), NOW)).toBe('skipped');
+    expect(noticeOutcome('email', rem({ attempts: [{ channel: 'email', status: 'SENT', generation: 1 }] }), NOW)).toBe('sent');
     expect(noticeOutcome('push', rem({ attempts: [{ channel: 'push', status: 'SENT', generation: 0 }] }), NOW)).toBe('sending');
     expect(noticeOutcome('push', rem({ status: 'FAILED', attempts: [{ channel: 'push', status: 'FAILED', generation: 1 }] }), NOW)).toBe('failed');
     expect(noticeOutcome('email', rem({ status: 'EXPIRED' }), NOW)).toBe('skipped');

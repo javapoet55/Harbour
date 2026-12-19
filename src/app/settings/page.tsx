@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Authed } from '@/components/authed';
 import type { PreferenceForm } from '@/lib/types';
 import { readCachedProfile, writeCachedProfile } from '@/lib/profile-cache';
-import { ChangePasswordCard, DeleteAccountCard, ReportBugCard } from '@/components/account-safety';
+import { ChangePasswordForm, DeleteAccountCard, ReportBugCard } from '@/components/account-safety';
 
 type Connection = { id: string; provider: string; accountEmail: string; calendarName: string; visible: boolean; writeEnabled: boolean; status: string; lastSyncedAt: string | null };
 
@@ -139,16 +139,17 @@ export default function SettingsPage() {
         </section>
         <section className="harbor-card p-4">
           <h2 className="font-semibold">Notifications</h2>
+          <p className="mt-2 text-sm text-[var(--muted)]">One daily email summarizes your tasks and calendar events at 6:00 AM in your profile time zone. Individual task reminders are not sent by email.</p>
           <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={nextAction.enabled} onChange={(e) => setNextAction({ ...nextAction, enabled: e.target.checked })} /><span><strong>Suggest my next action</strong><br />Show a quiet card on Today when a useful opening appears. No push alerts; respects work hours, quiet hours, and active focus.</span></label>
           <label className="mt-3 block text-sm">Protect my current focus<select className="harbor-input mt-1" value={nextAction.switchingThreshold} onChange={(e) => setNextAction({ ...nextAction, switchingThreshold: Number(e.target.value) })}><option value={5}>Flexible — allow meaningful improvements</option><option value={10}>Balanced — avoid small distractions</option><option value={25}>Strong — prefer continuing</option></select></label>
           <p className="mt-2 text-xs text-[var(--muted)]">Active timer state is stored only to protect your current focus. Timing history is learned only with Personalized predictions enabled.</p>
-          {(['pushEnabled', 'emailEnabled', 'smsEnabled', 'morningSummary', 'eveningSummary'] as const).map((key) => (
+          {(['pushEnabled', 'emailEnabled', 'smsEnabled', 'morningSummary'] as const).map((key) => (
             <label key={key} className="mt-2 flex items-center gap-2 text-sm">
               <input type="checkbox" checked={pref[key]} onChange={(e) => setPref({ ...pref, [key]: e.target.checked })} />
-              {key === 'morningSummary' ? 'Daily morning email · 6:00 a.m. local time' : key.replace(/([A-Z])/g, ' $1')}
+              {key === 'morningSummary' ? 'Daily morning email · 6:00 a.m. local time' : key === 'emailEnabled' ? 'Daily briefing emails' : key.replace(/([A-Z])/g, ' $1')}
             </label>
           ))}
-          <p className="mt-2 text-xs text-[var(--muted)]">The morning email contains today’s tasks, calendar events and conflicts and goes to your profile email at 6:00 a.m. in your profile time zone. Both Email Enabled and Daily Morning Email must be on.</p>
+          <p className="mt-2 text-xs text-[var(--muted)]">The morning email contains today’s tasks, calendar events and conflicts and goes to your profile email at 6:00 a.m. in your profile time zone. Both Daily briefing emails and Daily morning email must be on.</p>
           <label className="mt-3 block text-sm">SMS phone number (E.164)
             <input className="harbor-input mt-1" placeholder="+15551234567" value={pref.phoneNumber ?? ''} onChange={(e) => setPref({ ...pref, phoneNumber: e.target.value || null })} />
           </label>
@@ -180,10 +181,12 @@ export default function SettingsPage() {
           <h2 className="font-semibold">Security</h2>
           <p className="mt-2 text-sm text-[var(--muted)]">Signs you out of Nexdo on every browser and phone, including this one. Use it if you lost a device or signed in on a shared computer.</p>
           <button type="button" className="harbor-btn mt-3" onClick={() => void signOutEverywhere()}>Sign out everywhere</button>
+          <ChangePasswordForm />
         </section>
-        <ChangePasswordCard />
-        <ReportBugCard />
-        <DeleteAccountCard />
+        <div className="grid content-start gap-4">
+          <ReportBugCard />
+          <DeleteAccountCard />
+        </div>
       </div>
       <button type="button" className="harbor-btn harbor-btn-brand mt-4" onClick={() => void save()}>Save settings</button>
       {saved && <p className="mt-3 text-sm text-[var(--ok)]">{saved}</p>}

@@ -1,0 +1,84 @@
+name: Core task and calendar reliability
+on:
+  pull_request:
+    paths:
+      - 'src/server/calendar-*.ts'
+      - 'src/server/core-reliability*.ts'
+      - 'src/server/tasks.ts'
+      - 'src/server/execute-email/**'
+      - 'src/server/execution-center*.ts'
+      - 'src/server/shopping-agent/**'
+      - 'src/server/harbor.integration.test.ts'
+      - 'src/server/task-lifecycle.integration.test.ts'
+      - 'src/server/reminder*.ts'
+      - 'src/app/api/tasks/**'
+      - 'src/app/api/calendar/**'
+      - 'src/providers/calendar.ts'
+      - 'src/server/native-push*.ts'
+      - 'src/server/outlook-notes*.ts'
+      - 'src/providers/index.ts'
+      - 'src/app/api/native-push/**'
+      - 'src/app/api/notifications/**'
+      - 'src/app/api/reminder-calls/**'
+      - 'mobile/src/lib/nativePush*.ts'
+      - 'mobile/app/_layout.tsx'
+      - 'mobile/app.config.ts'
+      - 'prisma/**'
+      - '.github/workflows/core-reliability.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reliability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HARBOR_DATABASE_URL: postgresql://test:test@localhost:5432/test
+      OPENAI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: >
+          npm test -- --minWorkers=1 --maxWorkers=2
+          src/server/core-reliability.integration.test.ts
+          src/server/calendar-sync-auth.integration.test.ts
+          src/server/calendar-sync-batching.integration.test.ts
+          src/server/event-calendar-writeback.integration.test.ts
+          src/server/executive-readiness.integration.test.ts
+          src/server/harbor.integration.test.ts
+          src/server/task-lifecycle.integration.test.ts
+          src/server/reminder-escalation.integration.test.ts
+          src/app/api/tasks/route.test.ts
+          src/server/core-reliability-extra.integration.test.ts
+          src/app/api/calendar/events/[id]/route.test.ts
+          src/lib/calendar-events.test.ts
+          src/server/reminder-edit.test.ts
+          src/server/reminder-history.test.ts
+          src/server/execute-email/reliability.integration.test.ts
+          src/server/execute-email/service.test.ts
+          src/server/shopping-agent/service.test.ts
+          src/server/execution-center.test.ts
+          src/server/native-push.integration.test.ts
+          src/server/outlook-notes.integration.test.ts
+          src/server/reminder-calls.test.ts
+  mobile-notifications:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test -- --runInBand src/lib/nativePush.test.ts src/actions/notifications.test.ts src/lib/notificationPermission.test.ts

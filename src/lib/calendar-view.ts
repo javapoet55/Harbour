@@ -13,11 +13,11 @@ export function monthDays(day: string) {
 }
 export function shiftMonth(day: string, amount: number) { const d = parseYmd(day); return ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + amount, 1))); }
 export const localDay = (iso: string, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
-export type CalendarItem = { id: string; title: string; at: string; duration: number; kind: 'task' | 'event'; critical: boolean; overdue: boolean; deadline: boolean; deadlineOnly?: boolean; allDay?: boolean; task?: AgendaTask; endAt?: string; originalStart?: string };
+export type CalendarItem = { id: string; title: string; at: string; duration: number; kind: 'task' | 'event'; critical: boolean; overdue: boolean; deadline: boolean; deadlineOnly?: boolean; allDay?: boolean; task?: AgendaTask; endAt?: string; originalStart?: string; location?: string | null; notes?: string | null };
 export function itemsOnDay(data: AgendaPayload, day: string, today: string): CalendarItem[] {
   const start = startOfLocalDay(day, data.timeZone).getTime();
   const end = startOfLocalDay(shiftDay(day, 1), data.timeZone).getTime();
-  const events: CalendarItem[] = data.events.filter((e) => Date.parse(e.startAt) < end && Date.parse(e.endAt) > start).map((e) => ({ id: `event-${e.id}`, title: e.title, at: new Date(Math.max(start, Date.parse(e.startAt))).toISOString(), originalStart: e.startAt, endAt: e.endAt, duration: Math.max(0, Math.round((Math.min(end, Date.parse(e.endAt)) - Math.max(start, Date.parse(e.startAt))) / 60000)), kind: 'event', critical: false, overdue: false, deadline: false, allDay: e.allDay }));
+  const events: CalendarItem[] = data.events.filter((e) => Date.parse(e.startAt) < end && Date.parse(e.endAt) > start).map((e) => ({ id: `event-${e.id}`, title: e.title, at: new Date(Math.max(start, Date.parse(e.startAt))).toISOString(), originalStart: e.startAt, endAt: e.endAt, duration: Math.max(0, Math.round((Math.min(end, Date.parse(e.endAt)) - Math.max(start, Date.parse(e.startAt))) / 60000)), kind: 'event', critical: false, overdue: false, deadline: false, allDay: e.allDay, location: e.location, notes: e.notes }));
   const tasks: CalendarItem[] = [];
   for (const t of data.tasks) {
     if (['COMPLETED', 'CANCELLED'].includes(t.status)) continue;

@@ -1,3 +1,4 @@
+import { useNativePush } from '../src/lib/nativePush';
 import { focusManager, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -217,6 +218,7 @@ export function RootNavigator() {
 
   // The notification category, the foreground rule, and every tap or button response.
   useActionNotifications();
+  useNativePush(status === 'signedIn' ? profile?.id : undefined, profile?.preference?.pushEnabled);
 
   // Important Moments: `moments.activate(id)`, the foreground refresh and the notification route
   // (ios/App/RootView.swift:57-72).
@@ -247,6 +249,8 @@ export function RootNavigator() {
             the detent API — Material `BottomSheetBehavior` on Android — and needs no new dependency.
             Both draw their own bar, since a form sheet has no navigator header on Android.
           */}
+          <Stack.Screen name="execution-center" options={{ headerShown: true, title: 'AI Execution Center' }} />
+          <Stack.Screen name="listen" options={{ headerShown: true, title: "NexDo Listen" }} />
           <Stack.Screen name="attention" options={ATTENTION_SHEET_OPTIONS} />
           <Stack.Screen name="reschedule-all" options={SHEET_OPTIONS} />
           {/*

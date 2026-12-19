@@ -274,6 +274,8 @@ export default function NewCalendarEvent() {
               placeholderTextColor={theme.colors.placeholder}
               value={location}
               onChangeText={setLocation}
+              multiline
+              maxLength={200}
               onFocus={() => setFocused('location')}
               onBlur={() => setFocused(null)}
               style={[styles.input, styles.bodyInput, { color: theme.colors.ink, backgroundColor: inputFill }, field('location')]}

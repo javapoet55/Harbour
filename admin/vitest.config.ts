@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config';
 import path from 'node:path';
 
 export default defineConfig({
+  // Isolate admin tests from the parent web app's PostCSS plugins.
+  css: { postcss: { plugins: [] } },
   test: {
     environment: 'node',
     // Never read a developer's admin/.env: tests use a mocked backend only.

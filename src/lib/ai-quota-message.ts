@@ -1,5 +1,9 @@
 /** Labels and the 429 body for the daily AI quota; shared by the server quota and the error mapper. */
 export const AI_FEATURE_LABELS: Record<string, string> = {
+  listen_brief: 'AI Quick Briefs',
+  listen_profile: 'radio profile requests',
+  listen_insight: 'radio insights',
+  listen: 'Listen podcasts',
   assistant: 'Ask Nexdo questions',
   voice_tasks: 'voice task sessions',
   live_transcription: 'live voice transcriptions',
@@ -12,6 +16,7 @@ export const AI_FEATURE_LABELS: Record<string, string> = {
   greeting_wish: 'AI-written wishes',
   greeting_art: 'AI greeting card artwork',
   checkin_call: 'test check-in calls',
+  execute_email: 'AI email drafts',
   support_ticket: 'support ticket messages',
 };
 

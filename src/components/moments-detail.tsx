@@ -82,8 +82,9 @@ export function MomentDetailSheet({ momentID, moments, onEdit, onClose }: { mome
     setWishError('');
     const issue = wishIssue(body);
     if (issue) return setWishError(issue);
-    if (!draft) return;
-    const result = await moments.approve(draft.id, body.trim());
+    const result = draft
+      ? await moments.approve(draft.id, body.trim())
+      : await moments.approveManual(momentID, body.trim(), tone, context.trim());
     if (result.ok) {
       setEdited(null);
       setNotice('Wish approved. You can schedule it now.');
@@ -133,7 +134,7 @@ export function MomentDetailSheet({ momentID, moments, onEdit, onClose }: { mome
         : <div className="nx-form-card">
           <div>
             <label className="nx-label" htmlFor="mo-wish">WISH TEXT</label>
-            <textarea id="mo-wish" className="nx-field" rows={6} maxLength={WISH_LIMIT + 200} disabled={busy || !draft} placeholder={draft ? '' : 'Write a wish below to start.'}
+            <textarea id="mo-wish" className="nx-field" rows={6} maxLength={WISH_LIMIT} disabled={busy} placeholder="Write your wish here…"
               value={body} onChange={(event) => { setEdited(event.target.value); setWishError(''); }} />
             <p className={`mo-count ${body.trim().length > WISH_LIMIT ? 'is-over' : ''}`}>{body.trim().length}/{WISH_LIMIT}</p>
           </div>
@@ -157,7 +158,7 @@ export function MomentDetailSheet({ momentID, moments, onEdit, onClose }: { mome
         </div>}
       {!locked && <div className="mo-actions">
         <button type="button" className="nx-outline-button" disabled={busy} onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> {draft ? 'Write a new draft' : 'Write a wish'}</button>
-        <button type="button" className="nx-primary mo-approve" disabled={busy || !draft || approved || body.trim() === ''} onClick={() => void approve()}>{approved ? 'Approved' : busy ? 'Saving…' : 'Approve wish'}</button>
+        <button type="button" className="nx-primary mo-approve" disabled={busy || approved || body.trim() === ''} onClick={() => void approve()}>{approved ? 'Approved' : busy ? 'Saving…' : 'Approve wish'}</button>
       </div>}
       {wishError && <p role="alert" className="nx-sheet-error">{wishError}</p>}
 

@@ -9,6 +9,29 @@ const task = (id: string, values: Partial<ExecutiveTask> = {}): ExecutiveTask =>
 const event = (id: string, start: string, end: string, day = '2026-09-07') => ({ id, title: id, startAt: at(start, day), endAt: at(end, day) });
 const context = (values: Partial<ExecutiveContext> = {}): ExecutiveContext => ({ now: at('13:00'), tasks: [], events: [], timeZone: 'America/Los_Angeles', workStart: '09:00', workEnd: '17:00', workingDays: '1,2,3,4,5', bufferMinutes: 15, ...values });
 
+describe('Ask NexDo planning shortcuts', () => {
+  it('proposes morning time for unfinished work after a deadline query, pending review', () => {
+    expect(parseIntent('Which tasks have upcoming deadlines?').intent).toBe('LIST_DEADLINES');
+    const parsed = parseIntent('Help me plan time for my unfinished tasks.');
+    expect(parsed).toMatchObject({ intent: 'FIX_SCHEDULE', schedulePeriod: 'remaining', confirmationRequired: true });
+    const input = context({
+      now: at('09:00'),
+      tasks: [task('draft'), task('done', { status: 'COMPLETED' })],
+      events: [event('meeting', '09:00', '10:00')],
+    });
+    const { recommendation, plan } = buildExecutiveRecommendation(input, 'FIX_SCHEDULE', { period: parsed.schedulePeriod });
+    expect(recommendation.requiresApproval).toBe(true);
+    expect(plan.moves.map(move => move.taskId)).toEqual(['draft']);
+    expect(Date.parse(plan.moves[0].toStartAt)).toBeGreaterThanOrEqual(+at('10:15'));
+    expect(Date.parse(plan.moves[0].toStartAt)).toBeLessThan(+at('12:00'));
+  });
+
+  it('keeps other dates and task creation out of the shortcut', () => {
+    expect(parseIntent('Help me plan time for my unfinished tasks tomorrow.').intent).not.toBe('FIX_SCHEDULE');
+    expect(parseIntent('Remind me to plan time for my unfinished tasks.').intent).toBe('CREATE_TASK');
+  });
+});
+
 describe('current opening versus remaining day capacity', () => {
   const morning = () => context({ now: at('05:53'), tasks: [task('one', { startAt: at('09:00') }), task('two', { startAt: at('10:00') }), task('three', { startAt: at('11:00') })] });
   it('does not equate an early-morning zero opening with a full day', () => {

@@ -73,8 +73,8 @@ export function reminderTwiml(speech: { greeting: string; body: string }, gather
   const intro = opts.repeat ? say('Here it is again.') : `<Pause length="1"/>${say(speech.greeting)}`;
   return doc(`${intro}${say(speech.body)}<Gather numDigits="1" timeout="6" action="${xmlEscape(gatherUrl)}" method="POST">${say('Press 1 to hear it again, or press 2 to mark it done.')}</Gather>${say('Goodbye.')}<Hangup/>`);
 }
-/** An answering machine gets the reminder once, after the beep. */
-export const voicemailTwiml = (speech: { greeting: string; body: string }) => doc(`${say(speech.greeting)}${say(speech.body)}${say('Goodbye.')}<Hangup/>`);
+/** Never include account or task data on an unattended line. */
+export const voicemailTwiml = () => hangup();
 
 // ---------- Scheduler ----------
 
@@ -108,6 +108,7 @@ export async function runReminderCallTick(now = new Date(), dial: (id: string) =
 /** Claims a queued call and places it. Re-checks the task first, in case it was done, deleted or moved. */
 export async function dialReminderCall(callId: string) {
   const cfg = reminderCallsConfig();
+  if (!cfg.available) return { status: 'not_configured' as const };
   const claimed = await prisma.reminderCall.updateMany({ where: { id: callId, status: 'QUEUED' }, data: { status: 'DIALING' } });
   if (!claimed.count) return { status: 'not_claimed' as const };
   const call = await prisma.reminderCall.findUniqueOrThrow({ where: { id: callId }, include: { task: true } });
@@ -150,36 +151,58 @@ async function loadCall(callId: string, callSid?: string) {
 }
 type LoadedCall = NonNullable<Awaited<ReturnType<typeof loadCall>>>;
 const speechFor = (call: LoadedCall) => reminderSpeech({ name: call.user.name, title: call.task.title, notes: call.task.notes, at: call.fireAt, timeZone: call.user.timeZone });
-const gatherUrl = (callId: string) => `${reminderCallsConfig().appUrl}/api/reminder-calls/gather?callId=${encodeURIComponent(callId)}`;
+const gatherUrl = (callId: string, confirmed = false) => `${reminderCallsConfig().appUrl}/api/reminder-calls/gather?callId=${encodeURIComponent(callId)}${confirmed ? '&confirmed=1' : ''}`;
 
-/** The call was answered (after answering-machine detection). */
-export async function reminderCallTwiml(callId: string, params: Record<string, string>) {
-  const call = await loadCall(callId, params.CallSid);
-  if (!call || call.status !== 'DIALING') return hangup();
-  const sid = call.twilioCallSid ?? params.CallSid ?? null;
-  if (params.AnsweredBy && /^(machine|fax)/.test(params.AnsweredBy)) {
-    await prisma.reminderCall.update({ where: { id: callId }, data: { status: 'VOICEMAIL', error: params.AnsweredBy, twilioCallSid: sid, startedAt: new Date(), endedAt: new Date() } });
-    return params.AnsweredBy === 'fax' ? hangup() : voicemailTwiml(speechFor(call));
+// Re-check the current task and verified destination at every disclosure boundary.
+// The signed Twilio request alone says nothing about edits made since dialing.
+async function eligibleCall(id: string, params: Record<string, string>, status: 'DIALING' | 'IN_PROGRESS') {
+  if (!params.CallSid || !params.To || !reminderCallsConfig().available) return null;
+  const call = await loadCall(id, params.CallSid);
+  if (!call || call.status !== status || call.twilioCallSid !== params.CallSid) return null;
+  if (!call.task.notifyCall || call.task.deletedAt || ['COMPLETED','CANCELLED'].includes(call.task.status) ||
+      call.task.reminderAt?.getTime() !== call.fireAt.getTime()) return null;
+  if (await reminderCallPhone(call.userId) !== params.To) return null;
+  const active = await prisma.reminderCall.updateMany({
+    where: { id, userId: call.userId, status, twilioCallSid: params.CallSid,
+      task: { userId: call.userId, deletedAt: null, notifyCall: true, reminderAt: call.fireAt,
+        updatedAt: call.task.updatedAt, status: { notIn: ['CANCELLED', 'COMPLETED'] } } },
+    data: status === 'DIALING' ? { status: 'IN_PROGRESS', startedAt: new Date() } : { updatedAt: new Date() },
+  });
+  if (!active.count) {
+    await prisma.reminderCall.updateMany({ where: { id, status, twilioCallSid: params.CallSid },
+      data: { status: 'CANCELLED', error: 'task_changed', endedAt: new Date() } });
+    return null;
   }
-  await prisma.reminderCall.update({ where: { id: callId }, data: { status: 'IN_PROGRESS', startedAt: new Date(), twilioCallSid: sid } });
-  return reminderTwiml(speechFor(call), gatherUrl(callId));
+  return call;
 }
 
-/** A key press after the reminder: 1 hears it again, 2 marks the reminder done. */
-export async function reminderCallGather(callId: string, params: Record<string, string>) {
-  const call = await loadCall(callId, params.CallSid);
-  if (!call || call.status !== 'IN_PROGRESS') return hangup();
-  if (params.Digits === '1') return reminderTwiml(speechFor(call), gatherUrl(callId), { repeat: true });
-  if (params.Digits === '2') {
+export async function reminderCallTwiml(callId: string, params: Record<string, string>) {
+  if (params.AnsweredBy !== 'human') {
+    if (params.CallSid) await prisma.reminderCall.updateMany({
+      where: { id: callId, status: 'DIALING', twilioCallSid: params.CallSid },
+      data: { status: 'VOICEMAIL', endedAt: new Date() },
+    });
+    return voicemailTwiml();
+  }
+  const call = await eligibleCall(callId, params, 'DIALING');
+  if (!call) return hangup();
+  // Even a false human classification can only leave a generic prompt.
+  return doc(`<Gather input="dtmf" numDigits="1" timeout="8" action="${xmlEscape(gatherUrl(callId))}" method="POST">${say('This is NexDo. Press 1 to hear your reminder.')}</Gather><Hangup/>`);
+}
+
+export async function reminderCallGather(callId: string, params: Record<string, string>, confirmed = false) {
+  const call = await eligibleCall(callId, params, 'IN_PROGRESS');
+  if (!call) return hangup();
+  if (params.Digits === '1') return reminderTwiml(speechFor(call), gatherUrl(callId, true), { repeat: confirmed });
+  if (params.Digits === '2' && confirmed) {
     try {
-      await completeTask(call.userId, call.taskId, true);
+      await completeTask(call.userId, call.taskId, true, call.task.updatedAt);
       return doc(`${say('Done. I’ve marked it complete. Goodbye.')}<Hangup/>`);
-    } catch (error) {
-      log('warn', 'reminder_call.complete_failed', { error: error instanceof Error ? error.message : 'unknown' });
+    } catch {
       return doc(`${say('I couldn’t mark it done right now. You can do that in NexDo. Goodbye.')}<Hangup/>`);
     }
   }
-  return doc(`${say('Goodbye.')}<Hangup/>`);
+  return hangup();
 }
 
 /** Final status of the call. A missed or busy first call is tried once more a few minutes later. */

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlignLeft, ArrowRight, Calendar, ChevronDown, ChevronRight, Clock, Folder as FolderIcon, List, Mic, Minus, Plus } from 'lucide-react';
 import { scheduleFetch } from '@/lib/schedule-fetch';
-import { resolveCreationDate, spacedCreationStart, TASK_CREATION_DATES, ymdInZone, type Folder, type TaskCreationDate } from '@/lib/task-list';
+import { taskCreationStart, TASK_CREATION_DATES, ymdInZone, type Folder, type TaskCreationDate } from '@/lib/task-list';
 import { FolderSelect } from './folder-select';
 
 const COMMON_DURATIONS = [15, 30, 45, 60];
@@ -13,12 +13,13 @@ const COMMON_DURATIONS = [15, 30, 45, 60];
  * folder, a Today / Tomorrow / Select Date choice and a time estimate. The start is the chosen day at
  * the current clock time, moved to the first opening that leaves 15 minutes around existing tasks.
  */
-export function TaskCreateSheet({ timeZone, tasks, folders, initialFolderId = null, initialTitle = '', onClose, onCreated, onVoice }: {
+export function TaskCreateSheet({ timeZone, tasks, folders, initialFolderId = null, initialTitle = '', initialDate = 'Today', onClose, onCreated, onVoice }: {
   timeZone: string;
   tasks: { status: string; startAt?: string | null; durationMin: number }[];
   folders: Folder[];
   initialFolderId?: string | null;
   initialTitle?: string;
+  initialDate?: 'Today' | 'Tomorrow';
   onClose: () => void;
   onCreated: (title: string, scheduledAt: number) => void;
   onVoice?: () => void;
@@ -31,7 +32,7 @@ export function TaskCreateSheet({ timeZone, tasks, folders, initialFolderId = nu
   const [notes, setNotes] = useState('');
   const [notesOpen, setNotesOpen] = useState(false);
   const [folderId, setFolderId] = useState<string | null>(initialFolderId);
-  const [dateChoice, setDateChoice] = useState<TaskCreationDate>('Today');
+  const [dateChoice, setDateChoice] = useState<TaskCreationDate>(initialDate);
   const [customDate, setCustomDate] = useState(() => ymdInZone(Date.now(), timeZone));
   const [duration, setDuration] = useState(30);
   const [customEstimate, setCustomEstimate] = useState(false);
@@ -55,8 +56,8 @@ export function TaskCreateSheet({ timeZone, tasks, folders, initialFolderId = nu
     setError('');
     // One key per form, so a retry after a dropped response cannot create the task twice.
     idempotencyKey.current ||= crypto.randomUUID();
-    const scheduledAt = spacedCreationStart(resolveCreationDate(dateChoice, customDate, timeZone), duration, tasks);
     try {
+      const scheduledAt = taskCreationStart(dateChoice, customDate, timeZone, duration, tasks);
       const response = await scheduleFetch('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

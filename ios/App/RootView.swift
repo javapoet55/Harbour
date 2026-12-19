@@ -143,16 +143,17 @@ struct RootView: View {
 }
 
 private enum NexdoTab: String, CaseIterable, Identifiable {
-    case today, tasks, askAI, calendar
+    case today, tasks, askAI, calendar, listen
     var id: String { rawValue }
-    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar" } }
-    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar" } }
+    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar"; case .listen: "Listen" } }
+    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar"; case .listen: "headphones" } }
 }
 
 private struct NexdoTabShell: View {
     @Binding var selection: NexdoTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: AppModel
+    @State private var listen: ListenStore?
     @State private var showingAsk = false
     @State private var askPrompt = ""
     @State private var showingPomodoro = false
@@ -173,6 +174,10 @@ private struct NexdoTabShell: View {
                 case .tasks: TasksView()
                 case .askAI: TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
                 case .calendar: CalendarView()
+                case .listen:
+                    if let listen, listen.owner == model.profile?.id {
+                        ListenView(store: listen)
+                    } else { ProgressView() }
                 }
             }
             .id(selection)
@@ -191,13 +196,19 @@ private struct NexdoTabShell: View {
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selection)
             VStack(spacing: 0) {
+                if let listen, listen.owner == model.profile?.id {
+                    ListenMiniPlayer(player: listen.player) {
+                        selection = .listen
+                        listen.showPlayer = true
+                    }
+                }
                 FocusSessionStrip()
                 HStack(spacing: 4) {
                     ForEach(NexdoTab.allCases) { tab in
                         if tab == .askAI {
                             Button { showingWellness = true } label: {
                                 Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
-                                    .frame(width: 62, height: 58)
+                                    .frame(maxWidth: 54, maxHeight: 54)
                             }
                             .frame(maxWidth: .infinity)
                             .buttonStyle(.plain)
@@ -210,7 +221,7 @@ private struct NexdoTabShell: View {
                             VStack(spacing: 4) {
                                 Image(systemName: tab.icon)
                                     .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
-                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
+                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.7)
                             }
                             .foregroundStyle(activeTab == tab ? Color.nexdoIndigo : Color.nexdoSecondary)
                             .frame(maxWidth: .infinity, minHeight: 52)
@@ -232,6 +243,11 @@ private struct NexdoTabShell: View {
         }
         // On Tasks the tab bar stays at the bottom, under the keyboard, instead of riding up above it during a search.
         .ignoresSafeArea(.keyboard, edges: selection == .tasks ? .bottom : [])
+        .onChange(of: model.profile?.id, initial: true) { _, owner in
+            listen?.end()
+            listen = owner.map { ListenStore(api: model.momentAPI, owner: $0) }
+        }
+        .onDisappear { listen?.end() }
         .onAppear { openPomodoroNotification() }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {
@@ -677,7 +693,7 @@ private struct SignUpView: View {
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 28))
                         .overlay(RoundedRectangle(cornerRadius: 28).stroke(Color.nexdoIndigo.opacity(0.10), lineWidth: 1))
                         .shadow(color: .black.opacity(0.04), radius: 16, y: 6)
-                        Label("We protect your password and never store a readable copy.", systemImage: "lock.shield")
+                        Label(NewPasswordPolicy.issue(password) ?? NewPasswordPolicy.hint, systemImage: "lock.shield")
                             .font(.footnote).foregroundStyle(Color.nexdoSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let localError {
@@ -752,7 +768,7 @@ private struct SignUpView: View {
     }
     @State private var verification: PendingEmailVerification?
     private var canCreate: Bool {
-        !model.busy && !checkingSignup && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && email.contains("@") && !password.isEmpty && password.utf8.count <= 72 && password == confirmation
+        !model.busy && !checkingSignup && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && email.contains("@") && NewPasswordPolicy.accepts(password) && password == confirmation
     }
     private func closeSignUp() {
         dismiss()
@@ -826,13 +842,14 @@ struct PasswordResetView: View {
                             }
                         RevealablePasswordField(title: "New password", text: $password)
                         RevealablePasswordField(title: "Confirm new password", text: $confirmation)
+                        Text(NewPasswordPolicy.issue(password) ?? NewPasswordPolicy.hint).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 if let localError { Section { Text(localError).foregroundStyle(.red) } }
                 Section {
                     if codeSent {
                         Button(model.busy ? "Updating…" : "Update Password") { confirm() }
-                            .disabled(model.busy || code.count != 6 || password.isEmpty || password.utf8.count > 72)
+                            .disabled(model.busy || code.count != 6 || !NewPasswordPolicy.accepts(password))
                         Button("Send a new code") { requestCode() }.disabled(model.busy)
                     } else {
                         Button(model.busy ? "Sending…" : "Send Verification Code") { requestCode() }
@@ -1121,6 +1138,12 @@ extension Color {
     /// Readable foreground for actions on light and dark surfaces.
     static let nexdoActionForeground = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white : UIColor(red: 0.24, green: 0.16, blue: 0.94, alpha: 1) })
     static let nexdoIndigo = Color(red: 0.24, green: 0.16, blue: 0.94)
+    /// Branded foreground for text and icons on dark surfaces; leave gradient colors unchanged.
+    static let nexdoReadableIndigo = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 184.0 / 255, green: 173.0 / 255, blue: 1, alpha: 1)
+            : UIColor(red: 0.24, green: 0.16, blue: 0.94, alpha: 1)
+    })
     static let nexdoPurple = Color(red: 0.52, green: 0.08, blue: 0.96)
     static let nexdoMagenta = Color(red: 0.94, green: 0.08, blue: 0.78)
 }
@@ -1295,6 +1318,7 @@ private struct TodayView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.nexdoIndigo.opacity(0.12)))
 
+                        ExecutionCenterPanel(compact: true).id(model.profile?.id)
                         TodayQuickAccess(onPlanWeek: onPlanWeek) { showingWeeklySummary = true }
 
                         TodayIntelligenceCard(
@@ -1337,7 +1361,7 @@ private struct TodayView: View {
                         if range == .today {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
-                                    Label("Focus next", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoIndigo)
+                                    Label("Focus next", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                                     Spacer()
                                     Menu {
                                         Button("Other options") { showingDoNow = true }
@@ -1512,7 +1536,7 @@ struct TodayTopBar: View {
                 VStack(alignment: .leading, spacing: -2) {
                     HStack(spacing: 3) {
                         Text("Nexdo").font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(Color.nexdoInk)
-                        Image(systemName: "sparkles").font(.system(size: 17.28)).foregroundStyle(Color.nexdoIndigo)
+                        Image(systemName: "sparkles").font(.system(size: 17.28)).foregroundStyle(Color.nexdoReadableIndigo)
                     }
                     Text("GET MORE DONE WITH AI").font(.system(size: 8, weight: .bold)).tracking(0.35).foregroundStyle(Color.nexdoSecondary)
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -1619,7 +1643,7 @@ private struct TodayIntelligenceCard: View {
             if showsSummary {
             VStack(alignment: .leading, spacing: 12) {
                 Label(range == .today ? "Your day, in focus" : "Your next \(range.rawValue) days", systemImage: "sparkles")
-                    .font(.subheadline.bold()).foregroundStyle(Color.nexdoIndigo)
+                    .font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                 Text("\(commitmentCount) commitment\(commitmentCount == 1 ? "" : "s") \(range == .today ? "today" : "ahead")")
                     .font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(Color.nexdoInk)
                     .accessibilityHeading(.h2)
@@ -1743,7 +1767,7 @@ private struct TodayIntelligenceCard: View {
     }
     private var emptySchedule: some View {
         VStack(spacing: 9) {
-            Image(systemName: "calendar.badge.checkmark").font(.title2).foregroundStyle(Color.nexdoIndigo)
+            Image(systemName: "calendar.badge.checkmark").font(.title2).foregroundStyle(Color.nexdoReadableIndigo)
             Text(searching ? "No matching tasks" : "Your schedule is clear").font(.headline).foregroundStyle(Color.nexdoInk)
             Text(searching ? "Try different keywords or select a wider date range." : "Add a task or enjoy the open space.").font(.subheadline).foregroundStyle(Color.nexdoSecondary)
         }
@@ -1763,7 +1787,7 @@ private struct TodayScheduleRow: View {
                 .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoScheduleBlue)
                 .frame(width: 64, alignment: .leading).lineLimit(2).minimumScaleFactor(0.8)
             Image(systemName: item.task == nil ? "calendar" : "checkmark.square.fill")
-                .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoIndigo : Color.green)
+                .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoReadableIndigo : Color.green)
                 .frame(width: 28, height: 28)
                 .background((item.task == nil ? Color.nexdoIndigo : Color.green).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {

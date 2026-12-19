@@ -1,3 +1,4 @@
+import { useShoppingTripLink } from '../shopping/useShoppingTripLink';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -35,6 +36,7 @@ import { deviceEventNote, eventCalendarName, eventDateText, eventEditable, event
  */
 export function EventDetailsScreen({ id, fallbackTimeZone }: { id: string; fallbackTimeZone: string }) {
   const theme = useTheme();
+  const tripURL = useShoppingTripLink(id);
   const queryClient = useQueryClient();
   const owner = useSession((state) => state.profile?.id) ?? '';
   const cached = queryClient.getQueryData<{ event: CalendarEvent }>(queryKeys.calendar.event(owner, id))?.event;
@@ -230,6 +232,7 @@ export function EventDetailsScreen({ id, fallbackTimeZone }: { id: string; fallb
               <Text style={[styles.title2, { color: theme.colors.ink }, completed && styles.struck]} testID="event-details-title">
                 {event.title}
               </Text>
+              {tripURL ? <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(tripURL).catch(()=>Alert.alert("Could not open shopping list"))}>Review shopping list</Text> : null}
               {event.notes ? <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>{event.notes}</Text> : null}
             </View>
           </View>
@@ -252,7 +255,7 @@ export function EventDetailsScreen({ id, fallbackTimeZone }: { id: string; fallb
             {detail('End', eventDateText(event.endAt, zone, event.allDay), 'clock', 'event-details-end')}
             {detail('Time Zone', zone, 'mappin.and.ellipse', 'event-details-zone')}
             {detail('Calendar', calendarName, 'list.bullet', 'event-details-calendar')}
-            {event.location ? detail('Location', event.location, 'location', 'event-details-location') : null}
+            {detail('Location', event.location?.trim() || 'No location added', 'location', 'event-details-location')}
           </View>
         </View>
 

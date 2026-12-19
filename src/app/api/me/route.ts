@@ -14,6 +14,7 @@ async function healthHandlerGET() {
       id: user.id,
       name: user.name,
       photo: user.photo,
+      shoppingAgentEnabled: process.env.NEXDO_SHOPPING_AGENT_ENABLED === "true",
       email: user.email,
       timeZone: user.timeZone,
       preference: user.preference,

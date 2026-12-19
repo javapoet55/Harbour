@@ -34,8 +34,8 @@ actor LocalTaskActionScheduler: TaskActionNotificationScheduler {
         for notification in notifications {
             guard let action = actions.first(where: { $0.id == notification.actionId }) else { continue }
             let content = UNMutableNotificationContent()
-            content.title = "Time to contact \(action.contactName)"
-            content.body = "Choose Call, Message, Email, or remind me later."
+            content.title = action.preferredAction == .email ? "Review email for \(action.contactName)" : "Time to contact \(action.contactName)"
+            content.body = action.preferredAction == .email ? "Open NexDo to prepare or approve your email. Nothing is sent automatically." : "Choose Call, Message, Email, or remind me later."
             content.categoryIdentifier = Self.category
             content.sound = .default
             content.userInfo = ["actionID": action.id, "owner": owner]

@@ -81,11 +81,7 @@ describe('the notification category', () => {
 });
 
 /**
- * There is NO device-token registration to test, on either side.
- *
- * The Swift app never calls `registerForRemoteNotifications` and posts no token anywhere, and the
- * server's only push path is Web Push over VAPID (`src/app/api/push-subscriptions/route.ts`), which
- * takes a browser `PushSubscription`, not an APNs or FCM token. So this module registers nothing.
+ * Token registration belongs to lib/nativePush, separate from the local action scheduler.
  */
 it('exports no token-registration function', () => {
   const module = jest.requireActual('./notifications') as Record<string, unknown>;
@@ -266,4 +262,12 @@ describe('reminder scheduling log (dev only)', () => {
       (globalThis as { __DEV__?: boolean }).__DEV__ = dev;
     }
   });
+});
+
+it('email reminders request review rather than promise or perform a send', async () => {
+  const email=action({ preferredAction:'email',type:'email',contactName:'John',sourceTitle:'Email John tomorrow' });
+  await replaceScheduledNotifications({notifications:desiredNotifications([email],Date.now()),actions:[email],owner:'owner-1'});
+  expect(mocked.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({content:expect.objectContaining({
+    title:'Review email for John',body:'Open NexDo to prepare or approve your email. Nothing is sent automatically.',
+  })}));
 });

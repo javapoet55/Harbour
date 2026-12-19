@@ -228,8 +228,8 @@ describe('Nexdo event write-back to the connected calendar', () => {
     expect(mocks.remove).toHaveBeenCalledTimes(2);
   });
 
-  it('does not edit or delete imported events through the Nexdo event routes', async () => {
-    const connection = await connect();
+  it('does not edit or delete imported events on a read-only connection', async () => {
+    const connection = await connect({ writeEnabled: false });
     const imported = await prisma.calendarEvent.create({ data: { userId, connectionId: connection.id, source: 'google', externalId: 'theirs', syncKey: `${connection.id}:theirs`, title: 'Standup', startAt: new Date('2099-01-01T09:00:00Z'), endAt: new Date('2099-01-01T09:15:00Z') } });
     expect((await PATCH(new Request('https://nexdo.test', { method: 'PATCH', body: JSON.stringify({ title: 'x' }) }), params(imported.id))).status).toBe(404);
     expect((await DELETE(new Request('https://nexdo.test', { method: 'DELETE' }), params(imported.id))).status).toBe(404);
@@ -246,4 +246,16 @@ describe('Nexdo event write-back to the connected calendar', () => {
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({ source: 'harbor', pushedExternalId: 'google-1' });
   });
+});
+
+it.each(['google', 'microsoft'])('edits and removes a writable %s import using its original id', async provider => {
+  const connection = await connect();
+  await prisma.calendarConnection.update({ where: { id: connection.id }, data: { provider } });
+  const imported = await prisma.calendarEvent.create({ data: { userId, connectionId: connection.id, source: provider, externalId: 'original', syncKey: connection.id + ':original', title: 'Standup', startAt: new Date(event.startAt), endAt: new Date(event.endAt) } });
+  const ctx = params(imported.id);
+  expect((await (await GET(new Request('https://nexdo.test'), ctx)).json()).event.canWrite).toBe(true);
+  expect((await PATCH(new Request('https://nexdo.test', { method: 'PATCH', body: JSON.stringify({ title: 'New' }) }), ctx)).status).toBe(200);
+  expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'original', title: 'New', notes: undefined }));
+  expect((await DELETE(new Request('https://nexdo.test', { method: 'DELETE' }), ctx)).status).toBe(200);
+  expect(mocks.remove).toHaveBeenCalledWith('original');
 });

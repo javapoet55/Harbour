@@ -10,7 +10,7 @@ import { scheduleFetch } from '@/lib/schedule-fetch';
 import type { AgendaTask } from '@/lib/types';
 import { addDays, isDone, parseServerDate } from '@/lib/task-query';
 import {
-  DEFAULT_TASK_FILTERS, lifeReminderLabel, orderedTasks, parseTaskDisplayOrders, reorderTasks, spacedCreationStart, TASK_CHIPS, TASK_DISPLAY_ORDERS_KEY, TASK_SORTS, taskSections, taskStats, weeklyProgress,
+  DEFAULT_TASK_FILTERS, lifeReminderLabel, orderedTasks, parseTaskDisplayOrders, reorderTasks, taskCreationStart, TASK_CHIPS, TASK_DISPLAY_ORDERS_KEY, TASK_SORTS, taskSections, taskStats, weeklyProgress,
   type Folder, type TaskBucket, type TaskDisplayOrders, type TaskFilters, type TaskSort,
 } from '@/lib/task-list';
 import { TaskDetailSheet } from './today-board';
@@ -50,7 +50,7 @@ function badgeFor(task: Task): { label: string; tone: string; Icon: typeof Flag 
  * reminder, event, note) and the Pomodoro Focus Timer on the right. Tasks load once and are grouped and
  * filtered in the browser, so the counts always match the lists.
  */
-export function TasksScreen() {
+export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [timeZone, setTimeZone] = useState('');
   const [loading, setLoading] = useState(true);
@@ -78,7 +78,7 @@ export function TasksScreen() {
   const [creating, setCreating] = useState<{ folderId: string | null; title: string } | null>(null);
   const [quick, setQuick] = useState<'reminder' | 'event' | null>(null);
   const [noteSheet, setNoteSheet] = useState<{ note: Note | null } | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(initialTaskId ?? null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [popover, setPopover] = useState<'filters' | 'sort' | null>(null);
   const [quickText, setQuickText] = useState('');
@@ -281,6 +281,7 @@ export function TasksScreen() {
     if (!pomodoro.start(title)) { say(pomodoro.running ? 'A focus session is already running.' : 'The focus timer is still loading. Try again in a moment.'); return; }
     focusCard.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+  const creationDay = tab === 'tasks' && filters.chip === 'Tomorrow' && !filters.highPriority ? 'Tomorrow' : 'Today';
   async function quickAdd() {
     const title = quickText.trim();
     if (!title) { setCreating({ folderId: null, title: '' }); return; }
@@ -288,11 +289,11 @@ export function TasksScreen() {
     setAdding(true);
     setError('');
     try {
-      const startAt = spacedCreationStart(Date.now(), 30, tasks);
+      const startAt = taskCreationStart(creationDay, '', timeZone, 30, tasks);
       const response = await scheduleFetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, durationMin: 30, startAt: new Date(startAt).toISOString(), idempotencyKey: crypto.randomUUID() }) });
       if (!response.ok) throw new Error('Couldn’t add your task. Please try again.');
       setQuickText('');
-      say(`Added “${title}” for today at ${clockTime(startAt)}.`);
+      say(`Added “${title}” for ${weekdayShort(startAt)} at ${clockTime(startAt)}.`);
       await reload();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Couldn’t add your task.');
@@ -418,7 +419,7 @@ export function TasksScreen() {
           <button type="submit" className="tk-add-plus" aria-label={quickText.trim() ? 'Add this task' : 'Add a task with details'} disabled={adding || !timeZone}><Plus size={22} aria-hidden="true" /></button>
           <input value={quickText} onChange={(event) => setQuickText(event.target.value)} placeholder="Add a task…" aria-label="Add a task" maxLength={300} autoComplete="off" disabled={adding} />
           <button type="button" className="tk-add-more" aria-label="Add with date, folder and estimate" title="Add with details" disabled={!timeZone} onClick={() => { setCreating({ folderId: null, title: quickText.trim() }); setQuickText(''); }}><SlidersHorizontal size={19} aria-hidden="true" /></button>
-          <button type="button" className="tk-add-ai" aria-label="Ask Nexdo to add or plan this" title="Ask Nexdo" onClick={() => { const text = quickText.trim(); askNexdo(text ? `Add a task: ${text}` : undefined); setQuickText(''); }}><Sparkles size={22} aria-hidden="true" /></button>
+          <button type="button" className="tk-add-ai" aria-label="Ask Nexdo to add or plan this" title="Ask Nexdo" onClick={() => { const text = quickText.trim(); askNexdo(creationDay === 'Tomorrow' ? `Add a task for tomorrow${text ? `: ${text}` : ''}` : text ? `Add a task: ${text}` : undefined); setQuickText(''); }}><Sparkles size={22} aria-hidden="true" /></button>
         </form>
 
         {searchOpen && <label className="nx-search tk-search">
@@ -510,7 +511,7 @@ export function TasksScreen() {
       <div ref={focusCard}><FocusTimerCard pomodoro={pomodoro} timeZone={zone} /></div>
     </aside>
 
-    {creating && timeZone && <TaskCreateSheet timeZone={timeZone} tasks={tasks} folders={folders} initialFolderId={creating.folderId} initialTitle={creating.title}
+    {creating && timeZone && <TaskCreateSheet timeZone={timeZone} tasks={tasks} folders={folders} initialFolderId={creating.folderId} initialTitle={creating.title} initialDate={creationDay}
       onClose={() => setCreating(null)}
       onCreated={(title, scheduledAt) => { setCreating(null); say(`Added “${title}” for ${weekdayShort(scheduledAt)} at ${clockTime(scheduledAt)}.`); void reload(); }} />}
     {editingReminder && timeZone && <ReminderSheet key={editingReminder.id} timeZone={timeZone} reminder={editingReminder} onClose={() => setEditingReminder(null)}

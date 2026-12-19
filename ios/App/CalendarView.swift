@@ -655,6 +655,11 @@ struct CalendarView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(row.title).font(.body).fixedSize(horizontal: false, vertical: true)
                 Text(row.detail).font(.caption).foregroundStyle(Color.nexdoSecondary)
+                if let location = row.event?.location?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
+                    Label(location, systemImage: "mappin.and.ellipse")
+                        .font(.caption).foregroundStyle(Color.nexdoSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack { if completedOnly || row.event?.completedAt != nil { badge("Completed", color: .green) }; if late { badge("Overdue", color: .orange) }; if critical { badge("Critical", color: .red) }; if row.deadline { badge("Deadline", color: calendarAccent) } }
                 calendarRule.padding(.top, 10)
             }.padding(.top, 18).padding(.bottom, 4)
@@ -809,7 +814,9 @@ struct CalendarEventEditor: View {
                     }
                     Divider()
                     TaskEditorLabel(title: "LOCATION", icon: "mappin.and.ellipse")
-                    TextField("Add a location (optional)", text: $location).padding(15)
+                    TextField("Add a location (optional)", text: $location, axis: .vertical)
+                        .lineLimit(1...3).foregroundStyle(Color.nexdoInk).padding(15)
+                        .accessibilityLabel("Location")
                         .background(TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 15))
                     Divider()
                     TaskEditorLabel(title: "NOTES", icon: "text.alignleft")

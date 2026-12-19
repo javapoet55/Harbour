@@ -93,14 +93,15 @@ export async function updateTask(userId: string, id: string, data: Prisma.TaskUp
   });
 }
 
-export async function completeTask(userId: string, id: string, allowScheduleConflict = false) {
-  return (await completeTasks(userId, [id], allowScheduleConflict))[0];
+export async function completeTask(userId: string, id: string, allowScheduleConflict = false, expectedVersion?: Date) {
+  return (await completeTasks(userId, [id], allowScheduleConflict, expectedVersion))[0];
 }
 
-export async function completeTasks(userId: string, ids: string[], allowScheduleConflict = false) {
+export async function completeTasks(userId: string, ids: string[], allowScheduleConflict = false, expectedVersion?: Date) {
   const now = new Date();
   const snapshots = await prisma.task.findMany({ where: { userId, id: { in: ids }, deletedAt: null }, include: { recurrence: true } });
   if (snapshots.length !== ids.length) throw new Error('NOT_FOUND');
+  if (expectedVersion && snapshots.some(t => +t.updatedAt !== +expectedVersion)) throw new Error('TASK_CHANGED');
   const slots = snapshots.map(task => ({ id: task.id, start: task.status === 'COMPLETED' ? null : nextTaskStart(task, now), durationMin: task.durationMin }));
   requireNonoverlappingBatch(slots, allowScheduleConflict);
   await requireAvailableTaskBatch(userId, slots, allowScheduleConflict);
@@ -156,9 +157,9 @@ async function completeTaskInTransaction(tx: Prisma.TransactionClient, task: Com
       } });
       await classifyNewTask(tx, nextTask);
       if (!nextReminderAt) await scheduleDefaultReminders(userId, nextTask.id, nextTask.dueAt ?? nextStart, task.critical, tx);
-      if (nextReminderAt) await tx.reminder.create({ data: {
+      if (nextReminderAt && (task.notifyPush || task.critical)) await tx.reminder.create({ data: {
         userId, taskId: nextTask.id, fireAt: nextReminderAt, offsetLabel: 'requested reminder', critical: task.critical,
-        idempotencyKey: `${nextTask.id}:requested`, channelPlan: task.critical ? 'push,email,sms' : 'push,email',
+        idempotencyKey: `${nextTask.id}:requested`, channelPlan: task.critical ? 'push,sms' : 'push',
       } });
     }
 

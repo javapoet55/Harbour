@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Structured Ask Nexdo answers use the same readable layout on every screen. */
+.voice-response-summary { margin-bottom: 12px; color: #526681; font-size: 14px; line-height: 1.45; }
+.voice-sections { display: grid; gap: 10px; }
+.voice-section { overflow: hidden; border: 1px solid #dfe7ef; border-radius: 15px; background: #fff; }
+.voice-section h3 { padding: 10px 13px 8px; color: #1f4d82; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: #f2f7fd; }
+.voice-section ul { padding: 3px 13px 8px; }
+.voice-section li { position: relative; padding: 6px 0 6px 15px; color: #263750; font-size: 14px; line-height: 1.35; }
+.voice-section li::before { content: ''; position: absolute; left: 1px; top: 12px; width: 6px; height: 6px; border-radius: 999px; background: #3b78ba; }
+.voice-section li + li { border-top: 1px solid #eef1f4; }
+
 .mobile-temperature { display:grid; place-items:center; width:42px; height:42px; border-radius:50%; color:#fff; background:linear-gradient(145deg,#3d73ab,#244773); font-size:16px; font-weight:600; }
 .donext-more { width:min(440px,calc(100% - 24px)); max-height:85dvh; margin:auto; padding:24px; border:1px solid #d7e1ef; border-radius:24px; background:#fffdfa; color:#182a46; overflow:auto; }
 .donext-more::backdrop { background:#172d4966; backdrop-filter:blur(3px); }
@@ -272,14 +282,7 @@ input:focus-visible {
   .voice-sheet-open .voice-response-label { display: none; }
   .voice-question { margin: 0 0 14px auto; width: fit-content; max-width: 90%; padding: 12px 16px; border-radius: 17px 17px 4px 17px; background: #e1eeff; font-size: 15px; color: #132c4b; }
   .voice-sheet-open .voice-answer { padding: 15px; border-radius: 17px 17px 17px 4px; background: #eef0f3; color: #17233b; font-size: 15px; line-height: 1.5; margin-bottom: 12px; white-space: pre-wrap; }
-  .voice-response-summary { margin-bottom: 12px; color: #526681; font-size: 14px; line-height: 1.45; }
-  .voice-sections { display: grid; gap: 10px; }
-  .voice-section { overflow: hidden; border: 1px solid #dfe7ef; border-radius: 15px; background: #fff; }
-  .voice-section h3 { padding: 10px 13px 8px; color: #1f4d82; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: #f2f7fd; }
-  .voice-section ul { padding: 3px 13px 8px; }
-  .voice-section li { position: relative; padding: 6px 0 6px 15px; color: #263750; font-size: 14px; line-height: 1.35; }
-  .voice-section li::before { content: ''; position: absolute; left: 1px; top: 12px; width: 6px; height: 6px; border-radius: 999px; background: #3b78ba; }
-  .voice-section li + li { border-top: 1px solid #eef1f4; }
+
   .voice-attribution, .voice-error { display: none; }
   .voice-history { margin-bottom: 16px; }
   .voice-welcome { padding: 10px 0; color: #60718a; }
@@ -446,3 +449,14 @@ body { background:radial-gradient(ellipse at 0 0,#dff6ff,transparent 48%),radial
   .side-app { gap:8px; padding:12px 10px; } .side-app small { display:none; } .side-app img { width:96px; height:96px; }
 }
 @media (max-height:760px) { .side-ai { display:none; } .side-app img { width:88px; height:88px; } }
+
+.voice-suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 0 0; flex-shrink: 0; }
+.voice-suggestions button { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 9px 11px; border: 1px solid #ddd7fa; border-radius: 12px; background: #f6f3ff; color: #483393; font-size: 13px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+.voice-suggestions button svg { flex-shrink: 0; }
+.voice-suggestions button:hover { background: #ebe5ff; }
+.voice-suggestions button:disabled { opacity: .6; cursor: wait; }
+.voice-suggestions button:focus-visible { outline: 2px solid #6345dd; outline-offset: 2px; }
+@media (max-width: 767px) {
+  .harbor-voice-dock:not(.voice-sheet-open) .voice-suggestions { display: none; }
+  .voice-suggestions { grid-template-columns: 1fr; gap: 6px; padding-top: 8px; }
+}

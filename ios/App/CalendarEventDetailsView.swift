@@ -7,6 +7,7 @@ struct CalendarEventDetailsView: View {
     @State var event: CalendarEvent
     let fallbackTimeZone: String
     let onChange: () async -> Void
+    @State private var openedTrip = false
     @State private var busy = false
     @State private var editing = false
     @State private var deleting = false
@@ -19,6 +20,7 @@ struct CalendarEventDetailsView: View {
     private var path: String { "/api/calendar/events/\(event.id)" }
     private var editable: Bool { event.source == "harbor" && event.connectionId == nil }
     private var calendarName: String { event.isDeviceCalendarEvent ? "Apple Calendar" : event.source == "harbor" ? "NexDo" : (event.source ?? "Calendar").capitalized }
+    private var eventLocation: String { event.location?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
     private var status: String { event.completedAt != nil ? "Completed" : ((ServerDate.parse(event.endAt) ?? .distantFuture) < Date() ? "Past" : "Upcoming") }
 
     var body: some View {
@@ -36,6 +38,7 @@ struct CalendarEventDetailsView: View {
                                     Text(status).font(.caption.weight(.semibold)).foregroundStyle(.green)
                                         .padding(.horizontal, 10).padding(.vertical, 6).background(.green.opacity(0.08), in: Capsule())
                                 }
+                                if let url = AppEnvironment.shoppingTrip(event.id) { Link("Review shopping list", destination: url) }
                                 Text(event.title).font(.title2.bold()).strikethrough(event.completedAt != nil)
                                 if let notes = event.notes, !notes.isEmpty { Text(notes).font(.subheadline).foregroundStyle(Color.nexdoSecondary) }
                             }
@@ -58,7 +61,7 @@ struct CalendarEventDetailsView: View {
                             detail("End", value: dateText(event.endAt), icon: "clock")
                             detail("Time Zone", value: event.timeZone ?? fallbackTimeZone, icon: "mappin.and.ellipse")
                             detail("Calendar", value: calendarName, icon: "list.bullet")
-                            if let location = event.location, !location.isEmpty { detail("Location", value: location, icon: "location") }
+                            detail("Location", value: eventLocation.isEmpty ? "No location added" : eventLocation, icon: "location")
                         }
                     }.padding(20).eventCard()
                     VStack(alignment: .leading, spacing: 16) {
@@ -109,6 +112,10 @@ struct CalendarEventDetailsView: View {
             .alert("Event Details", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil; if deleted { dismiss() } } })) { Button("OK") { message = nil } } message: { Text(message ?? "") }
             .sheet(isPresented: $editing) { CalendarEventDetailsEditor(event: event) { body in try await update(body) } }
             .task {
+                if !openedTrip, let url = AppEnvironment.shoppingTrip(event.id) {
+                    openedTrip = true
+                    openURL(url)
+                }
                 guard !event.isDeviceCalendarEvent else { return }
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-event-details-preview") { return }
@@ -131,7 +138,7 @@ struct CalendarEventDetailsView: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: icon).frame(width: 22).foregroundStyle(Color.nexdoSecondary)
                 Text(label).foregroundStyle(Color.nexdoSecondary).frame(width: 76, alignment: .leading)
-                Text(value).frame(maxWidth: .infinity, alignment: .leading)
+                Text(value).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }.font(.subheadline).padding(.vertical, 16)
         }
     }

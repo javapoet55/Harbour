@@ -25,6 +25,8 @@ export type AgendaTask = {
 export type AgendaEvent = {
   id: string;
   title: string;
+  location?: string | null;
+  notes?: string | null;
   startAt: string;
   endAt: string;
   allDay?: boolean;

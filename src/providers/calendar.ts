@@ -8,7 +8,7 @@ import { zonedDateTime } from '@/lib/time';
 export type OAuthProvider = 'google' | 'microsoft';
 type TokenResponse = { access_token: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string };
 type GoogleEvent = { id?: string; summary?: string; description?: string; location?: string; status?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } };
-type MicrosoftEvent = { id?: string; subject?: string; bodyPreview?: string; isAllDay?: boolean; isCancelled?: boolean; '@removed'?: unknown; start?: { dateTime?: string }; end?: { dateTime?: string }; location?: { displayName?: string } };
+type MicrosoftEvent = { id?: string; subject?: string; body?: { contentType?: string; content?: string }; isOnlineMeeting?: boolean; onlineMeeting?: unknown; '@odata.etag'?: string; isAllDay?: boolean; isCancelled?: boolean; '@removed'?: unknown; start?: { dateTime?: string }; end?: { dateTime?: string }; location?: { displayName?: string } };
 
 // All clients use this backend flow. Primary calendars are owned by the user.
 export const GOOGLE_CALENDAR_SCOPES = [
@@ -257,10 +257,15 @@ function googleProvider(connection: CalendarConnection, token: string, fallbackT
       return { events, syncToken: nextSyncToken };
     },
     async upsert(event) {
-      const body = JSON.stringify({ summary: event.title, description: event.notes, location: event.location, start: { dateTime: event.startAt.toISOString() }, end: { dateTime: event.endAt.toISOString() } });
+      const body = JSON.stringify({ id: event.externalId ? undefined : event.creationKey, summary: event.title, description: event.notes, location: event.location, start: { dateTime: event.startAt.toISOString() }, end: { dateTime: event.endAt.toISOString() } });
       const result = event.externalId
         ? await api(`${base}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
-        : await api(base, token, { method: 'POST', body });
+        : await api(base, token, { method: 'POST', body }).catch(async (error) => {
+          if (error.status !== 409 || !event.creationKey) throw error;
+          const prior = await api(base + '/' + encodeURIComponent(event.creationKey), token) as GoogleEvent;
+          if (prior.status === 'cancelled' || prior.id !== event.creationKey) throw error;
+          return prior;
+        });
       return { externalId: (result as { id: string }).id };
     },
     async remove(id) { await api(`${base}/${encodeURIComponent(id)}`, token, { method: 'DELETE' }); },
@@ -276,11 +281,19 @@ function microsoftProvider(connection: CalendarConnection, token: string): Calen
       const events: CalendarWrite[] = [];
       let delta = syncToken || undefined;
       while (url) {
-        const page = await api(url, token, { headers: { Prefer: 'outlook.timezone="UTC"' } }) as { value?: MicrosoftEvent[]; '@odata.nextLink'?: string; '@odata.deltaLink'?: string };
+        const page = await api(url, token, { headers: { Prefer: 'outlook.timezone="UTC", outlook.body-content-type="text"' } }) as { value?: MicrosoftEvent[]; '@odata.nextLink'?: string; '@odata.deltaLink'?: string };
         for (const item of page.value || []) {
           const removed = Boolean(item['@removed']);
           const utc = (value?: string) => new Date(value ? (value.endsWith('Z') ? value : `${value}Z`) : from);
-          events.push({ externalId: item.id, title: item.subject || '(Untitled)', notes: item.bodyPreview || '', startAt: utc(item.start?.dateTime), endAt: utc(item.end?.dateTime), allDay: Boolean(item.isAllDay), location: item.location?.displayName || '', deleted: removed || item.isCancelled });
+          // Graph previews are lossy. Ignore tombstones and hydrate partial delta records.
+          let body = item.body;
+          if (item.id && !removed && !item.isCancelled && (typeof body?.content !== 'string' || body.contentType?.toLowerCase() === 'html')) {
+            const detail = await api(eventsBase + '/' + encodeURIComponent(item.id) + '?$select=body', token,
+              { headers: { Prefer: 'outlook.body-content-type="text"' } }) as MicrosoftEvent;
+            body = detail.body;
+          }
+          const notes = body?.contentType?.toLowerCase() === 'html' ? undefined : body?.content;
+          events.push({ externalId: item.id, title: item.subject || '(Untitled)', notes, startAt: utc(item.start?.dateTime), endAt: utc(item.end?.dateTime), allDay: Boolean(item.isAllDay), location: item.location?.displayName || '', deleted: removed || item.isCancelled });
         }
         url = page['@odata.nextLink'] || '';
         delta = page['@odata.deltaLink'] || delta;
@@ -288,9 +301,26 @@ function microsoftProvider(connection: CalendarConnection, token: string): Calen
       return { events, syncToken: delta };
     },
     async upsert(event) {
-      const body = JSON.stringify({ subject: event.title, body: { contentType: 'text', content: event.notes || '' }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: { displayName: event.location || '' } });
+      let notes = event.notes;
+      const headers: Record<string, string> = {};
+      if (event.externalId && notes !== undefined) {
+        if (notes === event.previousNotes) notes = undefined;
+        else {
+          // A plain-text editor cannot safely round-trip rich HTML or a Teams meeting blob.
+          const current = await api(eventsBase + '/' + encodeURIComponent(event.externalId) +
+            '?$select=body,isOnlineMeeting,onlineMeeting', token) as MicrosoftEvent;
+          if (current.body?.content === notes) notes = undefined;
+          else {
+            if (current.isOnlineMeeting || current.onlineMeeting || current.body?.contentType?.toLowerCase() !== 'text' ||
+                event.previousNotes === undefined || current.body.content !== event.previousNotes || !current['@odata.etag'])
+              throw new Error('OUTLOOK_NOTES_CONFLICT');
+            headers['If-Match'] = current['@odata.etag'];
+          }
+        }
+      }
+      const body = JSON.stringify({ transactionId: event.externalId ? undefined : event.creationKey, subject: event.title, body: notes === undefined ? undefined : { contentType: 'text', content: notes }, start: { dateTime: event.startAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, end: { dateTime: event.endAt.toISOString().replace(/Z$/, ''), timeZone: 'UTC' }, location: event.location === undefined ? undefined : { displayName: event.location } });
       const result = event.externalId
-        ? await api(`${eventsBase}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body })
+        ? await api(`${eventsBase}/${encodeURIComponent(event.externalId)}`, token, { method: 'PATCH', body, headers })
         : await api(eventsBase, token, { method: 'POST', body });
       return { externalId: (result as { id: string }).id };
     },

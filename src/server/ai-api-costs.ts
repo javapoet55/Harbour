@@ -1,5 +1,6 @@
 import { prisma } from './db';
 import { inc } from '@/lib/metrics';
+import { summarizeAiUsage } from '@/lib/ai-usage-summary';
 
 // Standard USD rates verified 2026-10-10 against the official model pages.
 // https://developers.openai.com/api/docs/models/gpt-5.4-mini
@@ -59,7 +60,7 @@ export function estimateApiCost(model: string | undefined, operation: string, us
   } catch { return null; }
 }
 
-export async function recordApiReceipt(path: string, init: RequestInit | undefined, response: Response | undefined, feature: string, userId?: string) {
+export async function recordApiReceipt(path: string, init: RequestInit | undefined, response: Response | undefined, feature: string, userId?: string, listenRequestId?: string) {
   const operation = apiCostOperation(path); if (!operation) return;
   try {
     let model: string | undefined; let characters: number | undefined; let standardTier = true;
@@ -71,7 +72,7 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
     } else if (init?.body instanceof FormData) {
       const value = init.body.get('model'); if (typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,79}$/.test(value)) model = value;
     }
-    let usage: ApiUsage = {};
+    let usage: ApiUsage = {}; let searches=0;
     const isSpeechStream = operation === 'Speech generation' && response?.headers.get('content-type')?.includes('text/event-stream');
     if (response?.ok && (isSpeechStream || response.headers.get('content-type')?.includes('application/json'))) {
       const reader = response.clone().body?.getReader();
@@ -86,14 +87,19 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
                 if (!line.startsWith('data:')) continue;
                 try { const event = JSON.parse(line.slice(5)); if (event.type === 'speech.audio.done' || event.type === 'audio.done') usage = numericUsage(event); } catch { /* Ignore non-JSON stream sentinels. */ }
               }
-            } else { const payload = JSON.parse(text); usage = numericUsage(payload); if (payload.service_tier && !['default', 'auto'].includes(payload.service_tier)) standardTier = false; }
+            } else { const payload = JSON.parse(text); usage = numericUsage(payload);
+              if(Array.isArray(payload.output)) searches=payload.output.filter((v:{type:string})=>v.type==='web_search_call').length;
+              if (payload.service_tier && !['default', 'auto'].includes(payload.service_tier)) standardTier = false; }
           } catch { /* Streaming/oversized responses retain unknown usage. */ }
         } catch { usage = {}; } finally { clearTimeout(timeout); void reader.cancel().catch(() => {}); }
       }
     }
+    // Speech completion output tokens are audio tokens when no separate modality count is supplied.
+    if (operation === 'Speech generation' && usage.audioOutput === undefined) usage.audioOutput = usage.outputTokens;
     usage.characters = characters;
     const estimate = response?.ok && standardTier ? estimateApiCost(model, operation, usage) : null;
-    await prisma.aiApiReceipt.create({ data: { operation, feature, userId, model, status: response?.status ?? 0, ...usage, ...estimate } });
+    await prisma.aiApiReceipt.create({ data: { operation, feature, userId, listenRequestId, model, status: response?.status ?? 0, ...usage, ...estimate } });
+    if (estimate) return estimate.costUsd + searches * .01;
   } catch { inc('ai_cost.write_failures'); }
 }
 
@@ -104,4 +110,16 @@ export async function apiCostReport(from: Date, to: Date) {
   const emails = new Map(users.map(u=>[u.id,u.email]));
   return groups.map(r => ({ user: r.userId ? emails.get(r.userId) ?? 'Deleted account' : 'System / anonymous', userId: r.userId, operation: r.operation, feature: r.feature, model: r.model ?? 'Unknown', requests: r._count._all, pricedRequests: r._count.costUsd,
     tokenRequests: r._count.inputTokens, costUsd: r._sum.costUsd, inputTokens: r._sum.inputTokens, outputTokens: r._sum.outputTokens }));
+}
+
+/** Only the authenticated owner's receipts, without user identifiers, prompts or pricing configuration. */
+export async function ownerAiUsage(userId: string, from: Date, now: Date) {
+  if (!userId) throw new Error('Owner required');
+  const rows = await prisma.aiApiReceipt.groupBy({
+    by: ['feature','operation','model','status'],
+    where: { userId, createdAt: { gte: from, lte: now } },
+    _count: { _all: true, costUsd: true },
+    _sum: { costUsd: true, inputTokens: true, outputTokens: true },
+  });
+  return summarizeAiUsage(rows, from, now);
 }

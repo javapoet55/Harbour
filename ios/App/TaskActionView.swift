@@ -1,5 +1,6 @@
 import SwiftUI
 import MessageUI
+import AuthenticationServices
 
 struct TaskActionCard: View {
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
@@ -9,9 +10,10 @@ struct TaskActionCard: View {
     @EnvironmentObject private var model: AppModel
     var body: some View {
         if let action = coordinator.action(for: task.id), !task.isDone, task.status != "CANCELLED" {
+            let canExecute = action.status != .completed && action.status != .executing
             Button { showing = true } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Nexdo Action", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoIndigo)
+                    Label("NexDo Execute", systemImage: "sparkles").font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                     Text("Contact \(action.contactName)").font(.headline).foregroundStyle(Color.nexdoInk)
                     Text("Call • Message • Email").font(.subheadline).foregroundStyle(Color.nexdoSecondary)
                     if action.status == .cancelled {
@@ -24,15 +26,19 @@ struct TaskActionCard: View {
                         Text("Set a schedule to receive an action reminder.").font(.caption).foregroundStyle(Color.nexdoSecondary)
                     }
                     if let notice = coordinator.notice { Text(notice).font(.caption).foregroundStyle(.orange) }
+                    Label(canExecute ? "Do it for me" : "Review outcome", systemImage: canExecute ? "sparkles" : "checkmark.circle")
+                        .font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.nexdoReadableIndigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.nexdoIndigo.opacity(0.18)))
             }
-            .buttonStyle(.plain).accessibilityLabel("Nexdo Action: contact \(action.contactName)")
+            .buttonStyle(.plain).accessibilityLabel("\(canExecute ? "Do it for me" : "Review outcome"): \(action.contactName)")
             .accessibilityIdentifier("taskAction.card")
             .sheet(isPresented: $showing) {
-                TaskActionView(actionID: action.id, preferred: action.preferredAction)
+                TaskActionView(actionID: action.id, preferred: action.preferredAction, startSelectedAction: canExecute && action.preferredAction != nil)
             }
         } else if task.isDone, let detection = DeterministicTaskActionDetector().detect(title: task.title) {
             Button("Follow-up preparation and outcome history") { showingHistory = true }
@@ -134,6 +140,8 @@ struct TaskActionView: View {
     @State private var receipt: String?
     @State private var confirmCall = false
     @State private var composer: Composer?
+    @State private var executeEmailTarget: ExecuteEmailTarget?
+    @State private var nativeEmailRequested = false
     private let resolver: any TaskActionContactResolver = AppleTaskActionContacts()
     private let emailService: any TaskActionEmailService = NativeTaskActionEmailService()
     private struct Composer: Identifiable {
@@ -250,9 +258,9 @@ struct TaskActionView: View {
                     }
                 }.padding(20)
             }
-            .navigationTitle("Nexdo Action").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("NexDo Execute").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { closeAction() } } }
-            .foregroundStyle(Color.nexdoInk).tint(Color.nexdoIndigo)
+            .foregroundStyle(Color.nexdoInk).tint(Color.nexdoReadableIndigo)
             .confirmationDialog("Call \(contact?.name ?? action?.contactName ?? "this contact")?", isPresented: $confirmCall, titleVisibility: .visible) {
                 Button("Call") { placeCall() }
                 Button("Cancel", role: .cancel) {}
@@ -269,6 +277,14 @@ struct TaskActionView: View {
                         .interactiveDismissDisabled()
                 }
             }
+        }
+        .sheet(item: $executeEmailTarget, onDismiss: {
+            if nativeEmailRequested { nativeEmailRequested = false; if let address = selectedAddress { prepare(address, nativeEmail: true) } }
+        }) { target in
+            ExecuteEmailReview(target: target, onNative: { nativeEmailRequested = true; executeEmailTarget = nil }, onAccepted: {
+                if coordinator.approveExecution(actionID) { coordinator.update(actionID) { $0.transition(to: .completed) } }
+                receipt = "Email provider accepted the email. Delivery is not verified."
+            })
         }
         .sheet(isPresented: $showingPreparation, onDismiss: { Task { await loadDestination() } }) {
             if let task, let action {
@@ -321,12 +337,16 @@ struct TaskActionView: View {
             await model.refreshTasks()
             // Closed while tasks were refreshing: leave the action on its schedule.
             guard usable, !Task.isCancelled else { return }
-            coordinator.update(actionID) { $0.transition(to: .awaitingApproval) }
+            if action?.status != .executing && action?.status != .completed {
+                coordinator.update(actionID) { $0.transition(to: .awaitingApproval) }
+            }
             if let action, let envelope = try? await model.loadFollowUp(action.taskId), let preparation = envelope.preparation {
                 coordinator.update(actionID) { $0.preparation = preparation }
             }
             await loadDestination()
-            if startSelectedAction, let preferred, !Task.isCancelled, contact != nil { resolve(preferred) }
+            if startSelectedAction, let preferred, !Task.isCancelled {
+                if contact != nil { resolve(preferred) } else { channel = preferred }
+            }
         }
     }
 
@@ -345,6 +365,11 @@ struct TaskActionView: View {
         guard let action, usable else { checking = false; return }
         checking = true; checkFailed = false; error = nil; contact = nil; businessDraft = nil; contacts = []; addresses = []
         defer { checking = false }
+        // An explicit destination in the current title takes precedence over an old saved contact.
+        if let recipient = DeterministicTaskActionDetector.explicitTaskRecipient(action.sourceTitle) {
+            businessFlow = false; contact = .manual(recipient); businessDraft = action.preparation?.draft
+            return
+        }
         if let preparation = action.preparation {
             businessDraft = preparation.draft
             if TaskActionRecipient.isValid(name: preparation.company, phone: preparation.phone, email: preparation.email) {
@@ -397,13 +422,16 @@ struct TaskActionView: View {
     /// only picks the address; the Contacts search it used to start when there was none could not be reached.
     private func resolve(_ option: TaskActionChannel) {
         guard usable, !busy else { return }
+        if action?.status == .completed || action?.status == .executing {
+            coordinator.update(actionID) { $0.transition(to: .awaitingApproval) }
+        }
         channel = option; contacts = []; addresses = []; error = nil; receipt = nil
         if let contact { choose(contact) }
     }
     private func choose(_ value: ActionContact) {
         guard usable else { return }
         contact = value; contacts = []; error = nil; selectedAddress = nil
-        if !businessFlow && action?.manualRecipient == nil {
+        if !businessFlow && value.id != "manual" && action?.manualRecipient == nil {
             coordinator.remember(value)
             coordinator.update(actionID) { $0.contactIdentifier = value.id }
         }
@@ -412,16 +440,25 @@ struct TaskActionView: View {
         if addresses.isEmpty { error = (channel == .email ? TaskActionServiceError.noEmail : .noPhone).localizedDescription }
         else if addresses.count == 1 { prepare(addresses[0]) }
     }
-    private func prepare(_ address: ActionContact.Address) {
+    private func prepare(_ address: ActionContact.Address, nativeEmail: Bool = false) {
         guard usable, let channel, let action, let contact else { return }
         selectedAddress = address; addresses = []
         if channel == .call { confirmCall = true; return }
+        if channel == .email && !nativeEmail {
+            executeEmailTarget = ExecuteEmailTarget(taskID: action.taskId, recipient: address.value, name: contact.name)
+            return
+        }
         guard channel == .message ? MFMessageComposeViewController.canSendText() : emailService.canCompose else {
             error = TaskActionServiceError.unavailable.localizedDescription; return
         }
         // Approval is to open an editable composer, never to send automatically.
         guard coordinator.approveExecution(actionID) else { return }
-        composer = Composer(channel: channel, recipient: address.value, name: contact.name, context: action.preparation?.purpose.isEmpty == false ? action.preparation?.purpose : action.context, body: action.preparation?.draft ?? businessDraft)
+        // If the title supplies a destination, do not reuse a draft prepared for a different address.
+        let explicit = DeterministicTaskActionDetector.explicitTaskRecipient(action.sourceTitle)
+        let matchingPreparation = explicit == nil || (channel == .email && action.preparation?.email.caseInsensitiveCompare(address.value) == .orderedSame)
+        let purpose = matchingPreparation ? action.preparation?.purpose : nil
+        let body = matchingPreparation ? (action.preparation?.draft ?? businessDraft) : nil
+        composer = Composer(channel: channel, recipient: address.value, name: contact.name, context: purpose?.isEmpty == false ? purpose : action.context, body: body)
     }
     private func placeCall() {
         guard usable, let address = selectedAddress else { return }
@@ -460,5 +497,201 @@ struct TaskActionView: View {
     private func closeAction() {
         if isRoutedAction { coordinator.route = nil }
         dismiss()
+    }
+}
+
+
+struct ExecuteEmailTarget: Identifiable {
+    let id = UUID()
+    let taskID: String
+    let recipient: String
+    let name: String
+}
+struct ExecuteEmailSnapshot: Decodable, Sendable {
+    struct Provider: Decodable, Sendable { let provider: String; let configured: Bool }
+    struct Account: Decodable, Sendable { let provider: String; let email: String; let connectionKey: String }
+    let enabled: Bool
+    let providers: [Provider]
+    let accounts: [Account]
+    let draft: ExecuteEmailDraft?
+}
+struct ExecuteEmailDraft: Decodable, Sendable {
+    let id: String
+    let revision: String
+    let recipient: String
+    let subject: String
+    let body: String
+    let status: String
+}
+private struct ExecuteEmailDraftResponse: Decodable, Sendable { let draft: ExecuteEmailDraft? }
+private struct ExecuteEmailSendResponse: Decodable, Sendable { let draft: ExecuteEmailDraft?; let message: String }
+private struct ExecuteEmailLink: Decodable, Sendable { let url: String }
+private struct ExecuteEmailOK: Decodable, Sendable { let ok: Bool }
+private struct ExecuteEmailGenerate: Encodable {
+    let operation = "generate"
+    struct Input: Encodable { let taskId: String; let recipient: String; let recipientName: String; let instructions: String }
+    let input: Input
+}
+private struct ExecuteEmailSend: Encodable {
+    let operation = "send"
+    struct Input: Encodable {
+        let taskId: String; let draftId: String; let revision: String; let provider: String; let connectionKey: String
+        let sender: String; let recipient: String; let subject: String; let body: String
+        let approved = true
+    }
+    let input: Input
+}
+@MainActor private final class ExecuteEmailOAuth: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+    var session: ASWebAuthenticationSession?
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+    }
+    func callback(_ url: URL) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "nexdo") { callback, _ in
+                guard let callback, callback.scheme == "nexdo", callback.host == "execute-email",
+                      let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems,
+                      items.first(where: { $0.name == "status" })?.value == "confirm",
+                      let ticket = items.first(where: { $0.name == "ticket" })?.value else {
+                    continuation.resume(throwing: APIError.server(400, "Email connection cancelled or expired.")); return
+                }
+                continuation.resume(returning: ticket)
+            }
+            self.session = session
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = true
+            if !session.start() { continuation.resume(throwing: APIError.invalidResponse); self.session = nil }
+        }
+    }
+}
+private struct ExecuteEmailReview: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var oauth = ExecuteEmailOAuth()
+    let target: ExecuteEmailTarget
+    let onNative: () -> Void
+    let onAccepted: () -> Void
+    @State private var snapshot: ExecuteEmailSnapshot?
+    @State private var draft: ExecuteEmailDraft?
+    @State private var selected: String?
+    @State private var instructions = ""
+    @State private var subject = ""
+    @State private var message = ""
+    @State private var notice = ""
+    @State private var busy = false
+    @State private var confirming = false
+    @State private var needsRefresh = false
+    private var editable: Bool { !needsRefresh && (draft.map { ["READY","FAILED"].contains($0.status) } ?? true) }
+    private var matches: Bool { draft?.recipient.caseInsensitiveCompare(target.recipient) == .orderedSame }
+    private var sender: ExecuteEmailSnapshot.Account? { snapshot?.accounts.first { $0.provider == selected } }
+    private var canSend: Bool { sender != nil && editable && matches && !subject.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && subject.count <= 160 && !message.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && message.count <= 10000 }
+    private func providerName(_ provider: String) -> String { provider == "gmail" ? "Gmail" : "Outlook" }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Recipient") { Text(target.recipient).textSelection(.enabled) }
+                if !notice.isEmpty { Text(notice).accessibilityIdentifier("executeEmail.notice") }
+                if busy { ProgressView() }
+                if let snapshot, snapshot.enabled {
+                    Section("Send from") {
+                        ForEach(snapshot.providers, id: \.provider) { provider in
+                            if let account = snapshot.accounts.first(where: { $0.provider == provider.provider }) {
+                                Button { selected = provider.provider } label: {
+                                    HStack { Text(account.email); Spacer(); if selected == provider.provider { Image(systemName: "checkmark.circle.fill") } }
+                                }
+                                Button("Disconnect \(providerName(provider.provider))", role: .destructive) {
+                                    run { let _: ExecuteEmailOK = try await model.executeEmailRequest(["operation":"disconnect","provider":provider.provider]); try await refresh() }
+                                }
+                            } else {
+                                Button("Connect \(providerName(provider.provider))") { connect(provider.provider) }.disabled(!provider.configured)
+                            }
+                        }
+                    }
+                    if editable {
+                        Section("AI draft") {
+                            TextField("Optional writing instructions", text: $instructions, axis: .vertical)
+                            Text("Generating shares task context and the selected recipient name with AI. No email is sent until you approve.").font(.footnote).foregroundStyle(.secondary)
+                            Button(draft == nil ? "Generate AI draft" : "Regenerate AI draft") { generate() }.disabled(instructions.count > 2000)
+                        }
+                    }
+                    if let draft {
+                        Section("Review") {
+                            Text(statusLabel(draft.status)).font(.footnote).foregroundStyle(.secondary)
+                            if !matches { Text("Draft recipient differs. Generate a new draft for this recipient.").foregroundStyle(.secondary) }
+                            TextField("Subject", text: $subject).disabled(!editable)
+                            TextEditor(text: $message).frame(minHeight: 200).disabled(!editable)
+                            Button("Approve & send") { confirming = true }.disabled(!canSend)
+                                .accessibilityIdentifier("executeEmail.approve")
+                        }
+                    }
+                } else if snapshot != nil { Text("Connected sending is not enabled on this server.").foregroundStyle(.secondary) }
+                Section {
+                    Button("Refresh status") { run { try await refresh() } }
+                    if needsRefresh { Text("Refresh status before another review or send.") }
+                    if snapshot != nil && draft == nil && !needsRefresh { Button("Use device mail app instead") { onNative() } }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("AI Email Execute").navigationBarTitleDisplayMode(.inline)
+            .tint(.nexdoReadableIndigo)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
+            .confirmationDialog("Approve and send email?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Send") { send() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("From: \(sender?.email ?? "")\nTo: \(target.recipient)\nSubject: \(subject)") }
+        }
+        .interactiveDismissDisabled(busy)
+        .task { run { try await refresh() } }
+    }
+    private func statusLabel(_ status: String) -> String {
+        switch status {
+        case "ACCEPTED": "Accepted by email provider. Delivery not verified."
+        case "SENDING", "UNCERTAIN": "Submission unverified. Check Sent mail before any retry."
+        case "FAILED": "Not submitted."
+        default: "Ready for review."
+        }
+    }
+    private func install(_ value: ExecuteEmailDraft?) { draft = value; subject = value?.subject ?? ""; message = value?.body ?? "" }
+    private func refresh() async throws {
+        let value = try await model.executeEmailSnapshot(target.taskID)
+        snapshot = value; install(value.draft); needsRefresh = false
+        if !value.accounts.contains(where: { $0.provider == selected }) { selected = value.accounts.first?.provider }
+    }
+    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true; notice = ""
+        Task { defer { busy = false }; do { try await work() } catch { notice = error.localizedDescription } }
+    }
+    private func connect(_ provider: String) {
+        run {
+            let link: ExecuteEmailLink = try await model.executeEmailRequest(["operation":"connect","provider":provider])
+            guard let url = URL(string: link.url) else { throw APIError.invalidResponse }
+            defer { oauth.session = nil }
+            let ticket = try await oauth.callback(url)
+            let _: ExecuteEmailOK = try await model.executeEmailRequest(["operation":"confirm","ticket":ticket])
+            try await refresh(); selected = provider
+        }
+    }
+    private func generate() {
+        run {
+            let request = ExecuteEmailGenerate(input: .init(taskId: target.taskID, recipient: target.recipient, recipientName: target.name, instructions: instructions))
+            let result: ExecuteEmailDraftResponse = try await model.executeEmailRequest(request)
+            install(result.draft)
+        }
+    }
+    private func send() {
+        guard canSend, let draft, let account = sender else { return }
+        let input = ExecuteEmailSend(input: .init(taskId: target.taskID, draftId: draft.id, revision: draft.revision, provider: account.provider, connectionKey: account.connectionKey, sender: account.email, recipient: draft.recipient, subject: subject, body: message))
+        run {
+            needsRefresh = true
+            do {
+                let result: ExecuteEmailSendResponse = try await model.executeEmailRequest(input)
+                install(result.draft); needsRefresh = false; notice = result.message
+                if result.draft?.status == "ACCEPTED" { onAccepted() }
+            } catch {
+                try? await refresh()
+                notice = "Send result unavailable. Check the latest status and Sent mail before reviewing another attempt."
+            }
+        }
     }
 }

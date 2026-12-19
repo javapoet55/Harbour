@@ -1,3 +1,4 @@
+import { allowUnscreenedMedia, mediaRefusal } from '@/server/ai-preflight';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { observedFetch } from '@/server/health/telemetry';
@@ -40,6 +41,7 @@ async function healthHandlerPOST(req: Request) {
   let user: Awaited<ReturnType<typeof requireUser>>;
   try {
     user = await requireUser();
+    if (!allowUnscreenedMedia) return mediaRefusal();
     const allowance = await voiceAllowanceResponse(user.id, user.timeZone);
     if (allowance) return allowance;
   } catch (err) { return jsonError(err); }

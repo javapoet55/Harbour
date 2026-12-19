@@ -1,4 +1,5 @@
 'use client';
+import { shoppingTripLink } from '@/lib/shopping-trip-link';
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { AlignLeft, CalendarDays, Clock, MapPin, Trash2 } from 'lucide-react';
@@ -8,7 +9,7 @@ import { instant, localParts, Sheet } from './quick-add-sheets';
 import './tasks-screen.css';
 import './tasks-dashboard.css';
 
-type Fallback = { title: string; startAt: string; endAt: string; allDay?: boolean };
+type Fallback = { title: string; startAt: string; endAt: string; allDay?: boolean; location?: string | null; notes?: string | null };
 
 async function problem(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null);
@@ -77,10 +78,11 @@ function EventEditSheet({ event, timeZone, onClose, onSaved }: { event: Calendar
 }
 
 /**
- * An appointment's details. Events made in Nexdo can be edited or deleted; imported events (Google,
- * Outlook) are shown as they are and are changed in their own calendar.
+ * The server reports whether the connected calendar accepts edits.
  */
 export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChanged }: { eventId: string; fallback: Fallback; timeZone: string; onClose: () => void; onChanged: (message: string) => void }) {
+  const tripURL = shoppingTripLink(eventId);
+  useEffect(()=>{ if(tripURL) location.assign(tripURL); },[tripURL]);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [event, setEvent] = useState<CalendarEventRecord | null>(null);
@@ -124,7 +126,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
 
   if (editing && event) return <EventEditSheet event={event} timeZone={timeZone} onClose={() => setEditing(false)} onSaved={(message) => onChanged(message || 'Event updated.')} />;
 
-  const shown = event ?? { ...fallback, notes: '', location: '' };
+  const shown = event ?? fallback;
   const startMs = Date.parse(shown.startAt);
   const endMs = Date.parse(shown.endAt);
   const editable = event !== null && isEditable(event);
@@ -141,13 +143,14 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
           <h3 style={{ fontSize: 20, fontWeight: 700, overflowWrap: 'anywhere' }}>{shown.title}</h3>
           <p><Clock size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{describe(startMs, timeZone)} – {describe(endMs, timeZone)}</p>
           <p className="nx-hint">{timeZone}{fallback.allDay ? ' · All-day / continuing appointment' : ''}</p>
-          {shown.location && <p><MapPin size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{shown.location}</p>}
+          <p style={{ overflowWrap: 'anywhere' }}><MapPin size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} /><span className="sr-only">Location: </span>{shown.location?.trim() || (!event && fallback.location === undefined ? 'Location unavailable' : 'No location added')}</p>
+          {tripURL && <a className="nx-outline-button" href={tripURL}>Review shopping list</a>}
           {shown.notes && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown.notes}</p>}
           {!event && !loadFailed && <p className="nx-hint" role="status">Loading details…</p>}
           {loadFailed && <p className="nx-hint">Showing what the calendar has. Details could not be loaded.</p>}
           {event && !editable && <p className="nx-hint">This appointment comes from a connected calendar. Edit it there.</p>}
         </div>
-        {confirming && <p role="alert" className="nx-sheet-error">Delete this event? It is also removed from a connected calendar it was sent to. This can’t be undone.</p>}
+        {confirming && <p role="alert" className="nx-sheet-error">Delete this event? This also removes it from its connected calendar, if any. This can’t be undone.</p>}
         {error && <p role="alert" className="nx-sheet-error">{error}</p>}
       </div>
       {editable && <footer className="nx-sheet-foot">

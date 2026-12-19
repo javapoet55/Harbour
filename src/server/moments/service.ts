@@ -1,3 +1,4 @@
+import { blockedInput, refusal } from '@/lib/prompt-policy';
 import { createHash } from 'node:crypto';
 import { measuredJob, recordEvent } from '@/server/health/telemetry';
 import { observedFetch } from '@/server/health/telemetry';
@@ -67,6 +68,7 @@ export async function generateDraft(userId:string,input:unknown) {
  const version=await prisma.wishDraft.count({where:{momentID:moment.id}})+1;
  let body=moment.type==='festival' ? `${p.festivalName||moment.title}! Wishing you and your family a joyful celebration filled with happiness and new beginnings!` : fallback(moment.firstName,moment.type,p.tone,version); let usedAI=false;
  if(p.aiConsent) {
+  if(blockedInput([p.personalContext,p.festivalName,moment.firstName,moment.title]))throw new MomentError(refusal,422);
   const ai=await aiWish({firstName:p.shared?undefined:moment.firstName,festivalName:moment.type==='festival'?(p.festivalName||moment.title):undefined,eventType:moment.type,tone:p.tone,personalContext:p.personalContext});
   if('text' in ai) { body=ai.text;usedAI=true; }
   // Deterministic, editable fallback. Only the reason is logged: never the prompt, reply, names or key.
@@ -99,7 +101,23 @@ async function aiWish(context:Record<string,string|undefined>):Promise<AIWish> {
  return {text};
 }
 export async function approveDraft(userId:string,input:unknown) {
- const p=z.object({id:z.string(),body:z.string().trim().min(1).max(500),approved:z.literal(true)}).parse(input);
+ const approval = z.object({body:z.string().trim().min(1).max(WISH_MAX),approved:z.literal(true)});
+ const p = z.union([
+   approval.extend({id:z.string()}),
+   approval.extend({momentID:z.string(),tone:toneSchema,personalContext:z.string().max(500).default('')}),
+ ]).parse(input);
+ if ('momentID' in p) {
+   return prisma.$transaction(async tx => {
+     const moment = await tx.importantMoment.findFirst({where:{id:p.momentID,userId,enabled:true}});
+     if (!moment) throw new MomentError('Moment not found.',404);
+     const existing = await tx.wishDraft.findFirst({where:{momentID:moment.id},orderBy:{createdAt:'desc'}});
+     if (existing) {
+       if (existing.status === 'READY' && existing.body === p.body) return existing;
+       throw new MomentError('This wish changed. Reopen the moment to review it.',409);
+     }
+     return tx.wishDraft.create({data:{momentID:moment.id,body:p.body,tone:p.tone,personalContext:p.personalContext,status:'READY'}});
+   }, { isolationLevel: 'Serializable' });
+ }
  const draft=await prisma.wishDraft.findFirst({where:{id:p.id,moment:{userId}}}); if(!draft) throw new MomentError('Draft not found.',404);
  if(await prisma.deliveryPlan.count({where:{draftID:p.id,status:{in:['SCHEDULED','SENDING','AWAITING_CONFIRMATION']}}})) throw new MomentError('Cancel the active delivery before editing the message.',409);
  return prisma.wishDraft.update({where:{id:p.id},data:{body:p.body,status:'READY'}});

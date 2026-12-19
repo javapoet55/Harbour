@@ -1,13 +1,17 @@
+import Foundation
 import SwiftUI
 
 struct TaskDetailsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let task: NexdoTask
     enum InitialSection { case notes, schedule }
     private let initialSection: InitialSection?
+    @State private var openedTrip = false
     @State private var draft: TaskDraft
     @State private var original: TaskDraft
     @State private var newStep = ""
@@ -29,6 +33,7 @@ struct TaskDetailsView: View {
     private var zone: TimeZone { TimeZone(identifier: model.profile?.timeZone ?? task.timeZone ?? TimeZone.current.identifier) ?? .current }
     private var blocked: Bool { working || model.busy }
     private var dirty: Bool { draft != original || !newStep.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var headerTitle: String { draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentTask.title : draft.title }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,6 +41,7 @@ struct TaskDetailsView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
+                        if let url = AppEnvironment.shoppingTrip(task.id) { Link("Review shopping list", destination: url) }
                         TaskAgentCard(taskID: task.id, focusedField: $focus) { hasBusinessResearch = $0 }
                         if !hasBusinessResearch {
                             TaskActionCard(task: currentTask)
@@ -78,6 +84,10 @@ struct TaskDetailsView: View {
                     .disabled(blocked)
                 }
                 .onAppear {
+                    if !openedTrip, let url = AppEnvironment.shoppingTrip(task.id) {
+                        openedTrip = true
+                        openURL(url)
+                    }
                     if let initialSection {
                         showMoreDetails = true
                         if initialSection == .notes { focus = .notes; proxy.scrollTo(Field.notes, anchor: .center) }
@@ -114,6 +124,11 @@ struct TaskDetailsView: View {
         } message: { Text(message ?? "") }
     }
 
+    // Brand indigo is too dark on the sheet's dark-mode surfaces. Keep the original light appearance.
+    private var headerAccent: Color {
+        colorScheme == .dark ? Color(red: 184.0 / 255, green: 173.0 / 255, blue: 1) : .nexdoIndigo
+    }
+
     @ViewBuilder private var header: some View {
         if hasBusinessResearch {
             HStack {
@@ -124,35 +139,78 @@ struct TaskDetailsView: View {
                 Spacer()
                 Button(action: closeTaskDetails) {
                     Image(systemName: "xmark").font(.title3).frame(width: 42, height: 42)
+                        .foregroundStyle(colorScheme == .dark ? headerAccent : Color.nexdoInk)
                 }
-                    .background(Color.nexdoIndigo.opacity(0.04), in: Circle()).overlay(Circle().stroke(Color.nexdoIndigo.opacity(0.12)))
+                    .background(headerAccent.opacity(colorScheme == .dark ? 0.12 : 0.04), in: Circle()).overlay(Circle().stroke(headerAccent.opacity(colorScheme == .dark ? 0.25 : 0.12)))
                     .accessibilityLabel("Close task details")
             }.buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 14).disabled(blocked)
         } else {
+        let title = headerTitle
+        let links = TaskTitleLink.detect(in: title)
         HStack {
             VStack(alignment: .leading, spacing: 5) {
-                Text("TASK DETAILS").font(.caption.weight(.bold)).tracking(1.7).foregroundStyle(Color.nexdoIndigo)
+                Text("TASK DETAILS").font(.caption.weight(.bold)).tracking(1.7).foregroundStyle(headerAccent)
                 if let lifeReminderLabel = currentTask.lifeReminderLabel {
                     Label(lifeReminderLabel, systemImage: "sparkles")
                         .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoMagenta)
                         .accessibilityLabel("Smart reminder: \(lifeReminderLabel)")
                 }
-                Text(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? currentTask.title : draft.title)
+                Text(TaskTitleLink.attributedTitle(title, links: links))
                     .font(.title3.weight(.semibold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                    .disabled(blocked)
+                titleLinkActions(links)
             }
             Spacer()
             Button { closeTaskDetails() } label: {
                 Image(systemName: "xmark").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.nexdoIndigo).frame(width: 44, height: 44)
-                    .background(Color.nexdoIndigo.opacity(0.09), in: Circle())
+                    .foregroundStyle(headerAccent).frame(width: 44, height: 44)
+                    .background(headerAccent.opacity(colorScheme == .dark ? 0.12 : 0.09), in: Circle())
             }.buttonStyle(.plain).accessibilityLabel("Close task details").disabled(blocked)
         }.padding(.horizontal, 20).padding(.vertical, 18)
             .overlay(alignment: .bottom) { Divider().overlay(Color.nexdoIndigo.opacity(0.10)) }
     }
 
+    }
+
+    // The two-line title may hide a number or URL; always offer the full destination.
+    @ViewBuilder private func titleLinkActions(_ links: [TaskTitleLink]) -> some View {
+        if let first = links.first {
+            let allPhones = links.allSatisfy { $0.isPhone }
+            let allWeb = links.allSatisfy { !$0.isPhone }
+            if links.count == 1 {
+                Link(destination: first.url) {
+                    Label(first.isPhone ? "Call number" : "Open link", systemImage: first.isPhone ? "phone" : "arrow.up.right.square")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint(first.displayDestination)
+                .foregroundStyle(Color(uiColor: .link))
+                .disabled(blocked)
+            } else {
+                Menu {
+                    ForEach(links, id: \.range.lowerBound) { link in
+                        Button {
+                            openURL(link.url)
+                        } label: {
+                            Label(link.isPhone ? "Call \(link.displayDestination)" : link.displayDestination,
+                                  systemImage: link.isPhone ? "phone" : "arrow.up.right.square")
+                        }
+                    }
+                } label: {
+                    Label(allPhones ? "Call numbers" : allWeb ? "Open links" : "Call or open link",
+                          systemImage: allPhones ? "phone" : "arrow.up.right.square")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(Color(uiColor: .link))
+                .disabled(blocked)
+            }
+        }
     }
 
     private var actions: some View {
@@ -195,6 +253,7 @@ struct TaskDetailsView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Task").font(.caption).foregroundStyle(Color.nexdoSecondary)
                         TextField("Task", text: $draft.title).focused($focus, equals: .title).submitLabel(.done).onSubmit { focus = nil }.modifier(DetailInput()).accessibilityLabel("Task title")
+                        titleLinkActions(TaskTitleLink.detect(in: headerTitle))
                     }
                 }
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
@@ -399,6 +458,61 @@ struct TaskDetailsView: View {
     private func menuLabel(_ title: String) -> some View {
         HStack { Text(title); Spacer(minLength: 8); Image(systemName: "chevron.down").font(.caption) }
             .modifier(DetailInput())
+    }
+}
+
+/// Detect links in the original title rather than its truncated on-screen representation.
+private struct TaskTitleLink {
+    let range: Range<String.Index>
+    let url: URL
+
+    var isPhone: Bool { url.scheme?.lowercased() == "tel" }
+    var displayDestination: String { isPhone ? String(url.absoluteString.dropFirst(4)) : url.absoluteString }
+
+    static func detect(in title: String) -> [TaskTitleLink] {
+        let types = NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue
+        guard let detector = try? NSDataDetector(types: types) else { return [] }
+        return detector.matches(in: title, range: NSRange(title.startIndex..<title.endIndex, in: title)).compactMap { match in
+            guard let range = Range(match.range, in: title) else { return nil }
+            if match.resultType == .phoneNumber || match.url?.scheme?.lowercased() == "tel" {
+                let raw = String(title[range])
+                let suffix = String(title[range.upperBound...])
+                // Never silently strip extensions or dial a partial number.
+                guard suffix.range(of: #"^(?:\s*(?:ext(?:ension)?\.?|x|#)\s*[:.=]?\s*\d|[,;]\d)"#, options: [.regularExpression, .caseInsensitive]) == nil,
+                      let url = phoneURL(raw) else { return nil }
+                return TaskTitleLink(range: range, url: url)
+            }
+            guard let url = match.url,
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme),
+                  let host = url.host, !host.isEmpty else { return nil }
+            return TaskTitleLink(range: range, url: url)
+        }
+    }
+
+    private static func phoneURL(_ raw: String) -> URL? {
+        let text = raw.lowercased().hasPrefix("tel:") ? String(raw.dropFirst(4)) : raw
+        guard text.range(of: #"^\+?[0-9()\s.-]+$"#, options: .regularExpression) != nil,
+              text.range(of: #"^(?:\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}[-.]\d{1,2}[-.]\d{4}|\d{1,3}(?:\.\d{1,3}){3})$"#, options: .regularExpression) == nil else { return nil }
+        let digits = text.filter { "0123456789".contains($0) }
+        guard (7...15).contains(digits.count),
+              digits.range(of: #"^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$"#, options: .regularExpression) == nil else { return nil }
+        return URL(string: "tel:" + (text.hasPrefix("+") ? "+" : "") + digits)
+    }
+
+    static func attributedTitle(_ title: String, links: [TaskTitleLink]) -> AttributedString {
+        var result = AttributedString()
+        var cursor = title.startIndex
+        for link in links {
+            result += AttributedString(String(title[cursor..<link.range.lowerBound]))
+            var linkedText = AttributedString(String(title[link.range]))
+            linkedText.link = link.url
+            linkedText.foregroundColor = Color(uiColor: .link)
+            result += linkedText
+            cursor = link.range.upperBound
+        }
+        result += AttributedString(String(title[cursor...]))
+        return result
     }
 }
 

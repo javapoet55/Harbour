@@ -30,7 +30,7 @@ describe('updateReminder', () => {
   it('fixes the wording of a past reminder without re-sending it', async () => {
     db.task.findFirst.mockResolvedValue(task({ status: 'COMPLETED' }));
     await updateReminder('u1', 't1', body({ title: 'Call mom back' }), NOW);
-    expect(tx.task.update.mock.calls[0][0].data).toEqual({ title: 'Call mom back', notes: '', notifyPush: true, notifyEmail: true, notifyCall: false });
+    expect(tx.task.update.mock.calls[0][0].data).toEqual({ title: 'Call mom back', notes: '', notifyPush: true, notifyEmail: false, notifyCall: false });
     expect(tx.reminder.update).not.toHaveBeenCalled();
     expect(tx.reminder.create).not.toHaveBeenCalled();
   });
@@ -39,12 +39,13 @@ describe('updateReminder', () => {
     tx.reminder.findUnique.mockResolvedValue({ id: 'r1' });
     await updateReminder('u1', 't1', body({ at: future }), NOW);
     expect(tx.task.update.mock.calls[0][0].data).toMatchObject({ reminderAt: new Date(future), startAt: new Date(future), dueAt: new Date(future), status: 'PLANNED', completedAt: null });
-    expect(tx.reminder.update).toHaveBeenCalledWith({ where: { id: 'r1' }, data: { fireAt: new Date(future), status: 'SCHEDULED', generation: { increment: 1 } } });
+    expect(tx.reminder.update).toHaveBeenCalledWith({ where: { id: 'r1' }, data: { fireAt: new Date(future), critical: false, channelPlan: 'push', status: 'SCHEDULED', generation: { increment: 1 } } });
   });
   it('refuses to move a reminder into the past or to leave no channel', async () => {
     db.task.findFirst.mockResolvedValue(task());
     await expect(updateReminder('u1', 't1', body({ at: '2026-11-21T15:00:00.000Z' }), NOW)).rejects.toThrow('REMINDER_TIME_PASSED');
     await expect(updateReminder('u1', 't1', body({ notifyPush: false, notifyEmail: false }), NOW)).rejects.toThrow('REMINDER_NO_DELIVERY');
+    await expect(updateReminder('u1', 't1', body({ notifyPush: false, notifyEmail: true }))).rejects.toThrow('REMINDER_NO_DELIVERY');
     await expect(updateReminder('u1', 't1', body({ title: ' ' }), NOW)).rejects.toThrow('INVALID_REMINDER');
   });
   it('checks the phone before turning a call on, and cancels notices when only the call is left', async () => {

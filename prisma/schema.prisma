@@ -9,6 +9,15 @@ datasource db {
 }
 
 model User {
+  listenPlays ListenPlay[]
+  dailyClips DailyClip[]
+  radioEntries RadioEntry[]
+  listenDiscoveryPreference ListenDiscoveryPreference?
+  listenDiscoverySaved ListenDiscoverySaved[]
+  listenDiscoveryLaunches ListenDiscoveryLaunch[]
+  onboardingEmail OnboardingEmail?
+  featureEmail FeatureEmail?
+  listenEpisodes ListenEpisode[]
   aiDailyUsage AiDailyUsage[]
   notes Note[]
   reminderCalls ReminderCall[]
@@ -37,6 +46,8 @@ model User {
 
   moments ImportantMoment[]
   momentEmailAccount MomentEmailAccount?
+  executeEmailAccounts ExecuteEmailAccount[]
+  executeEmailOAuth ExecuteEmailOAuth[]
   preference         UserPreference?
   lists              TaskList[]
   projects           Project[]
@@ -58,7 +69,28 @@ model User {
 }
 
 // One row per signed-in browser or app. The session cookie carries this id; deleting the row signs that device out.
+model NativePushDevice {
+  id        String @id @default(cuid())
+  sessionId String @unique
+  session   UserSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash String @unique
+  token     String
+  platform  String
+  receipts  NativePushReceipt[]
+}
+
+model NativePushReceipt {
+  id        String @id
+  deviceId  String
+  device    NativePushDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  checkAt   DateTime
+  outcome   String?
+  @@index([outcome, checkAt])
+}
+
 model UserSession {
+  nativeDevice NativePushDevice?
   id         String   @id
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -213,10 +245,12 @@ model Tag {
 }
 
 model Task {
+  shoppingTrip ShoppingTrip?
   intentCategory String?
   intentScore Float?
   intentReason String?
   agentRun TaskAgentRun?
+  executeEmailDraft ExecuteEmailDraft?
   id                   String    @id @default(cuid())
   userId               String
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -377,7 +411,17 @@ model UserMemory {
   @@unique([userId, key])
 }
 
+// Cross-worker exclusion for one provider write. Expiry permits recovery after a crash.
+model CalendarWriteLease {
+  key       String   @id
+  owner     String
+  expiresAt DateTime
+}
+
 model CalendarEvent {
+  // Remains after unlinking so an old provider listing cannot resurrect a local deletion.
+  removedSyncKey String?
+  shoppingTrip ShoppingTrip?
   id            String    @id @default(cuid())
   userId        String
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -588,6 +632,7 @@ model MomentEmailAccount {
 }
 
 model ShoppingList {
+  shoppingTrip ShoppingTrip?
   storeLogoData String?
   storePlaceId String?
   storeWebsite String?
@@ -983,6 +1028,7 @@ model BugReport {
 // Numeric provider usage only; never prompts, transcripts, audio, or credentials.
 model AiApiReceipt {
   userId String?
+  listenRequestId String?
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
   audioInput Int?
   audioOutput Int?
@@ -1001,6 +1047,7 @@ model AiApiReceipt {
   pricing String?
   @@index([createdAt])
   @@index([operation, createdAt])
+  @@index([feature, createdAt, listenRequestId])
 }
 
 model QrOpen {
@@ -1051,4 +1098,249 @@ model AiDailyUsage {
 
   @@id([userId, feature, day])
   @@index([day])
+}
+
+
+model ExecuteEmailAccount {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider String
+  email String
+  refreshToken String
+  connectionKey String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([userId, provider])
+}
+model ExecuteEmailOAuth {
+  id String @id
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider String
+  verifier String
+  expiresAt DateTime
+  state String @default("PENDING")
+  @@index([userId, expiresAt])
+}
+model ExecuteEmailDraft {
+  id String @id @default(cuid())
+  taskId String @unique
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  taskVersion String
+  recipient String
+  recipientName String
+  subject String
+  body String
+  status String @default("READY")
+  provider String?
+  sender String?
+  connectionKey String?
+  providerReceipt String?
+  sentAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ShoppingTrip {
+  storeName String?
+  recipient String?
+  sender String?
+  channel String?
+  sentItems String?
+  scheduleHash String
+  listId String @id
+  list ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  taskId String @unique
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  eventId String @unique
+  event CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  submission String @default("DRAFT")
+  response String @default("WAITING")
+  tokenHash String? @unique
+  expiresAt DateTime?
+  submittedAt DateTime?
+  pickupAt DateTime?
+  reviewHash String?
+  providerReceipt String?
+}
+
+model ListenEpisode {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  requestId String
+  title String
+  sourceUrl String?
+  language String
+  format String
+  minutes Int
+  position Float @default(0)
+  createdAt DateTime @default(now())
+  parts ListenPart[]
+  @@unique([userId, requestId])
+}
+
+model ListenPart {
+  episodeId String
+  episode ListenEpisode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  sequence Int
+  speaker String
+  words String
+  page Int
+  audio Bytes?
+  lease String?
+  until DateTime?
+  attempts Int @default(0)
+  ready Boolean @default(false)
+  @@id([episodeId, sequence])
+}
+
+model OnboardingEmail {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dueAt DateTime
+  expiresAt DateTime
+  nextAttemptAt DateTime
+  status String @default("PENDING")
+  attempts Int @default(0)
+  claimedAt DateTime?
+  acceptedAt DateTime?
+  providerMessageId String?
+  failureCode String?
+  unsubscribeTokenHash String? @unique
+  unsubscribedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+}
+
+model ListenDiscoveryRun {
+  claimedBy String?
+  id String @id @default(cuid())
+  day String
+  category String
+  status String @default("RUNNING")
+  items String @default("[]")
+  itemCount Int @default(0)
+  searchCalls Int?
+  inputTokens Int?
+  outputTokens Int?
+  tokenCostUsd Float?
+  searchCostUsd Float?
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  windowHour Int @default(0)
+  @@unique([day, category, windowHour])
+  @@index([category, day])
+  @@index([createdAt])
+}
+model ListenDiscoveryPreference {
+  radioProfile String?
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  interests String
+  language String
+}
+model ListenDiscoverySaved {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId String
+  item String
+  createdAt DateTime @default(now())
+  @@id([userId, itemId])
+}
+model ListenDiscoveryLaunch {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId String
+  day String
+  category String
+  createdAt DateTime @default(now())
+  @@id([userId, itemId, day])
+  @@index([createdAt])
+}
+
+model ListenRanking {
+  id String @id
+  config String
+}
+
+model RadioEntry {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind String
+  key String
+  value String
+  updatedAt DateTime @updatedAt
+  @@id([userId,kind,key])
+}
+
+model DailyClip {
+  sharedKey String? @unique
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day String
+  slot Int
+  story String
+  details String
+  transcript String?
+  wav Bytes?
+  attempts Int @default(0)
+  lease String?
+  until DateTime?
+  @@id([userId,day,slot])
+  @@unique([userId,day,story])
+  @@index([day])
+}
+
+model ListenBudget {
+  period String @id
+  micros BigInt @default(0)
+}
+
+model ListenSpend {
+  id String @id @default(cuid())
+  createdAt DateTime @default(now())
+  feature String
+  category String
+  micros BigInt
+  state String
+  @@index([createdAt])
+}
+
+model ListenPlay {
+  day String
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([day,userId])
+}
+
+model FeatureEmail {
+  id String @id @default(cuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipientHash String @unique
+  dueAt DateTime
+  expiresAt DateTime
+  nextAttemptAt DateTime
+  status String @default("PENDING")
+  attempts Int @default(0)
+  claimedAt DateTime?
+  acceptedAt DateTime?
+  providerMessageId String?
+  failureCode String?
+  unsubscribeTokenHash String? @unique
+  unsubscribedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+}
+
+model FeatureLaunch {
+  id String @id
+  createdAt DateTime @default(now())
 }

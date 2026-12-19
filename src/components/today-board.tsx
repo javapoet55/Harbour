@@ -1,4 +1,5 @@
 'use client';
+import { shoppingTripLink } from '@/lib/shopping-trip-link';
 import {TaskAgentCard} from './task-agent-card';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 
@@ -142,10 +143,42 @@ export function TodayBoard() {
   );
 }
 
+type TaskTitlePart = { text: string; href?: string };
+
+// Keep link destinations independent of the two-line visual title clamp.
+function taskTitleParts(title: string): TaskTitlePart[] {
+  const parts: TaskTitlePart[] = [];
+  let cursor = 0;
+  for (const match of title.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
+    const start = match.index!;
+    if (start > 0 && title[start - 1] === '@') continue;
+    let text = match[0];
+    // Strip sentence punctuation and unmatched closing delimiters, not balanced URL parentheses.
+    while (text) {
+      const last = text.at(-1)!;
+      const opening = ({ ')': '(', ']': '[', '}': '{' } as Record<string, string>)[last];
+      if (/[.,!?;:’”]/.test(last) || (opening && text.split(last).length > text.split(opening).length)) {
+        text = text.slice(0, -1);
+      } else break;
+    }
+    try {
+      const url = new URL(/^www\./i.test(text) ? 'https://' + text : text);
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) continue;
+      if (start > cursor) parts.push({ text: title.slice(cursor, start) });
+      parts.push({ text, href: url.href });
+      cursor = start + text.length;
+    } catch { /* Invalid URLs remain plain title text. */ }
+  }
+  if (cursor < title.length) parts.push({ text: title.slice(cursor) });
+  return parts;
+}
+
 export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose, onSaved, onComplete, onReopen }: { task: AgendaPayload['tasks'][number]; timeZone: string; focusControl?: React.ReactNode; folders?: Folder[]; onClose: () => void; onSaved: () => Promise<void>; onComplete: () => Promise<void>; onReopen?: () => Promise<void> }) {
   const scheduledAt = task.startAt ?? task.dueAt;
   const localParts = scheduledAt ? Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(scheduledAt)).map((part) => [part.type, part.value])) : null;
   const [title, setTitle] = useState(task.title);
+  const tripURL = shoppingTripLink(task.id);
+  useEffect(()=>{ if(tripURL) location.assign(tripURL); },[tripURL]);
   const [notes, setNotes] = useState(task.notes ?? '');
   const [priority, setPriority] = useState(task.priority);
   const [duration, setDuration] = useState(task.durationMin);
@@ -163,6 +196,8 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
   const originalFolder = task.projectId === undefined ? undefined : task.projectId ?? null;
   const [folderId, setFolderId] = useState<string | null>(originalFolder ?? null);
   const reminderLabel = lifeReminderLabel(task.lifeReminderType);
+  const titleParts = taskTitleParts(title.trim() || task.title);
+  const titleLinks = [...new Set(titleParts.flatMap((part) => part.href ? [part.href] : []))];
   const done = task.status === 'COMPLETED';
   const [newSubtask, setNewSubtask] = useState('');
   const [saving, setSaving] = useState(false);
@@ -217,8 +252,26 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
       <TaskAgentCard taskId={task.id}/>
       <form onSubmit={save}>
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--line)] bg-[#fffdf8]/95 px-5 py-4 backdrop-blur sm:px-7">
-          <div className="min-w-0"><p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--brand)]">Task details</p>{reminderLabel && <p className="mt-1 text-xs font-semibold text-[#c2109f]"><span aria-hidden="true">✦ </span><span className="sr-only">Smart reminder: </span>{reminderLabel}</p>}<h2 id="task-detail-title" className="line-clamp-2 text-xl font-semibold [overflow-wrap:anywhere]">{title.trim() || task.title}</h2></div>
-          <button type="button" onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--brand-soft)] text-xl text-[var(--brand)]" aria-label="Close task details">×</button>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--brand)]">Task details</p>
+            {reminderLabel && <p className="mt-1 text-xs font-semibold text-[#c2109f]"><span aria-hidden="true">✦ </span><span className="sr-only">Smart reminder: </span>{reminderLabel}</p>}
+            <h2 id="task-detail-title" className="line-clamp-2 text-xl font-semibold [overflow-wrap:anywhere]">
+              {titleParts.map((part, index) => part.href
+                ? <a key={index} href={part.href} target="_blank" rel="noopener noreferrer" className="text-[var(--brand)] underline underline-offset-2">{part.text}</a>
+                : <span key={index}>{part.text}</span>)}
+            </h2>
+            {tripURL && <a className="nx-outline-button" href={tripURL}>Review shopping list</a>}
+            {titleLinks.length === 1 && <a href={titleLinks[0]} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-[var(--brand)] underline underline-offset-2" aria-label={`Open link: ${titleLinks[0]} (opens in a new tab)`}>
+              <span aria-hidden="true">↗</span> Open link
+            </a>}
+            {titleLinks.length > 1 && <details className="mt-1 text-sm text-[var(--brand)]">
+              <summary className="min-h-11 cursor-pointer py-3 font-semibold">Open links ({titleLinks.length})</summary>
+              <ul className="max-h-40 space-y-2 overflow-y-auto">
+                {titleLinks.map((href) => <li key={href}><a href={href} target="_blank" rel="noopener noreferrer" className="block break-all underline underline-offset-2" aria-label={`${href} (opens in a new tab)`}>{href}</a></li>)}
+              </ul>
+            </details>}
+          </div>
+          <button type="button" onClick={onClose} className="ml-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-xl text-[var(--brand)]" aria-label="Close task details">×</button>
         </header>
         <div className="space-y-6 p-5 sm:p-7">
           {focusControl ?? <FocusSessionControl taskId={task.id} title={task.title} />}

@@ -464,6 +464,8 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
               </>
             ) : (
               // `AskAILandingView` (`:253-256`), at least the viewport tall.
+              <>
+              <Pressable accessibilityRole="button" onPress={() => router.push("/listen")} style={{ padding: 14, borderRadius: 18, backgroundColor: "#eeeaff", flexDirection: "row", gap: 10 }}><Ionicons name="headset-outline" size={22} color="#6034db" /><Text style={{color:"#4525a0", fontWeight:"700"}}>Listen · Turn a PDF into a podcast</Text></Pressable>
               <AskLanding
                 busy={blocked}
                 onAsk={(query) => request(query)}
@@ -474,6 +476,7 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
                 prompt={prompt}
                 sendEnabled={validPrompt}
               />
+              </>
             )
           ) : brief !== null ? (
             // `DailyBriefView` (`:259-276`).

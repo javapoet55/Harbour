@@ -6,7 +6,7 @@ import type { NexdoTask } from '../api/types';
 import { standardContains } from '../lib/taskQuery';
 import { attentionDescription, commitmentCount as totalCommitments, commitmentHeadline, summaryLine } from '../lib/todayQuickAccess';
 import type { TodayRange, TodayScheduleItem } from '../lib/todaySchedule';
-import { brand, useTheme } from '../theme';
+import { brand, readableIndigo, useTheme } from '../theme';
 import { scheduleExpandLabel, visibleScheduleItems } from '../features/tasks/workingDays';
 import { TaskSymbol } from './TaskSymbol';
 import { Text } from './Text';
@@ -102,8 +102,8 @@ export function TodayIntelligenceCard({
           testID="today-summary-card"
         >
           <View style={styles.labelRow}>
-            <TaskSymbol name="sparkles" size={15} color={theme.colors.link} />
-            <Text style={[styles.eyebrow, { color: theme.colors.link }]}>
+            <TaskSymbol name="sparkles" size={15} color={readableIndigo(theme.scheme, theme.colors.link)} />
+            <Text style={[styles.eyebrow, { color: readableIndigo(theme.scheme, theme.colors.link) }]}>
               {range === 1 ? 'Your day, in focus' : `Your next ${range} days`}
             </Text>
           </View>
@@ -170,8 +170,8 @@ export function TodayIntelligenceCard({
             <TaskSymbol name="magnifyingglass" size={17} color={theme.colors.ink} />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Open Calendar" onPress={onCalendar} testID="today-view-day" style={styles.viewDay}>
-            <TaskSymbol name="chevron.down" size={12} color={theme.colors.link} />
-            <Text style={[styles.caption, { color: theme.colors.link }]}>View day</Text>
+            <TaskSymbol name="chevron.down" size={12} color={readableIndigo(theme.scheme, theme.colors.link)} />
+            <Text style={[styles.caption, { color: readableIndigo(theme.scheme, theme.colors.link) }]}>View day</Text>
           </Pressable>
         </View>
 
@@ -237,7 +237,7 @@ export function TodayIntelligenceCard({
                 style={styles.viewMore}
                 testID="today-schedule-expand"
               >
-                <Text style={[styles.subheadline, styles.semibold, { color: theme.colors.link }]}>{expandLabel}</Text>
+                <Text style={[styles.subheadline, styles.semibold, { color: readableIndigo(theme.scheme, theme.colors.link) }]}>{expandLabel}</Text>
               </Pressable>
             ) : null}
           </>
@@ -267,8 +267,8 @@ export function TodayScheduleRow({ item, onPress }: { item: TodayScheduleItem; o
       <Text numberOfLines={2} style={[styles.rowTime, { color: theme.colors.scheduleBlue }]}>
         {item.timeLabel}
       </Text>
-      <View style={[styles.rowIcon, { backgroundColor: withAlpha(isEvent ? brand.nexdoIndigo : '#34C759', 0.08) }]}>
-        <TaskSymbol name={isEvent ? 'calendar' : 'checkmark.square.fill'} size={17} color={isEvent ? theme.colors.link : '#34C759'} />
+      <View style={[styles.rowIcon, { backgroundColor: withAlpha(isEvent ? readableIndigo(theme.scheme, theme.colors.link) : '#34C759', isEvent && theme.scheme === 'dark' ? 0.12 : 0.08) }]}>
+        <TaskSymbol name={isEvent ? 'calendar' : 'checkmark.square.fill'} size={17} color={isEvent ? readableIndigo(theme.scheme, theme.colors.link) : '#34C759'} />
       </View>
       <View style={styles.grow}>
         <Text numberOfLines={2} style={[styles.rowTitle, { color: critical ? theme.colors.danger : theme.colors.ink }]}>
@@ -294,7 +294,7 @@ function EmptySchedule({ searching }: { searching: boolean }) {
   const theme = useTheme();
   return (
     <>
-      <TaskSymbol name="calendar" size={22} color={theme.colors.link} />
+      <TaskSymbol name="calendar" size={22} color={readableIndigo(theme.scheme, theme.colors.link)} />
       <Text style={[styles.heading, { color: theme.colors.ink }]}>{searching ? 'No matching tasks' : 'Your schedule is clear'}</Text>
       <Text style={[styles.subheadline, styles.centred, { color: theme.colors.secondary }]}>
         {searching ? 'Try different keywords or select a wider date range.' : 'Add a task or enjoy the open space.'}

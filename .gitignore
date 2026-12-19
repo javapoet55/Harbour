@@ -70,3 +70,6 @@ mobile/dist/
 
 # local previews and generated artifacts
 /output/
+
+# Generated browser speech assets
+/public/listen-voice/

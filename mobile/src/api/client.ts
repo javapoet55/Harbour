@@ -140,17 +140,18 @@ export function createApiClient(options: ApiClientOptions) {
     }
     const url = baseUrl + path;
     const headers: Record<string, string> = { Accept: 'application/json' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+    if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json';
 
     // Serialised once, so the string logged below is the exact one handed to fetch.
-    const serializedBody = body === undefined ? undefined : JSON.stringify(body);
+    const serializedBody = body === undefined || multipart ? undefined : JSON.stringify(body);
 
     // Development builds only, and never under Jest, where it is noise rather than diagnostics.
     if (__DEV__ && process.env.NODE_ENV !== 'test') {
       // The bytes actually leaving the phone, in the Metro terminal. Redacted from the SAME string
       // that fetch receives, so what is printed still reflects the real serialisation (a `+` that
       // survived, a field name that did not) rather than a second, possibly divergent, stringify.
-      const logged = serializedBody === undefined ? '' : ` ${redactSecrets(serializedBody)}`;
+      const logged = serializedBody === undefined || path.startsWith('/api/listen') || path.startsWith('/api/execute-email') ? '' : ` ${redactSecrets(serializedBody)}`;
       console.log(`[api] -> ${method} ${url}${logged}`);
     }
 
@@ -163,7 +164,7 @@ export function createApiClient(options: ApiClientOptions) {
       response = await doFetch(url, {
         method,
         headers,
-        body: serializedBody,
+        body: multipart ? body : serializedBody,
         credentials: 'include',
         // API routes never redirect. React Native's iOS networking may still follow redirects, so the
         // response URL is checked below as well.
@@ -183,7 +184,7 @@ export function createApiClient(options: ApiClientOptions) {
       path,
       status: response.status,
       setCookieVisible: response.headers.get('set-cookie') !== null,
-      bodyText: text,
+      bodyText: path.startsWith('/api/execute-email') || path.startsWith('/api/listen') ? '' : text,
       durationMs: Date.now() - started,
     });
 
@@ -241,7 +242,7 @@ export function createApiClient(options: ApiClientOptions) {
     let response: Response;
     let bytes: ArrayBuffer;
     try {
-      response = await doFetch(url, { method: 'GET', headers: { Accept: 'image/jpeg, image/png' }, credentials: 'include', redirect: 'manual', signal: controller.signal });
+      response = await doFetch(url, { method: 'GET', headers: { Accept: path.startsWith('/api/listen/daily?') ? 'audio/wav' : path.startsWith('/api/listen?') ? 'audio/mpeg' : 'image/jpeg, image/png' }, credentials: 'include', redirect: 'manual', signal: controller.signal });
       // A 404 is "no card", not a failure, and its body is JSON — read it as text either way.
       bytes = response.ok ? await response.arrayBuffer() : new ArrayBuffer(0);
     } catch (cause) {

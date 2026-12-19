@@ -5,7 +5,7 @@ import { requireUser } from '@/server/auth';
 import { prisma } from '@/server/db';
 import { clearSession } from '@/server/session';
 import { revokeAllSessions } from '@/server/session-store';
-import { validatePassword } from '@/server/account-auth';
+import { validatePassword } from '@/lib/password-policy';
 import { healthRoute } from '@/server/health/telemetry';
 import { jsonError } from '@/lib/http';
 
