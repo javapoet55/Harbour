@@ -1,3 +1,4 @@
+import { nativePush } from '@/server/native-push';
 import { observedFetch } from '@/server/health/telemetry';
 import type { EmailProvider, PushProvider, SmsProvider } from './types';
 import webpush from 'web-push';
@@ -64,7 +65,7 @@ export const smsProvider: SmsProvider = {
   },
 };
 
-export const pushProvider: PushProvider = {
+const webProvider: PushProvider = {
   name: configured(process.env.VAPID_PUBLIC_KEY) ? 'web-push' : 'mock-push',
   async send(message) {
     const publicKey = process.env.VAPID_PUBLIC_KEY;
@@ -90,6 +91,21 @@ export const pushProvider: PushProvider = {
       }
     }
     return ids.length ? { id: ids.join(','), status: 'SENT', reason: failures.length ? failures.join('; ') : undefined } : { id: '', status: 'FAILED', reason: failures.join('; ') };
+  },
+};
+
+export const pushProvider: PushProvider = {
+  name: 'web-and-native',
+  async send(message) {
+    const [native, web] = await Promise.all([
+      nativePush(message).catch(() => ({accepted: [], count: -1})),
+      webProvider.send(message).catch(() => ({id:'',status:'FAILED' as const,reason:'Web push unavailable'})),
+    ]);
+    const ids = [...native.accepted];
+    if (web.status === 'SENT' && !web.id.startsWith('mock-push-')) ids.push(web.id);
+    if (ids.length) return {id:ids.join(','),status:'SENT',reason: native.count !== native.accepted.length ? 'Some native notifications unconfirmed' : web.status==='SENT' ? web.reason : undefined};
+    if (native.count !== 0) return {id:'',status:'FAILED',reason:'Native push unconfirmed'};
+    return web;
   },
 };
 

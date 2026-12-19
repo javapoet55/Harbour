@@ -54,10 +54,17 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
     if (missing) throw new Error('NOT_FOUND');
     const event = await prisma.calendarEvent.findUniqueOrThrow({ where: { id }, select: selection });
     if (completionOnly) return Response.json({ success: true, event }, { headers: noStore });
-    const calendarPush = imported ? { status: 'pushed' as const, total: 1, succeeded: 1 } : await pushEventToExternal(user.id, id);
+    const calendarPush = imported ? { status: 'pushed' as const, total: 1, succeeded: 1 }
+      : details.notes === undefined || details.notes === existing.notes
+        ? await pushEventToExternal(user.id, id)
+        : await pushEventToExternal(user.id, id, { previousNotes: existing.notes });
     const warning = calendarPushWarning(calendarPush, 'updated');
     return Response.json({ success: true, event, calendarPush, ...(warning ? { warnings: [warning] } : {}), message: calendarPushMessage(calendarPush, 'updated') }, { headers: noStore });
-  } catch (error) { return jsonError(error); }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'OUTLOOK_NOTES_CONFLICT')
+      return Response.json({ error: 'Outlook notes may have changed or contain formatting. Edit the notes in Outlook and sync again.' }, { status: 409 });
+    return jsonError(error);
+  }
 }
 
 async function healthHandlerDELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {

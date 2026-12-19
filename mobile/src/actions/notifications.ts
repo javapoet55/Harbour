@@ -16,10 +16,7 @@ import { TaskActionError } from './errors';
  * `LocalTaskActionScheduler` and `TaskActionAppDelegate`
  * (ios/App/TaskActionNotifications.swift:5-40 and `:42-73`).
  *
- * EVERYTHING HERE IS LOCAL. The Swift app never calls `registerForRemoteNotifications`, has no device
- * token, and posts to no registration endpoint — see the backend-gap note in
- * `docs/IOS_TO_REACT_NATIVE.md`. Reminders are `UNCalendarNotificationTrigger`s the app schedules on
- * the device, so nothing here needs a server or a push credential.
+ * This module schedules local actions. Remote pushes are registered in lib/nativePush.
  */
 
 /** `LocalTaskActionScheduler.category` (TaskActionNotifications.swift:7). */
