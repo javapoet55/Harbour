@@ -40,3 +40,52 @@ import Testing
     task = NexdoTask(id: "test", title: "Test", status: "COMPLETED", priority: "NORMAL", durationMin: 30, notes: nil, startAt: "2026-09-07T16:00:00Z", dueAt: nil)
     #expect(!dates.taskOccurs(task, on: ServerDate.parse("2026-09-07T12:00:00Z")!))
 }
+
+@Test func todayWindowChangesAtAccountMidnightWithoutAnAgendaReload() {
+    let zone = "America/Los_Angeles"
+    let dates = CalendarDates(timeZone: zone)
+    let before = ServerDate.parse("2026-09-10T06:59:59Z")!
+    let after = before.addingTimeInterval(1)
+    let old = NexdoTask(id: "a", title: "Old", status: "PLANNED", priority: "NORMAL",
+                        durationMin: 30, notes: nil, startAt: nil, dueAt: "2026-09-10T06:59:59Z")
+    let next = NexdoTask(id: "b", title: "New", status: "PLANNED", priority: "NORMAL",
+                         durationMin: 30, notes: nil, startAt: "2026-09-10T07:00:00Z", dueAt: nil)
+    func visible(_ date: Date) -> [String] {
+        let days = dates.todayWindow(at: date, count: 1)
+        return [old, next].filter { $0.todayPlacement(days: days, accountZone: zone) != nil }.map(\.id)
+    }
+    #expect(visible(before) == ["a"])
+    #expect(visible(after) == ["b"])
+    #expect(dates.todayWindow(at: after, count: 5).contains("2026-09-14"))
+    #expect(dates.todayWindow(at: after, count: 3) == ["2026-09-10", "2026-09-11", "2026-09-12"])
+    #expect(dates.todayWindow(at: ServerDate.parse("2026-11-01T07:00:00Z")!, count: 3) == ["2026-11-01", "2026-11-02", "2026-11-03"])
+}
+
+@Test func agendaTimestampFormatsPreserveFractionalSecondsOffsetsAndLocalDay() {
+    let plain = ServerDate.parse("2026-09-10T06:59:59Z")!
+    let fraction = ServerDate.parse("2026-09-09T23:59:59.123-07:00")!
+    #expect(abs(fraction.timeIntervalSince(plain) - 0.123) < 0.001)
+    #expect(ServerDate.day("2026-09-10T06:59:59Z", timeZone: "America/Los_Angeles") == "2026-09-09")
+    #expect(ServerDate.parse("invalid") == nil)
+}
+
+@Test func todayRangeSwitchesKeepAllFiveHundredLocalDeadlines() {
+    let zone = "America/Los_Angeles"
+    let dates = CalendarDates(timeZone: zone)
+    let start = ServerDate.parse("2026-09-10T06:59:00Z")!
+    let rows = (0..<500).map { i in
+        NexdoTask(id: String(i), title: "Deadline", status: "PLANNED", priority: "NORMAL",
+                  durationMin: 30, notes: nil, startAt: nil,
+                  dueAt: dates.addingDays(i % 5, to: start).ISO8601Format())
+    }
+    let elapsed = ContinuousClock().measure {
+        for count in [1, 3, 5, 1, 3, 5] {
+            let days = dates.todayWindow(at: start, count: count)
+            let times = rows.compactMap { $0.todayPlacement(days: days, accountZone: zone) }
+                .compactMap { ServerDate.parse($0.timestamp) }.sorted()
+            #expect(times.count == count * 100)
+            #expect(times.last == dates.addingDays(count - 1, to: start))
+        }
+    }
+    print("500 deadlines across six Today range switches took \(elapsed)")
+}

@@ -20,6 +20,11 @@ public struct CalendarDates {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
+    /// Always anchor Today to the live account day, even while an old agenda is cached.
+    public func todayWindow(at now: Date, count: Int) -> Set<String> {
+        Set((0..<max(0, count)).map { key(addingDays($0, to: now)) })
+    }
+
     public func addingDays(_ count: Int, to date: Date) -> Date {
         calendar.date(byAdding: .day, value: count, to: date)!
     }
