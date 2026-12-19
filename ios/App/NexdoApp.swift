@@ -435,6 +435,18 @@ final class AppModel: ObservableObject {
         catch { /* Retain tasks and show the inline retry state, without a global alert. */ }
     }
 
+    // A foreground app can remain open across local midnight without a scene change.
+    // Retry on the next minute if a read was offline or raced a task mutation.
+    func refreshDayIfNeeded(now: Date = Date()) {
+        guard let profile, !busy else { return }
+        let day = CalendarDates(timeZone: profile.timeZone).key(now)
+        let staleAgenda = agenda.map { $0.range.days.first != day } ?? false
+        let staleAnalysis = scheduleIntelligence.map { $0.today.day != day } ?? false
+        guard staleAgenda || staleAnalysis || (agenda == nil && scheduleIntelligence == nil) else { return }
+        if staleAnalysis { invalidateScheduleIntelligence() }
+        refreshSupplementaryData()
+    }
+
     private func refreshSupplementaryData() {
         guard supplementaryID == nil, let userID = profile?.id else { return }
         let requestID = UUID()

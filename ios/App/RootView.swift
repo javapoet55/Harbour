@@ -106,7 +106,11 @@ struct RootView: View {
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                if phase == .active { model.refreshNextAction(); await moments.refresh() }
+                if phase == .active {
+                    model.refreshDayIfNeeded()
+                    model.refreshNextAction()
+                    await moments.refresh()
+                }
             }
         }
         .onChange(of: momentRoutes.pending) { _, _ in Task { await moments.refresh(); moments.resolveRoute() } }
@@ -1158,7 +1162,7 @@ private struct TodayScheduleItem: Identifiable {
     let id: String
     let sourceId: String
     let title: String
-    let dateValue: String
+    let dateValue: Date
     let timeLabel: String
     let detail: String
     let task: NexdoTask?
@@ -1182,7 +1186,14 @@ private struct TodayView: View {
     @State private var selectedScheduleCheck: ScheduleIntelligenceResponse.Today.AttentionItem?
 
     private var timeZone: String { model.agenda?.timeZone ?? model.profile?.timeZone ?? TimeZone.current.identifier }
-    private var selectedDays: Set<String> { Set(model.agenda?.range.days.prefix(range.rawValue) ?? []) }
+    private var selectedDays: Set<String> {
+        CalendarDates(timeZone: timeZone).todayWindow(at: Date(), count: range.rawValue)
+    }
+    private var currentAnalysis: ScheduleIntelligenceResponse.Today? {
+        guard let today = model.scheduleIntelligence?.today,
+              today.day == CalendarDates(timeZone: today.timeZone).key(Date()) else { return nil }
+        return today
+    }
 
     private func taskDetail(_ task: NexdoTask, deadlineOnly: Bool) -> String {
         if task.priority == "CRITICAL" || task.critical == true { return "Critical task" }
@@ -1193,19 +1204,21 @@ private struct TodayView: View {
         let lhsCritical = lhs.task?.priority == "CRITICAL" || lhs.task?.critical == true
         let rhsCritical = rhs.task?.priority == "CRITICAL" || rhs.task?.critical == true
         if lhsCritical != rhsCritical { return lhsCritical }
-        return (ServerDate.parse(lhs.dateValue) ?? .distantFuture) < (ServerDate.parse(rhs.dateValue) ?? .distantFuture)
+        return lhs.dateValue < rhs.dateValue
     }
 
     private var schedule: [TodayScheduleItem] {
         // Today can load independently of the five-day agenda.
-        if range == .today, let snapshot = model.scheduleIntelligence?.today {
+        if range == .today, let snapshot = currentAnalysis {
+            let tasks = Dictionary((model.tasks + (model.agenda?.tasks ?? [])).map { ($0.id, $0) },
+                                   uniquingKeysWith: { first, _ in first })
             return snapshot.timeline.map { item in
-                let task = item.kind == "task" ? (model.tasks.first(where: { $0.id == item.sourceId }) ?? model.agenda?.tasks.first(where: { $0.id == item.sourceId })) : nil
+                let task = item.kind == "task" ? tasks[item.sourceId] : nil
                 return TodayScheduleItem(
                     id: item.id,
                     sourceId: item.sourceId,
                     title: item.title,
-                    dateValue: item.startAt,
+                    dateValue: ServerDate.parse(item.startAt) ?? .distantFuture,
                     timeLabel: item.allDay ? "All day" : (item.deadlineOnly ? "Due \(ServerDate.time(item.startAt, timeZone: snapshot.timeZone))" : ServerDate.time(item.startAt, timeZone: snapshot.timeZone)),
                     detail: task.map { taskDetail($0, deadlineOnly: item.deadlineOnly) } ?? "Calendar appointment",
                     task: task,
@@ -1219,7 +1232,7 @@ private struct TodayView: View {
         let eventItems = agenda.events.filter { event in
             days.contains { ServerDate.occurs(event, on: $0, timeZone: agenda.timeZone) }
         }.map { event in
-            TodayScheduleItem(id: "event:\(event.id)", sourceId: event.id, title: event.title, dateValue: event.startAt,
+            TodayScheduleItem(id: "event:\(event.id)", sourceId: event.id, title: event.title, dateValue: ServerDate.parse(event.startAt) ?? .distantFuture,
                               timeLabel: event.allDay == true ? "All day" : ServerDate.time(event.startAt, timeZone: agenda.timeZone),
                               detail: "Calendar appointment", task: nil,
                               isPast: (ServerDate.parse(event.endAt) ?? .distantFuture) < Date())
@@ -1227,25 +1240,20 @@ private struct TodayView: View {
         let taskItems = agenda.tasks.compactMap { task -> TodayScheduleItem? in
             guard let slot = task.todayPlacement(days: days, accountZone: agenda.timeZone) else { return nil }
             let time = ServerDate.time(slot.timestamp, timeZone: agenda.timeZone)
-            return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: slot.timestamp,
+            return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: ServerDate.parse(slot.timestamp) ?? .distantFuture,
                                      timeLabel: slot.deadlineOnly ? "Due \(time)" : time,
                                      detail: taskDetail(task, deadlineOnly: slot.deadlineOnly), task: task, isPast: false)
         }
         return (eventItems + taskItems).sorted(by: scheduleOrder)
     }
 
-    private var counts: (appointments: Int, tasks: Int) {
-        let events = schedule.filter { $0.task == nil }.count
-        return (events, schedule.count - events)
-    }
-
-    private func remainingSchedule(_ queue: TodayActionQueue) -> [TodayScheduleItem] {
+    private func remainingSchedule(_ queue: TodayActionQueue, schedule: [TodayScheduleItem]) -> [TodayScheduleItem] {
         guard range == .today else { return schedule }
         var result = schedule.filter { item in item.task.map { !$0.isDone && $0.status != "CANCELLED" && !queue.reservedTaskIDs.contains($0.id) } ?? true }
         for action in queue.laterActions {
             guard let task = model.tasks.first(where: { $0.id == action.taskId }), let date = action.notificationDate else { continue }
             let value = ISO8601DateFormatter().string(from: date)
-            result.append(TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: value,
+            result.append(TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: date,
                 timeLabel: ServerDate.time(value, timeZone: timeZone), detail: "Nexdo Action", task: task, isPast: false))
         }
         var seen = Set<String>()
@@ -1276,6 +1284,9 @@ private struct TodayView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                 let queue = TodayActionQueue(actions: range == .today ? actionCoordinator.actions : [], tasks: model.tasks,
                     now: context.date, timeZone: TimeZone(identifier: timeZone) ?? .current)
+                let rows = schedule
+                let appointments = rows.filter { $0.task == nil }.count
+                let analysis = currentAnalysis
                 ScrollView {
                     LazyVStack(spacing: 16) {
                         TodayTopBar(
@@ -1321,16 +1332,16 @@ private struct TodayView: View {
 
                         TodayIntelligenceCard(
                             range: range,
-                            appointments: counts.appointments,
-                            taskCount: counts.tasks,
+                            appointments: appointments,
+                            taskCount: rows.count - appointments,
                             momentCount: range == .today ? moments.today.count : 0,
-                            availableMinutes: range == .today ? model.scheduleIntelligence?.today.availableMinutes : nil,
+                            availableMinutes: range == .today ? analysis?.availableMinutes : nil,
                             overdueCount: OverdueTasks.results(model.tasks, now: context.date).count,
-                            otherAttentionCount: model.scheduleIntelligence?.today.attention.filter { $0.id != "overdue" }.count ?? 0,
-                            attentionCount: range == .today ? (model.scheduleIntelligence?.today.attention.count ?? model.agenda?.overdue.count ?? 0) : (model.agenda?.overdue.count ?? 0),
-                            schedule: remainingSchedule(queue),
-                            searchSchedule: schedule,
-                            recommendation: range == .today ? model.scheduleIntelligence?.today.recommendation : nil,
+                            otherAttentionCount: analysis?.attention.filter { $0.id != "overdue" }.count ?? 0,
+                            attentionCount: range == .today ? (analysis?.attention.count ?? model.agenda?.overdue.count ?? 0) : (model.agenda?.overdue.count ?? 0),
+                            schedule: remainingSchedule(queue, schedule: rows),
+                            searchSchedule: rows,
+                            recommendation: range == .today ? analysis?.recommendation : nil,
                             actionRecommendation: queue.recommendation,
                             showsSummary: true,
                             onOpenTask: { editing = $0 },
