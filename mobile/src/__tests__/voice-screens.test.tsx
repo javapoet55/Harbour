@@ -13,6 +13,7 @@ const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockParams = jest.fn(() => ({}) as Record<string, string>);
 jest.mock('expo-router', () => ({
+  useIsFocused: () => true,
   router: { push: (...args: unknown[]) => mockPush(...args), replace: jest.fn(), back: (...args: unknown[]) => mockBack(...args) },
   useLocalSearchParams: () => mockParams(),
   Stack: { Screen: () => null },
