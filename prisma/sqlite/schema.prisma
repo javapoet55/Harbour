@@ -735,7 +735,28 @@ model PomodoroSession {
 }
 
 // One row per signed-in browser or app. The session cookie carries this id; deleting the row signs that device out.
+model NativePushDevice {
+  id        String @id @default(cuid())
+  sessionId String @unique
+  session   UserSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash String @unique
+  token     String
+  platform  String
+  receipts  NativePushReceipt[]
+}
+
+model NativePushReceipt {
+  id        String @id
+  deviceId  String
+  device    NativePushDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  checkAt   DateTime
+  outcome   String?
+  @@index([outcome, checkAt])
+}
+
 model UserSession {
+  nativeDevice NativePushDevice?
   id         String   @id
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)

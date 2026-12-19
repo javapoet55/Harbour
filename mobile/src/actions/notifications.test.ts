@@ -81,11 +81,7 @@ describe('the notification category', () => {
 });
 
 /**
- * There is NO device-token registration to test, on either side.
- *
- * The Swift app never calls `registerForRemoteNotifications` and posts no token anywhere, and the
- * server's only push path is Web Push over VAPID (`src/app/api/push-subscriptions/route.ts`), which
- * takes a browser `PushSubscription`, not an APNs or FCM token. So this module registers nothing.
+ * Token registration belongs to lib/nativePush, separate from the local action scheduler.
  */
 it('exports no token-registration function', () => {
   const module = jest.requireActual('./notifications') as Record<string, unknown>;

@@ -1,3 +1,4 @@
+import { checkNativeReceipts } from '@/server/native-push';
 import { healthRoute } from '@/server/health/telemetry';
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/server/auth';
@@ -27,7 +28,9 @@ async function healthHandlerPOST(req: Request) {
     } else {
       await requireUser();
     }
-    return NextResponse.json(await tickReminders());
+    const result = await tickReminders();
+    if (cronSecret) await checkNativeReceipts().catch(() => console.warn('Push receipt check deferred'));
+    return NextResponse.json(result);
   }
   const user = await requireUser();
   if (body.action === 'ack' && body.reminderId) {

@@ -7,6 +7,7 @@ export type CalendarWrite = {
   startAt: Date;
   endAt: Date;
   notes?: string;
+  previousNotes?: string;
   externalId?: string;
   creationKey?: string;
   allDay?: boolean;

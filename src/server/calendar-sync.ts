@@ -191,7 +191,7 @@ export async function syncConnection(userId: string, connectionId: string) {
     }
     const fields = {
       title: event.title,
-      notes: event.notes ?? '',
+      notes: event.notes ?? row?.notes ?? '',
       startAt: event.startAt,
       endAt: event.endAt,
       allDay: event.allDay ?? false,
@@ -217,8 +217,6 @@ export async function syncConnection(userId: string, connectionId: string) {
     if (row.deletedAt) continue;
     const task = tasks.get(row.id);
     const derived = fromEvents.get('calendar-task:' + row.id);
-    // A Microsoft preview can be truncated. Keep the full local notes when the prefix matches.
-    if ((original || task) && connection.provider === 'microsoft' && row.notes.startsWith(fields.notes)) fields.notes = row.notes;
     writes.push(async (tx) => {
       const saved = await tx.calendarEvent.updateMany({
         where: { id: row.id, userId, updatedAt: row.updatedAt },
@@ -345,6 +343,7 @@ async function writeTask(userId: string, task: Task) {
     startAt,
     endAt,
     notes: task.notes,
+    ...(connection.provider === 'microsoft' && matches[0] ? { previousNotes: matches[0].notes } : {}),
     creationKey: creationKey(connection.id, 'task:' + task.id),
     externalId: task.externalEventId ?? undefined,
   });
@@ -396,7 +395,7 @@ const gone = (error: unknown) => [404, 410].includes(Number((error as { status?:
 export async function pushEventToExternal(
   userId: string,
   eventIds: string | string[],
-  options: { skipPushed?: boolean } = {},
+  options: { skipPushed?: boolean; previousNotes?: string } = {},
 ): Promise<CalendarPushResult> {
   const ids = Array.isArray(eventIds) ? eventIds : [eventIds];
   let events;
@@ -481,7 +480,8 @@ export async function pushEventToExternal(
             if (externalId && (options.skipPushed || !event?.pushedExternalId)) return false;
             const write = {
               title: current.title,
-              notes: current.notes,
+              notes: connection.provider === 'microsoft' && externalId && options.previousNotes === undefined ? undefined : current.notes,
+              ...(connection.provider === 'microsoft' ? { previousNotes: options.previousNotes } : {}),
               location: current.location,
               startAt: current.startAt,
               endAt: current.endAt,
@@ -549,6 +549,7 @@ export async function writeImportedEvent(row: CalendarEvent, changes: { title?: 
     try {
       if (changes) await provider.upsert({ externalId, title: changes.title ?? row.title,
         notes: changes.notes, location: changes.location,
+        ...(connection.provider === 'microsoft' ? { previousNotes: row.notes } : {}),
         startAt: changes.startAt ?? row.startAt, endAt: changes.endAt ?? row.endAt });
       else await provider.remove(externalId);
     } catch (error) {

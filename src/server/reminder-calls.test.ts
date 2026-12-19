@@ -17,7 +17,7 @@ import {
 } from './reminder-calls';
 
 const NOW = new Date('2026-11-21T17:30:00Z');
-const task = { id: 't1', userId: 'u1', title: 'Call the dentist', notes: 'Ask about Tuesday & bring the <insurance> card', status: 'PLANNED', deletedAt: null, notifyCall: true, reminderAt: NOW };
+const task = { updatedAt: NOW, id: 't1', userId: 'u1', title: 'Call the dentist', notes: 'Ask about Tuesday & bring the <insurance> card', status: 'PLANNED', deletedAt: null, notifyCall: true, reminderAt: NOW };
 const loaded = (over: Record<string, unknown> = {}) => ({
   id: 'c1', userId: 'u1', taskId: 't1', fireAt: NOW, attempt: 1, status: 'DIALING', twilioCallSid: 'CA1',
   task, user: { name: 'Sri Kumar', timeZone: 'America/New_York' }, ...over,
@@ -123,30 +123,38 @@ describe('dialReminderCall', () => {
 });
 
 describe('webhooks', () => {
-  it('reads the reminder to a person and leaves it on voicemail', async () => {
+  const params = { To: '+15550001111', CallSid: 'CA1', AnsweredBy: 'human' };
+  beforeEach(() => db.nutritionCallSettings.findUnique.mockResolvedValue({ phoneE164: params.To, phoneVerifiedAt: NOW }));
+  it.each(['machine_end_beep', 'fax', 'unknown', ''])('never speaks private data to %s', async AnsweredBy => {
     db.reminderCall.findUnique.mockResolvedValue(loaded());
-    const human = await reminderCallTwiml('c1', { CallSid: 'CA1', AnsweredBy: 'human' });
-    expect(human).toContain('Hi Sri, this is NexDo with your 12:30 PM reminder.');
-    expect(human).toContain('Call the dentist. Details: Ask about Tuesday &amp; bring the &lt;insurance&gt; card');
-    expect(human).toContain('<Gather');
-    expect(db.reminderCall.update.mock.calls[0][0].data.status).toBe('IN_PROGRESS');
-
-    db.reminderCall.findUnique.mockResolvedValue(loaded());
-    const machine = await reminderCallTwiml('c1', { CallSid: 'CA1', AnsweredBy: 'machine_end_beep' });
-    expect(machine).toContain('Call the dentist.');
-    expect(machine).not.toContain('<Gather');
-    expect(db.reminderCall.update.mock.calls[1][0].data.status).toBe('VOICEMAIL');
+    const xml = await reminderCallTwiml('c1', { ...params, AnsweredBy });
+    expect(xml).toContain('<Hangup/>');
+    expect(xml).not.toContain('<Say');
   });
-  it('hangs up on a request for a different Twilio call', async () => {
-    db.reminderCall.findUnique.mockResolvedValue(loaded());
-    expect(await reminderCallTwiml('c1', { CallSid: 'CA-other' })).toContain('<Hangup/>');
-    expect(db.reminderCall.update).not.toHaveBeenCalled();
+  it.each([{deletedAt: NOW},{notifyCall:false},{status:'COMPLETED'},{status:'CANCELLED'},{reminderAt:new Date(+NOW+60000)}])('rejects obsolete calls %o', async change => {
+    db.reminderCall.findUnique.mockResolvedValue(loaded({task:{...task,...change}}));
+    expect(await reminderCallTwiml('c1', params)).not.toContain('<Say');
+    db.reminderCall.findUnique.mockResolvedValue(loaded({status:'IN_PROGRESS',task:{...task,...change}}));
+    for (const Digits of ['1','2']) expect(await reminderCallGather('c1',{...params,Digits},true)).not.toContain('<Say');
+    expect(tasks.completeTask).not.toHaveBeenCalled();
   });
-  it('repeats on 1 and marks the reminder done on 2', async () => {
-    db.reminderCall.findUnique.mockResolvedValue(loaded({ status: 'IN_PROGRESS' }));
-    expect(await reminderCallGather('c1', { CallSid: 'CA1', Digits: '1' })).toContain('Here it is again.');
-    expect(await reminderCallGather('c1', { CallSid: 'CA1', Digits: '2' })).toContain('marked it complete');
-    expect(tasks.completeTask).toHaveBeenCalledWith('u1', 't1', true);
+  it('requires a matching call and verified phone', async () => {
+    db.reminderCall.findUnique.mockResolvedValue(loaded());
+    for (const change of [{CallSid:'CA-other'},{To:'+15550002222'},{CallSid:''}])
+      expect(await reminderCallTwiml('c1',{...params,...change})).not.toContain('<Say');
+  });
+  it('requires a keypress, then checks again before repeating or completing', async () => {
+    db.reminderCall.findUnique.mockResolvedValue(loaded());
+    const prompt = await reminderCallTwiml('c1',params);
+    expect(prompt).toContain('Press 1');
+    expect(prompt).not.toMatch(/dentist|insurance|Sri/);
+    db.reminderCall.findUnique.mockResolvedValue(loaded({status:'IN_PROGRESS'}));
+    await reminderCallGather('c1',{...params,Digits:'2'});
+    expect(tasks.completeTask).not.toHaveBeenCalled();
+    expect(await reminderCallGather('c1',{...params,Digits:'1'})).toContain('Call the dentist');
+    expect(await reminderCallGather('c1',{...params,Digits:'1'},true)).toContain('Here it is again');
+    await reminderCallGather('c1',{...params,Digits:'2'},true);
+    expect(tasks.completeTask).toHaveBeenCalledWith('u1','t1',true,NOW);
   });
   it('tries a missed call once more, five minutes later, and stops there', async () => {
     db.reminderCall.findUnique.mockResolvedValue(loaded());

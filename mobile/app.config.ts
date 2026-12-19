@@ -160,13 +160,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       { microphonePermission: false, enableBackgroundPlayback: true },
     ],
     [
-      // Phase 8 reminders. Local notifications only — the Swift app registers no device token and the
-      // server has no APNs or FCM path (see "Backend gaps" in docs/IOS_TO_REACT_NATIVE.md).
-      //
+      // Shared notification channel for local reminders and remote Expo alerts.
       // The small icon and colour are ANDROID-ONLY and have no Swift counterpart: Android requires a
       // monochrome small icon, and without one the launcher icon is used and renders as a grey square.
       'expo-notifications',
       {
+        defaultChannel: 'reminders',
         icon: './assets/android-icon-monochrome.png',
         color: '#3D29F0',
       },
