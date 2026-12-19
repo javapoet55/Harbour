@@ -1,15 +1,15 @@
 'use client';
 import { LocalVoice } from '@/lib/listen-local-voice';
-import {StoryActions} from '@/lib/radio-actions';
+import {BriefLengths,StoryActions} from '@/lib/radio-actions';
 import type {Lens} from '@/lib/radio-plan';
 import {Pause,Play,X,Sparkles} from 'lucide-react';
 import {PickAudio} from './pick-audio';
 import {RadioHeader,RadioNav} from './radio';
 import { useEffect,useMemo,useRef,useState } from 'react';
-import { endpoint,language,rates,splitText,type Reader,type Mode,type RecordingRequest,type Source } from '@/lib/use-reader';
+import { endpoint,language,rates,splitText,type Reader,type BriefVoice,type Mode,type RecordingRequest,type Source } from '@/lib/use-reader';
 
-export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:RecordingRequest):Promise<Source>{
-  const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(daily??{id,mode,lens})});
+export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:RecordingRequest,seconds?:Source["seconds"],voice?:BriefVoice):Promise<Source>{
+  const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(daily??{id,mode,lens,seconds,voice})});
   const body=await res.json();
   if(daily && 'ids' in daily && ((res.status===409 && ['busy','exhausted'].includes(body.fallback)) ||
     (res.status===502 && body.fallback==='failed'))) return body;
@@ -19,6 +19,20 @@ export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:Recordin
 function get(key:string){try{return localStorage.getItem(key)??'';}catch{return '';}}
 function save(key:string,value:string){try{localStorage.setItem(key,value);}catch{}}
 
+function BriefPlayer({r}:{r:Reader}) {
+  const source=r.source!;
+  const [failed,fail]=useState(false);
+  return <>
+    {source.mp3 && <audio controls autoPlay style={{width:'100%'}} aria-label="Quick Brief AI narration"
+      src={'data:audio/mpeg;base64,'+source.mp3} onError={()=>fail(true)}
+      onLoadedMetadata={e=>{e.currentTarget.playbackRate=r.rate}} onEnded={r.station?r.next:undefined}/>}
+    {r.station && <RadioNav reader={r}/>}
+    {source.voiceNotice && <p role="status">{source.voiceNotice}</p>}
+    {failed && <p role="alert">Audio could not play. Read the transcript below.</p>}
+    {r.station?.mode!=='Driving' && <details open={!source.mp3||failed}><summary>Transcript</summary>
+      <p style={{whiteSpace:'pre-line'}}>{source.text}</p></details>}
+  </>;
+}
 function DailyPlayer({r}:{r:Reader}){
  const ref=useRef<HTMLAudioElement>(null);
  const [playing,play]=useState(false),[failed,fail]=useState(false);
@@ -146,7 +160,7 @@ function Narrator({reader}:{reader:Reader}){
 export function ReaderPanel({reader:r}:{reader:Reader}){
   const panel=useRef<HTMLDivElement>(null);
   const open=!!r.active;
-  useEffect(()=>{if(open)panel.current?.querySelector("section")?.scrollIntoView({block:'nearest'});},[open]);
+  useEffect(()=>{if(open)panel.current?.querySelector("section")?.scrollIntoView?.({block:'nearest'});},[open]);
   const playlist=r.station?.mode==='Playlist';
   const podcast=playlist||!!r.station?.channelId;
   const extras=r.active&&<>
@@ -165,12 +179,12 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
       </svg>}
       {playlist&&r.notice&&<p role="status">{r.notice}</p>}
       {r.active&&<>
-        <small>{r.answer?'AI ANSWER':podcast?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Verify with the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':podcast?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Check the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
-        {r.explore?null:r.error?<p role="alert">{r.error} {(podcast||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.audio?podcast?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{podcast||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
+        {r.explore?null:r.active.mode==='brief'&&!r.station&&!r.active.seconds?<BriefLengths r={r}/>:r.error?<p role="alert">{r.error} {(podcast||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.seconds?<BriefPlayer key={r.key} r={r}/>:r.source.audio?podcast?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{podcast||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}
-        {playlist&&<details><summary><Sparkles size={16}/> AI Quick Brief</summary>
-          <p>This sends article text to OpenAI for summarization and leaves the playlist.</p>
+        {playlist&&!r.active.item.aiRestricted&&r.active.item.category!=='india'&&<details><summary><Sparkles size={16}/> AI Quick Brief</summary>
+          <p>Choose a length to hear this story with an AI voice. Opening the brief leaves this playlist.</p>
           <button onClick={()=>r.start(r.active!.item,'brief')}>Start brief</button>
         </details>}
         {playlist?<details><summary>More story actions</summary>{extras}</details>:extras}

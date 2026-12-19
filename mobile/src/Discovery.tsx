@@ -41,7 +41,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
       {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
       <Text style={{color}}>{s.edition?'Last 72 hours · '+s.edition+' · ':''}{s.data.language}</Text></>}
     </>}
-    <Text style={{color}}>Listen Now uses a device voice. AI Quick Brief sends article text to OpenAI for summarization.</Text>
+    <Text style={{color}}>Listen Now uses a device voice. AI Quick Brief offers personalized OpenAI narration in three lengths.</Text>
     {!library&&!!s.fallbackNote&&<Text style={{color}}>{s.fallbackNote}</Text>}
     {s.data&&!rows.length&&<Text style={{color}}>{library?'Save a pick in Discover to find it here.':s.empty}</Text>}
     {!library&&s.filter!=='Saved'&&s.current&&s.data&&!rows.length&&<View style={styles.row}>
@@ -59,7 +59,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         <View style={styles.row}>
           {item.kind==='article'&&<>
             <Chip label="▶ Listen Now" active press={()=>reader.start(item,'article')}/>
-            <Chip label="✦ AI Quick Brief" press={()=>reader.start(item,'brief')}/>
+            {!item.aiRestricted && item.category !== 'india' && <Chip label="✦ AI Quick Brief" press={()=>reader.start(item,'brief')}/>}
             <Chip label={reader.queue.some(i=>i.id===item.id)?'✓ Queued':'+ Queue'} press={()=>reader.toggle(item)}/>
           </>}
           <Chip label={(item.kind==='article'?'Original article':openLabel(item))+' ↗'} press={()=>{

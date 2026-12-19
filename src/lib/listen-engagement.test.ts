@@ -3,6 +3,7 @@ import { it, expect, vi, afterEach } from 'vitest';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useDiscovery } from './use-discovery';
+import { ReaderPanel } from '@/app/listen/reader';
 import { useReader } from './use-reader';
 import type { DiscoveryData, DiscoveryItem } from './listen-discovery';
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -30,13 +31,13 @@ const load = vi.fn(async (): Promise<DiscoveryData> => ({
 const post = vi.fn(async () => ({ status: 'SUCCESS' }));
 const audio = vi.fn(async () => ({ owner: 'me', audio: 'mock', text: 'Hi' }));
 let d: ReturnType<typeof useDiscovery>, r: ReturnType<typeof useReader>;
-async function mount(library = false) {
+async function mount(library = false, container?: HTMLElement) {
   function App() {
     d = useDiscovery(load, post, library);
     r = useReader(audio);
-    return null;
+    return container ? createElement(ReaderPanel,{reader:r}) : null;
   }
-  root = createRoot(document.createElement('div'));
+  root = createRoot(container ?? document.createElement('div'));
   await act(async () => root.render(createElement(App)));
 }
 afterEach(async () => {
@@ -145,4 +146,37 @@ it('still searches in Discover without losing a bookmark saved during the search
   );
   expect(d.saved(a)).toBe(true);
   expect(d.items).toEqual([b]);
+});
+
+it('waits for the selected length and ignores late brief responses after closing', async () => {
+  await mount();
+  await act(async()=>r.start(a,'brief'));
+  expect(audio).not.toHaveBeenCalled();
+  let finish!:()=>void;
+  audio.mockImplementationOnce(()=>new Promise(resolve=>{
+    finish=()=>resolve({owner:'me',audio:'mock',text:'late'});
+  }));
+  await act(async()=>r.start(a,'brief',180));
+  expect(audio).toHaveBeenCalledWith('a','brief',undefined,undefined,180,'coral');
+  await act(async()=>r.close());
+  await act(async()=>finish());
+  expect(r.source).toBeUndefined();
+  expect(r.active).toBeUndefined();
+});
+
+it('shows the transcript, suggested task and Q&A after web playback finishes',async()=>{
+  const container=document.createElement('div');
+  await mount(false,container);
+  await act(async()=>r.start(a,'brief'));
+  const oneMinute=Array.from(container.querySelectorAll('button')).find(b=>b.textContent==='1 min')!;
+  audio.mockResolvedValueOnce({...{mp3:'YWJj',seconds:60,why:'A reason',task:'Compare costs',personal:true},owner:'me',audio:'',text:'Summary'});
+  await act(async()=>oneMinute.click());
+  expect(audio).toHaveBeenCalledWith(a.id,'brief',undefined,undefined,60,'coral');
+  const player=container.querySelector('audio')!;
+  expect(player.src).toMatch(/^data:audio\/mpeg/);
+  await act(async()=>{player.dispatchEvent(new Event('ended'));});
+  expect(container.textContent).toContain('Why this matters to you');
+  expect(container.textContent).toContain('Compare costs');
+  expect(container.textContent).toContain('Add to Tasks');
+  expect(container.querySelector('[aria-label="Ask about this article"]')).toBeTruthy();
 });

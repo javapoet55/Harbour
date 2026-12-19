@@ -3,9 +3,18 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import type { DiscoveryItem } from './listen-discovery';
 import { radioLead, type Station, type Format } from './listen-radio';
 export type Mode = 'article' | 'brief';
-export type Reading = { item: DiscoveryItem; mode: Format };
+export type BriefVoice = 'coral' | 'ash';
+export type BriefSeconds = 30 | 60 | 180;
+export type Reading = { seconds?: BriefSeconds; item: DiscoveryItem; mode: Format };
 export type DailyRequest = { ids: string[]; index: number; lens?: Lens };
-export type Source = { audio?: string; text: string; owner: string };
+export type Source = {
+  seconds?: BriefSeconds;
+  mp3?: string;
+  why?: string;
+  task?: string;
+  personal?: boolean;
+  voiceNotice?: string;
+  audio?: string; text: string; owner: string };
 export const endpoint = '/api/listen/reader';
 export const rates = [0.75, 1, 1.25, 1.5, 2];
 export const language = (item: DiscoveryItem) =>
@@ -25,7 +34,7 @@ export function splitText(text: string, limit: number) {
   if (rest) chunks.push(rest);
   return chunks;
 }
-export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: DailyRequest) => Promise<Source>) {
+export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: DailyRequest, seconds?: BriefSeconds, voice?: BriefVoice) => Promise<Source>) {
   const [active, setActive] = useState<Reading>(),
     [source, setSource] = useState<Source>(),
     [error, setError] = useState('');
@@ -95,11 +104,21 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
       setSource(cached ?? { owner, text: radioLead(item, index) });
       return;
     }
-    load(item.id, format, format === 'brief' ? session.lens : undefined)
+    const slot = session.budget?.seconds[index] ?? 60;
+    const result = format === 'brief'
+      ? load(item.id, format, session.lens, undefined, slot < 60 ? 30 : 60)
+      : load(item.id, format, undefined);
+    result
       .then((value) => {
         if (request !== pending.current) return;
         if (value.owner !== owner) {
           setError('Account changed. Reload Listen.');
+          return;
+        }
+        if (format === 'brief' && value.seconds) {
+          if (cache.current.size >= 3) cache.current.clear();
+          cache.current.set(item.id, value);
+          setSource(value);
           return;
         }
         const full = radioLead(item, index) + '. ' + value.text;
@@ -142,14 +161,18 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
     setActive(undefined);
     setError('');
   }
-  function start(item: DiscoveryItem, mode: Mode) {
+  function start(item: DiscoveryItem, mode: Mode, seconds?: BriefSeconds, focus?: string, voice: BriefVoice = 'coral') {
     leave();
     const request = ++pending.current;
     update(waiting.current.filter((i) => i.id !== item.id));
     setSource(undefined);
     setError('');
-    setActive({ item, mode });
-    load(item.id, mode)
+    setActive({ item, mode, seconds });
+    // Choosing a length is explicit. Opening the picker must not use any quota.
+    if (mode === 'brief' && !seconds) return;
+    const lens = focus ? {focus,role:'',style:'',level:''} : undefined;
+    const result = mode === 'brief' ? load(item.id, mode, lens, undefined, seconds, voice) : load(item.id, mode);
+    result
       .then((value) => {
         if (request === pending.current) setSource(value);
       })
@@ -210,14 +233,14 @@ export function useReader(load: (id: string, mode: Mode, lens?: Lens, daily?: Da
         ':' +
         active.item.id +
         ':' +
-        active.mode
+        active.mode + (source.seconds ? ':' + source.seconds : '')
       : '';
   const nowReading = useMemo(
     () => (answer && active ? { ...active, item: { ...active.item, language: answer.language } } : active),
     [answer, active],
   );
   const nowSource = useMemo(
-    () => (answer && source ? { ...source, audio: undefined, text: answer.text } : source),
+    () => (answer && source ? { owner: source.owner, text: answer.text } : source),
     [answer, source],
   );
   return {

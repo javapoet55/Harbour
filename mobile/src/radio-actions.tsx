@@ -283,6 +283,75 @@ export function Stations({ s }: { s: ReturnType<typeof useRadio> }) {
   );
 }
 
+export function BriefLengths({ r }: { r: Reader }) {
+  const [focus, setFocus] = useState('');
+  const [voice, chooseVoice] = useState<'coral'|'ash'>('coral');
+  return (
+    <Panel>
+      <Entry title="What matters to you? (optional)" value={focus} set={setFocus} limit={240} />
+      <Label>AI voice</Label>
+      <Row>
+        <Action title="Coral" active={voice==='coral'} press={()=>chooseVoice('coral')}/>
+        <Action title="Ash" active={voice==='ash'} press={()=>chooseVoice('ash')}/>
+      </Row>
+      <Label>Choose a listening time</Label>
+      <Row>
+        {([30, 60, 180] as const).map(seconds => (
+          <Action key={seconds} title={seconds === 30 ? '30 sec' : seconds === 60 ? '1 min' : '3 min'}
+            press={() => r.start(r.active!.item, 'brief', seconds, focus.trim(), voice)} />
+        ))}
+      </Row>
+      <Label>OpenAI uses the article and your focus or enabled listening preferences for the summary and AI voice. Times are approximate. Daily brief and monthly voice limits apply.</Label>
+    </Panel>
+  );
+}
+
+function BriefInsights({r}:{r:Reader}) {
+  const source = r.source!;
+  const item = r.active!.item;
+  const [saved, setSaved] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [turns, setTurns] = useState<{question:string;answer:string}[]>([]);
+  const {run, status, busy} = useRequest();
+  const prior = turns.at(-1);
+  function ask() {
+    const q = question.trim();
+    if (!q || busy) return;
+    void run(async () => {
+      const result = await post<Insight>({
+        action:'insight', task:'ask', id:item.id, question:q,
+        language:['English','Spanish','Tamil','Hindi'].includes(item.language) ? item.language : 'English',
+        previous:prior && {question:prior.question,answer:prior.answer.slice(0,1200)},
+      });
+      setTurns(old => [...old.slice(-4), { question:q, answer:result.text }]);
+      setQuestion('');
+      return '';
+    });
+  }
+  return (
+    <Panel>
+      <Label>{source.personal ? 'Why this matters to you' : 'Why this matters'}</Label>
+      <Label>{source.why}</Label>
+      {!source.personal && <Label>Enter a focus when choosing the length for a personal explanation.</Label>}
+      <Label>{source.task}</Label>
+      <Action title={saved ? 'Added to Tasks ✓' : '+ Add to Tasks'} active disabled={busy || saved}
+        press={() => run(async () => {
+          await post({
+            title:source.task, notes:[item.publisher, item.url, source.why].join('\n').slice(0,4000),
+            idempotencyKey:'brief:'+item.id+':'+source.task!.slice(0,120),
+          }, '/api/tasks');
+          setSaved(true);
+          return 'Saved with the original article.';
+        })} />
+      {turns.map((turn,i) => <Panel key={i}><Label>{turn.question}</Label><Label>{turn.answer}</Label></Panel>)}
+      <Entry title={prior ? 'Ask a follow-up' : 'Ask about this article'} value={question} set={setQuestion}/>
+      <Action title="Ask NexDo" disabled={busy || !question.trim()} press={ask}/>
+      {!!status && <Label>{status}</Label>}
+      <Label>OpenAI uses the article, question and last exchange. Check answers against the original.</Label>
+    </Panel>
+  );
+}
+
 export function StoryActions({ r }: { r: Reader }) {
   const item = r.active!.item;
   const [question, ask] = useState(''),
@@ -325,8 +394,9 @@ export function StoryActions({ r }: { r: Reader }) {
     );
   return (
     <>
+      {r.source?.why && r.source.task && <BriefInsights r={r}/>}
       <Action
-        title={r.explore ? 'Resume story' : 'Ask, translate or save'}
+        title={r.explore ? 'Resume story' : r.source?.why ? 'Translate, compare or save' : 'Ask, translate or save'}
         disabled={busy}
         press={() => r.setExplore(!r.explore)}
       />
@@ -350,8 +420,8 @@ export function StoryActions({ r }: { r: Reader }) {
             <Action title="Why it matters to me" press={() => insight('why')} />
             <Action title="Compare sources" press={() => insight('compare')} />
           </Row>
-          <Entry title="Ask about this story" value={question} set={ask} />
-          <Action title="Ask NexDo" disabled={!question.trim() || busy} press={() => insight('ask')} />
+          {!r.source?.why && <><Entry title="Ask about this story" value={question} set={ask} />
+          <Action title="Ask NexDo" disabled={!question.trim() || busy} press={() => insight('ask')} /></>}
           {!!status && <Label>{status}</Label>}
           {result && (
             <>

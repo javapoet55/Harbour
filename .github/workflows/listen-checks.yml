@@ -77,7 +77,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- --runInBand src/ListenStations.test.tsx
+      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx
       - name: Check native reader registration
         run: |
           for platform in apple android; do

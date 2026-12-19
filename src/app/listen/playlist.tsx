@@ -55,7 +55,7 @@ function Options({ state: s, reader, item }: Props & { item: DiscoveryItem }) {
               <Sparkles size={16} />
               AI Quick Brief
             </button>
-            <small>Quick Brief sends article text to OpenAI for summarization.</small>
+            <small>Choose 30 sec, 1 min or 3 min with an OpenAI voice.</small>
           </>
         )}
         <a href={item.url} onClick={() => s.track(item.id)} target="_blank" rel="noopener noreferrer">
