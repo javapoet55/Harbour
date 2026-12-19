@@ -486,3 +486,13 @@ it('uses a complete RSS edition without paid search',async()=>{
     expect(fixtures.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({searchCalls:0,tokenCostUsd:0})}));
   }finally{vi.useRealTimers();}
 });
+
+import {isArticleListing} from './listen-supplement';
+it('rejects listing pages from direct feeds, but keeps individual articles', () => {
+  const listing = (title:string, path:string) => isArticleListing({kind:'article', title, url:'https://example.org'+path});
+  expect(listing('Research articles', '/nature/research')).toBe(true);
+  expect(listing('Stories by Michael Carroll', '/people/mc')).toBe(true);
+  expect(listing('All about finance', '/authors/test/')).toBe(true);
+  expect(listing('Research articles are changing', '/news/analysis')).toBe(false);
+  expect(listing('A specific discovery', '/articles/new-study')).toBe(false);
+});

@@ -143,16 +143,17 @@ struct RootView: View {
 }
 
 private enum NexdoTab: String, CaseIterable, Identifiable {
-    case today, tasks, askAI, calendar
+    case today, tasks, askAI, calendar, listen
     var id: String { rawValue }
-    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar" } }
-    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar" } }
+    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar"; case .listen: "Listen" } }
+    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar"; case .listen: "headphones" } }
 }
 
 private struct NexdoTabShell: View {
     @Binding var selection: NexdoTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: AppModel
+    @State private var listen: ListenStore?
     @State private var showingAsk = false
     @State private var askPrompt = ""
     @State private var showingPomodoro = false
@@ -173,6 +174,10 @@ private struct NexdoTabShell: View {
                 case .tasks: TasksView()
                 case .askAI: TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
                 case .calendar: CalendarView()
+                case .listen:
+                    if let listen, listen.owner == model.profile?.id {
+                        ListenView(store: listen)
+                    } else { ProgressView() }
                 }
             }
             .id(selection)
@@ -191,13 +196,19 @@ private struct NexdoTabShell: View {
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selection)
             VStack(spacing: 0) {
+                if let listen, listen.owner == model.profile?.id {
+                    ListenMiniPlayer(player: listen.player) {
+                        selection = .listen
+                        listen.showPlayer = true
+                    }
+                }
                 FocusSessionStrip()
                 HStack(spacing: 4) {
                     ForEach(NexdoTab.allCases) { tab in
                         if tab == .askAI {
                             Button { showingWellness = true } label: {
                                 Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
-                                    .frame(width: 62, height: 58)
+                                    .frame(maxWidth: 54, maxHeight: 54)
                             }
                             .frame(maxWidth: .infinity)
                             .buttonStyle(.plain)
@@ -210,7 +221,7 @@ private struct NexdoTabShell: View {
                             VStack(spacing: 4) {
                                 Image(systemName: tab.icon)
                                     .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
-                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
+                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.7)
                             }
                             .foregroundStyle(activeTab == tab ? Color.nexdoIndigo : Color.nexdoSecondary)
                             .frame(maxWidth: .infinity, minHeight: 52)
@@ -232,6 +243,11 @@ private struct NexdoTabShell: View {
         }
         // On Tasks the tab bar stays at the bottom, under the keyboard, instead of riding up above it during a search.
         .ignoresSafeArea(.keyboard, edges: selection == .tasks ? .bottom : [])
+        .onChange(of: model.profile?.id, initial: true) { _, owner in
+            listen?.end()
+            listen = owner.map { ListenStore(api: model.momentAPI, owner: $0) }
+        }
+        .onDisappear { listen?.end() }
         .onAppear { openPomodoroNotification() }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {

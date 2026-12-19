@@ -40,7 +40,19 @@ const specialist:Partial<Record<Topic['id'],string[]>>={
 // Google News hides the publisher path. Only direct, cited links can
 // distinguish these publishers' blogs from marketplaces and model hubs.
 const directOnly = (host:string) => /(^|\.)(aws\.amazon\.com|huggingface\.co)$/.test(host);
+// Check direct RSS feeds as well as search supplements, including cached editions.
+export function isArticleListing(item: Pick<DiscoveryItem, 'kind' | 'url' | 'title'>) {
+  if (item.kind !== 'article') return false;
+  if (/^(?:(?:research|latest|all|recent|featured|news) (?:articles|stories|posts)|articles|news|archives?|search results|author profile)(?:\s*[|:–—-].*)?$|^(?:stories|articles|posts) by .+/i.test(item.title.trim())) return true;
+  try {
+    const url = new URL(item.url);
+    return (!url.search && url.pathname === '/') ||
+      /\/(?:authors?|contributors?|tags?|categories|category|topics?|archive|search|collections?)(?:\/[^/]+)?\/?$|\/(?:research-articles|articles|news|latest)\/?$/i.test(url.pathname);
+  } catch { return true; }
+}
+
 export function eligibleSupplement(item:DiscoveryItem){
+  if (isArticleListing(item)) return false;
   if(!item.sourceDomain)return true;
   if(directOnly(item.sourceDomain))return false;
   const category=item.category as Topic['id'];

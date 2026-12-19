@@ -1,0 +1,270 @@
+import Combine
+import Foundation
+
+@MainActor final class ListenStore: ObservableObject {
+  let player: ListenPlayer
+  var owner: String { player.owner }
+  var api: APIClient { player.api }
+  @Published var catalog: ListenCatalog?
+  @Published var stations: ListenStationData?
+  @Published var episodes = [ListenEpisode]()
+  @Published var entries = [ListenEntry]()
+  @Published var profile = ListenProfile(topics: ["ai"], language: "Any language")
+  @Published var topic = "ai"
+  @Published var filter = "For You"
+  @Published var tab = "Daily Picks"
+  @Published var calendar = [String]()
+  @Published var changes = [Change]()
+  @Published var message: String?
+  @Published var busy: String?
+  @Published var upload = ListenUpload()
+  @Published var pdfName: String?
+  @Published var station: String?
+  @Published var selected: ListenStory?
+  @Published var showPlayer = false
+  @Published var showTopics = false
+  @Published var showProfile = false
+  @Published var revision = 0
+  private var job: Task<Void, Never>?
+  private var loaded = false
+  private var lastRequest: ListenUpload?
+  private var lastID = UUID()
+  struct Change: Decodable, Identifiable { let id, label: String, previous: String? }
+  struct Result: Decodable {
+    let entries: [ListenEntry]?, profile: ListenProfile?, ids: [String]?, changes: [Change]?,
+      text: String?, sources: [Citation]?
+  }
+  struct Citation: Decodable { let publisher, url: String }
+  init(api: APIClient, owner: String) {
+    player = ListenPlayer(api: api, owner: owner)
+    if let data = try? Data(contentsOf: cache),
+      let saved = try? JSONDecoder().decode([ListenEpisode].self, from: data)
+    {
+      episodes = saved
+    }
+  }
+  var cache: URL { player.folder.appendingPathComponent("library.json") }
+  func cacheEpisodes() {
+    try? JSONEncoder().encode(episodes).write(
+      to: cache, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  }
+  func run(_ name: String, _ block: @escaping @MainActor () async throws -> Void) {
+    guard busy == nil else {
+      message = "Please wait for the current request."
+      return
+    }
+    busy = name
+    message = nil
+    job = Task {
+      defer {
+        busy = nil
+        job = nil
+      }
+      do { try await block() } catch {
+        if !Task.isCancelled { message = error.localizedDescription }
+      }
+    }
+  }
+  func end() {
+    job?.cancel()
+    player.close()
+  }
+  func post<T: Decodable & Sendable>(_ route: String, _ body: [String: Any]) async throws -> T {
+    try Task.checkCancellation()
+    let data = try JSONSerialization.data(withJSONObject: body)
+    return try await api.request("/api/listen" + route, method: "POST", body: data, timeout: 135)
+  }
+  func send(_ route: String, _ body: [String: Any]) async throws {
+    let _: Result = try await post(route, body)
+  }
+  func studio(_ body: [String: Any]) async throws -> Result { try await post("/studio", body) }
+  func discovery() async throws {
+    let d: ListenCatalog = try await api.request("/api/listen/discovery")
+    guard d.owner == owner else { throw APIError.signedOut }
+    if !loaded {
+      profile = d.radioProfile ?? ListenProfile(topics: d.interests, language: d.language)
+      loaded = true
+    }
+    if !d.interests.contains(topic) { topic = d.interests.first ?? "ai" }
+    catalog = d
+  }
+  func loadStations() async throws {
+    let morning = Int(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+    let s: ListenStationData = try await api.request("/api/listen/stations?morning=\(morning)")
+    guard s.owner == owner else { throw APIError.signedOut }
+    stations = s
+  }
+  func library() async throws {
+    let list: [ListenEpisode] = try await api.request("/api/listen")
+    for e in episodes where !list.contains(where: { $0.id == e.id }) { purge(e) }
+    episodes = list
+    cacheEpisodes()
+  }
+  func reloadEntries() async throws { entries = try await studio(["action": "list"]).entries ?? [] }
+  func refresh() async {
+    while busy == "Refreshing" {
+      do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+    }
+    guard busy == nil, !Task.isCancelled, tab != "Create" else { return }
+    busy = "Refreshing"
+    defer { busy = nil }
+    do {
+      switch tab {
+      case "Stations": try await loadStations()
+      case "Library":
+        try await library()
+        try await reloadEntries()
+        try await loadStations()
+        if catalog == nil { try await discovery() }
+      case "My AI Radio":
+        try await discovery()
+        try await reloadEntries()
+      default: try await discovery()
+      }
+    } catch { if !Task.isCancelled { message = error.localizedDescription } }
+  }
+  func bookmark(_ a: ListenStory) {
+    let saved = catalog?.saved.contains { $0.id == a.id } == true
+    run("Saving") {
+      try await self.send("/discovery", ["action": saved ? "remove" : "save", "id": a.id])
+      if saved {
+        self.catalog?.saved.removeAll { $0.id == a.id }
+      } else {
+        self.catalog?.saved.insert(a, at: 0)
+      }
+    }
+  }
+  func saveTopics(_ topics: [String], _ language: String) {
+    run("Saving topics") {
+      try await self.send(
+        "/discovery",
+        ["action": "preferences", "interests": topics, "language": language, "customEditor": true])
+      self.showTopics = false
+      if self.catalog?.radioProfile == nil {
+        self.profile.topics = topics
+        self.profile.language = language
+      }
+      self.topic = topics.last ?? "ai"
+      self.filter = "For You"
+      try await self.discovery()
+    }
+  }
+  func profileJSON() throws -> Any {
+    try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile))
+  }
+  func configure(_ action: String, prompt: String = "") {
+    run("Updating radio") {
+      var body: [String: Any] = ["action": action]
+      if action != "clear" { body["profile"] = try self.profileJSON() }
+      if action == "preview" { body["prompt"] = prompt }
+      let r: Result = try await self.post("/profile", body)
+      self.profile =
+        r.profile
+        ?? ListenProfile(
+          topics: self.catalog?.interests ?? ["ai"],
+          language: self.catalog?.language ?? "Any language")
+      if action != "preview" {
+        self.catalog?.radioProfile = r.profile
+        self.showProfile = false
+        self.message = action == "save" ? "Radio preferences saved." : "Radio preferences cleared."
+      }
+    }
+  }
+  func task(_ body: [String: Any]) async throws {
+    try Task.checkCancellation()
+    let data = try JSONSerialization.data(withJSONObject: body)
+    _ = try await api.requestData("/api/tasks", method: "POST", body: data)
+    revision += 1
+    message = "Added to Tasks."
+  }
+  func reminder() {
+    run("Scheduling") {
+      let data = try JSONSerialization.data(withJSONObject: [
+        "action": "schedule", "routine": self.profile.routine, "time": self.profile.time,
+      ])
+      let reply = try await self.api.requestData("/api/listen/studio", method: "POST", body: data)
+      guard let obj = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
+        let task = obj["task"] as? [String: Any]
+      else { throw APIError.invalidResponse }
+      try await self.task(task)
+    }
+  }
+  func track(_ a: ListenStory, mode: String, station: Bool = false) -> ListenPlayer.Track {
+    .init(
+      title: a.title, lang: a.language, key: mode + a.id, story: a, mode: mode, station: station,
+      lens: mode == "brief" ? profile.lens : nil, text: a.publisher + ". " + a.title)
+  }
+  var lineup: [ListenStory] { catalog?.lineup(profile, calendar: calendar) ?? [] }
+  func radio(_ start: Int = 0) {
+    let rows = lineup
+    let daily = profile.daily ?? true
+    let ids = catalog?.recordingSlots(for: rows) ?? rows.map(\.id)
+    let list = rows.enumerated().dropFirst(start).map { i, a in
+      var t = track(a, mode: daily ? "daily" : profile.format ?? "headline")
+      t.presentation = profile.mode ?? "Everyday"
+      if daily {
+        t.mix = ids
+        t.index = ids.firstIndex(of: a.id) ?? i
+        t.lens = profile.lens.values.allSatisfy { $0.isEmpty } ? nil : profile.lens
+      }
+      return t
+    }
+    player.play(list, minutes: daily ? 0 : profile.minutes)
+    if !list.isEmpty { showPlayer = true }
+  }
+  func purge(_ e: ListenEpisode) {
+    if player.current?.episode?.id == e.id { player.close() }
+    try? FileManager.default.removeItem(at: player.file(e.id))
+    UserDefaults.standard.removeObject(
+      forKey: "listen." + player.folder.lastPathComponent + ".episode" + e.id)
+  }
+  func delete(_ e: ListenEpisode) {
+    run("Deleting") {
+      try await self.send("", ["action": "delete", "id": e.id])
+      self.purge(e)
+      self.episodes.removeAll { $0.id == e.id }
+      self.cacheEpisodes()
+    }
+  }
+  func create(_ previous: ListenEpisode? = nil) {
+    run("Preparing podcast") {
+      var e: ListenEpisode
+      if let previous {
+        e = previous
+      } else {
+        var form = self.upload
+        if form != self.lastRequest {
+          self.lastID = UUID()
+          self.lastRequest = form
+        }
+        form.requestId = self.lastID
+        let boundary = UUID().uuidString
+        e = try await self.api.request(
+          "/api/listen", method: "POST", body: form.payload(boundary: boundary), timeout: 145,
+          contentType: "multipart/form-data; boundary=" + boundary)
+        self.lastID = UUID()
+        self.lastRequest = nil
+        self.upload = ListenUpload()
+        self.pdfName = nil
+      }
+      self.tab = "Library"
+      repeat {
+        self.episodes.removeAll { $0.id == e.id }
+        self.episodes.insert(e, at: 0)
+        self.cacheEpisodes()
+        if e.ready { break }
+        let n = e.parts.filter(\.ready).count
+        self.busy = "Recording part \(n+1) of \(e.parts.count)"
+        let next: ListenEpisode = try await self.post("", ["action": "next", "id": e.id])
+        guard next.parts.filter(\.ready).count > n else {
+          throw APIError.server(409, "Recording is still pending. Resume from Library.")
+        }
+        e = next
+      } while !Task.isCancelled
+      try Task.checkCancellation()
+      _ = try await self.player.download(e)
+      self.revision += 1
+      self.message = "Podcast ready for offline listening."
+    }
+  }
+}
