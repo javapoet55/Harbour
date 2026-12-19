@@ -68,3 +68,22 @@ private func taskFixture() throws -> NexdoTask {
     #expect(try draft.detailsBody(comparedTo: draft) == Data("{}".utf8))
     #expect(try draft.scheduleBody(comparedTo: draft) == nil)
 }
+
+@Test func taskClarificationDoesNotRenameOrEraseProgress() throws {
+    let task = try taskFixture()
+    let body = try TaskDraft(task: task).addingNextStep("Review summary")
+    let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+    #expect(json["title"] == nil)
+    #expect(json["subtasks"] as? [String] == ["Read draft", "Review summary"])
+    var draft = TaskDraft(task: task)
+    draft.title = String(repeating: "a", count: 201)
+    #expect(!draft.isValid)
+}
+
+@Test func taskCreateRetriesUseOneKeyAndEditsOmitIt() throws {
+    for create in [true, false] {
+        let input = TaskSaveInput(title: "QA", notes: "", durationMin: 20, isNew: create, idempotencyKey: "qa-key")
+        let body = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) as? [String: Any])
+        #expect((body["idempotencyKey"] as? String) == (create ? "qa-key" : nil))
+    }
+}

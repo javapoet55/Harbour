@@ -6,7 +6,7 @@ import type { Prisma } from '@/generated/prisma';
 import { prisma } from './db';
 import { validateProjectAssignment } from './projects';
 import { zonedDateTime, tzToday } from '@/lib/time';
-import { cancelTaskReminders, scheduleDefaultReminders } from './reminders';
+import { cancelTaskReminders, reconcileTaskAlerts, scheduleDefaultReminders } from './reminders';
 import { inc } from '@/lib/metrics';
 
 export async function createTask(input: {
@@ -88,6 +88,7 @@ export async function updateTask(userId: string, id: string, data: Prisma.TaskUp
     if (data.project?.connect?.id) await validateProjectAssignment(tx, userId, data.project.connect.id);
     const updated = await tx.task.update({ where: { id }, data });
     if (updated.deletedAt || ['COMPLETED', 'CANCELLED'].includes(updated.status)) await cancelTaskReminders(tx, userId, id);
+    else if ((updated.startAt || updated.reminderAt) && (updated.critical !== existing.critical || existing.status === 'COMPLETED')) await reconcileTaskAlerts(tx, updated);
     if (updated.title !== existing.title || updated.notes !== existing.notes) await classifyNewTask(tx, updated);
     return updated;
   });
@@ -213,17 +214,20 @@ export async function scheduleTask(userId: string, id: string, startAt: Date, du
     const startAndDueCoupled = task.dueAt != null && task.startAt != null && task.dueAt.getTime() === task.startAt.getTime();
     const shiftedDueAt = startAndDueCoupled ? new Date(startAt) : task.dueAt;
     const shiftedReminderAt = task.reminderAt && task.startAt ? new Date(task.reminderAt.getTime() + startAt.getTime() - task.startAt.getTime()) : task.reminderAt;
-    return tx.task.update({ where: { id }, data: {
+    const status = typeof metadata.status === 'string' ? metadata.status : task.status === 'INBOX' ? 'PLANNED' : task.status;
+    const updated = await tx.task.update({ where: { id }, data: {
       ...metadata,
       startAt,
-      completedAt: null,
+      completedAt: status === 'COMPLETED' ? task.completedAt : null,
       dueAt: shiftedDueAt,
       reminderAt: shiftedReminderAt,
       durationMin: duration,
-      status: typeof metadata.status === 'string' ? metadata.status : 'PLANNED',
+      status,
       postponeCount: postponed ? { increment: 1 } : undefined,
       lastRescheduledAt: postponed ? new Date() : undefined,
     } });
+    await reconcileTaskAlerts(tx, updated);
+    return updated;
   });
 }
 
