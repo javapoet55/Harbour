@@ -643,10 +643,10 @@ final class AppModel: ObservableObject {
         return try JSONEncoder().encode(response)
     }
 
-    func saveTask(id: String?, title: String, notes: String, duration: Int, scheduledAt: Date? = nil, projectId: String? = nil) async -> Bool {
+    func saveTask(id: String?, title: String, notes: String, duration: Int, scheduledAt: Date? = nil, projectId: String? = nil, submissionID: String? = nil) async -> Bool {
         var saved = false
         await perform(errorMessage: "Couldn’t update your task. Refresh to check its current state before retrying.") {
-            let input = TaskSaveInput(title: title, notes: notes, durationMin: duration, isNew: id == nil, scheduledAt: scheduledAt, projectId: projectId)
+            let input = TaskSaveInput(title: title, notes: notes, durationMin: duration, isNew: id == nil, scheduledAt: scheduledAt, projectId: projectId, idempotencyKey: submissionID)
             let response: TaskResponse = try await scheduleRequest(id.map { "/api/tasks/\($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!)" } ?? "/api/tasks", method: id == nil ? "POST" : "PATCH", body: JSONEncoder().encode(input))
             replaceTask(response.task)
             tasksLoadFailed = false
@@ -658,7 +658,7 @@ final class AppModel: ObservableObject {
     func saveClarifiedStep(_ task: NexdoTask, title: String) async -> Bool {
         var saved = false
         await perform {
-            let body = try JSONSerialization.data(withJSONObject: ["title": title, "subtasks": [title]])
+            let body = try TaskDraft(task: task).addingNextStep(title)
             let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: body)
             replaceTask(response.task)
             try await loadTasks()
@@ -761,11 +761,20 @@ final class AppModel: ObservableObject {
 
     func changeTaskStatus(_ task: NexdoTask, status: String) async throws {
         guard !busy else { throw TaskEditError.busy }
-        if focusSession?.taskID == task.id && status == "COMPLETED" { try await finishFocus() }
+        if focusSession?.taskID == task.id && ["COMPLETED", "CANCELLED"].contains(status) { try await finishFocus() }
         busy = true
         defer { busy = false }
         let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: JSONEncoder().encode(["status": status]))
         replaceTask(response.task)
+        if status == "CANCELLED" {
+            tasks.removeAll { $0.id == task.id }
+            if let old = agenda {
+                agenda = Agenda(timeZone: old.timeZone, range: old.range, tasks: old.tasks.filter { $0.id != task.id },
+                                events: old.events, overdue: old.overdue.filter { $0.id != task.id })
+            }
+            refreshSupplementaryData()
+            return
+        }
         // Completion can create the next occurrence; use the existing task retrieval.
         if task.recurrence != nil && status == "COMPLETED" {
             if let response: TasksResponse = try? await api.request("/api/tasks") { tasks = response.tasks }

@@ -17,6 +17,7 @@ struct TaskDetailsView: View {
     @State private var newStep = ""
     @State private var hasBusinessResearch = false
     @State private var showMoreDetails = false
+    @State private var confirmingDelete = false
     @State private var working = false
     @State private var message: String?
     @FocusState private var focus: Field?
@@ -78,6 +79,21 @@ struct TaskDetailsView: View {
                                 .accessibilityLabel("Task notes")
                                 .modifier(DetailInput())
                         }.id(Field.notes)
+                        }
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            Label("Delete task", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .disabled(blocked)
+                        .confirmationDialog("Delete this task and cancel its reminders?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                            Button("Delete task", role: .destructive) {
+                                run {
+                                    try await model.changeTaskStatus(currentTask, status: "CANCELLED")
+                                    closeTaskDetails()
+                                }
+                            }
+                            Button("Cancel", role: .cancel) {}
                         }
                     }
                     .padding(20)

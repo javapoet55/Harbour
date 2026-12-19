@@ -2257,6 +2257,7 @@ struct TaskEditor: View {
     @State private var projectID: String?
     @State private var projectInitialized = false
     @State private var title = ""
+    @State private var submissionID = UUID().uuidString
     @State private var checkingAvailability = false
     @State private var notes = ""
     @State private var duration = 30
@@ -2535,7 +2536,7 @@ struct TaskEditor: View {
         Task {
             defer { checkingAvailability = false }
 
-            if await model.saveTask(id: task?.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), notes: notes, duration: duration, scheduledAt: task == nil || dateExplicitlyChosen ? resolvedCreationDate : nil, projectId: projectID) {
+            if await model.saveTask(id: task?.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), notes: notes, duration: duration, scheduledAt: task == nil || dateExplicitlyChosen ? resolvedCreationDate : nil, projectId: projectID, submissionID: submissionID) {
                 dismiss()
             }
         }

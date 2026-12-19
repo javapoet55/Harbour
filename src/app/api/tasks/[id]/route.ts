@@ -7,7 +7,6 @@ import type { Prisma } from '@/generated/prisma';
 import { requireUser } from '@/server/auth';
 import { completeTask, deleteTask, scheduleTask, startTask, updateTask, finishFocusWork } from '@/server/tasks';
 import { pushTaskToExternal } from '@/server/calendar-sync';
-import { scheduleDefaultReminders } from '@/server/reminders';
 import { jsonError } from '@/lib/http';
 import { zonedDateTime } from '@/lib/time';
 import { generateReplanProposal } from '@/server/replanner';
@@ -24,6 +23,9 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
     const { id } = await ctx.params;
     const body = await req.json();
     validateTaskDates(body);
+    if (body.title !== undefined && (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 200)) throw new Error('INVALID_TASK');
+    if (body.subtasks !== undefined && (!Array.isArray(body.subtasks) || body.subtasks.length > 50 ||
+      body.subtasks.some((item: unknown) => typeof item !== 'string' || !item.trim()))) throw new Error('INVALID_TASK');
     if (body.projectId !== undefined && (body.status !== undefined || body.focusAction)) {
       return NextResponse.json({ error: 'Save the project assignment separately from status or focus changes.' }, { status: 400 });
     }
@@ -109,7 +111,7 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
       const projectId = parseProjectId(body.projectId);
       data.project = projectId === null ? { disconnect: true } : { connect: { id: projectId } };
     }
-    if (typeof body.title === 'string') data.title = body.title;
+    if (typeof body.title === 'string') data.title = body.title.trim();
     if (typeof body.notes === 'string') data.notes = body.notes;
     if (typeof body.status === 'string') data.status = body.status;
     if (typeof body.priority === 'string') data.priority = body.priority;
@@ -125,18 +127,28 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
     }
     if (typeof body.critical === 'boolean') data.critical = body.critical;
     if (['LOW', 'MEDIUM', 'HIGH'].includes(body.energyLevel)) data.energyLevel = body.energyLevel;
+    if (Array.isArray(body.subtasks)) {
+      // Older clients send titles only. Match each occurrence once and keep its completion history.
+      const remaining = await prisma.subtask.findMany({
+        where: { taskId: id, task: { userId: user.id, deletedAt: null } }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      });
+      const update = [], create = [];
+      for (const [sortOrder, raw] of body.subtasks.entries()) {
+        const title = raw.trim();
+        const index = remaining.findIndex(step => step.title === title);
+        if (index < 0) create.push({ title, sortOrder });
+        else {
+          const [step] = remaining.splice(index, 1);
+          update.push({ where: { id: step.id }, data: { sortOrder } });
+        }
+      }
+      // A nested write keeps the task and its steps in the same owner-checked transaction.
+      data.subtasks = { deleteMany: { id: { in: remaining.map(step => step.id) } }, update, create };
+    }
     const startAt = body.date ? zonedDateTime(String(body.date), String(body.time || '09:00'), user.timeZone) : body.startAt ? new Date(body.startAt) : null;
     const task = startAt
       ? await scheduleTask(user.id, id, startAt, body.durationMin ?? (await prisma.task.findFirstOrThrow({ where: { id, userId: user.id } })).durationMin, data)
       : await updateTask(user.id, id, data);
-    if (startAt) await scheduleDefaultReminders(user.id, id, task.dueAt ?? startAt, Boolean(task.critical));
-    if (Array.isArray(body.subtasks)) {
-      const titles = body.subtasks.map((item: unknown) => typeof item === 'string' ? item.trim() : '').filter(Boolean).slice(0, 50);
-      await prisma.$transaction([
-        prisma.subtask.deleteMany({ where: { taskId: id, task: { userId: user.id } } }),
-        ...titles.map((title: string, sortOrder: number) => prisma.subtask.create({ data: { taskId: id, title, sortOrder } })),
-      ]);
-    }
     if (body.recurrence === null) await prisma.recurrenceRule.deleteMany({ where: { taskId: id, task: { userId: user.id } } });
     else if (body.recurrence?.frequency && ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(String(body.recurrence.frequency).toUpperCase())) {
       const recurrence = { frequency: String(body.recurrence.frequency).toUpperCase(), interval: Math.max(1, Number(body.recurrence.interval) || 1), byWeekday: Array.isArray(body.recurrence.byWeekday) ? body.recurrence.byWeekday.join(',') : null, until: body.recurrence.until ? new Date(body.recurrence.until) : null, count: body.recurrence.count ? Math.max(1, Number(body.recurrence.count)) : null };

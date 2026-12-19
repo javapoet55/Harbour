@@ -1,7 +1,7 @@
 import Foundation
 
 /// An edit buffer for the existing task contract. Unchanged relationships are omitted:
-/// the server replaces all step rows when `subtasks` is present.
+/// a step edit sends the ordered list of titles.
 public struct TaskDraft: Equatable, Sendable {
     public var projectId: String?
     public var title: String
@@ -25,8 +25,14 @@ public struct TaskDraft: Equatable, Sendable {
         steps = (task.subtasks ?? []).sorted { $0.sortOrder < $1.sortOrder }
     }
 
+    public func addingNextStep(_ text: String) throws -> Data {
+        guard let title = TaskActionClarification.nextStepTitle(text) else { throw APIError.invalidResponse }
+        guard steps.count < 50 else { throw APIError.invalidResponse }
+        return try JSONEncoder().encode(["subtasks": steps.map { $0.title } + [title]])
+    }
+
     public var isValid: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (1...1440).contains(duration)
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count <= 200 && (1...1440).contains(duration)
             && steps.count <= 50 && steps.allSatisfy { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 

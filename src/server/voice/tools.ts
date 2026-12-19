@@ -171,7 +171,7 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
   }
   // A reminder failure must not disguise a successful task save as an unsaved task.
   let reminderWarning: string | undefined;
-  if ((name === 'create_task' || name === 'update_task') && task.startAt) {
+  if (name === 'create_task' && task.startAt && !task.reminderAt) {
     try { await scheduleDefaultReminders(userId, task.id, task.startAt, Boolean(task.critical)); }
     catch { reminderWarning = 'Task saved, but reminder setup failed. Check the task reminders.'; }
   }
