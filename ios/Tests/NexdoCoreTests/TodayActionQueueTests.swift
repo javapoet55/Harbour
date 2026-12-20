@@ -214,3 +214,44 @@ private func queue(_ pairs: [(TaskAction, NexdoTask)], now: Date = queueNow) -> 
     #expect(result.summary == "2 overdue tasks (1 with a follow-up) · 1 other follow-up due")
     #expect(result.standaloneFollowUps == [due.0])
 }
+
+@Test func restoreReturnsOnlyTheChosenDismissedFollowUpAndNeverApprovesIt() {
+    let tasks = [queued("plumber", minutes: -75).1, queued("roof technician", minutes: -60).1]
+    var actions = TaskActionReconciler.reconcile(previous: [], tasks: tasks,
+        detector: DeterministicTaskActionDetector(), now: queueNow, timeZone: queueZone)
+    #expect(actions.count == 2)
+    guard actions.count == 2 else { return }
+    let original = actions[0]
+    for i in actions.indices { actions[i].transition(to: .cancelled) }
+    let restored = actions[0].restoreFollowUp(at: queueNow)
+    #expect(restored)
+    let repeated = actions[0].restoreFollowUp(at: queueNow)
+    #expect(!repeated)
+    #expect(actions[0].id == original.id)
+    #expect(actions[0].scheduledAt == original.scheduledAt)
+    #expect(actions[0].status == .scheduled)
+    #expect(actions[0].executedAt == nil)
+    #expect(actions[1].status == .cancelled)
+    let queue = TodayActionQueue(actions: actions, tasks: tasks, now: queueNow, timeZone: queueZone)
+    #expect(TodayAttention(tasks: tasks, queue: queue, now: queueNow).summary == "2 overdue tasks (1 with a follow-up)")
+    #expect(TaskActionNotificationPlan.desired(actions, now: queueNow).isEmpty)
+}
+
+@Test func restoringDoesNotOverrideSnoozedFutureOrCompletedFollowUps() {
+    var pair = queued("later", minutes: 30)
+    pair.0.transition(to: .cancelled)
+    let futureRestored = pair.0.restoreFollowUp(at: queueNow)
+    #expect(!futureRestored)
+    var action = queued("past", minutes: -5).0
+    action.snoozedUntil = queueNow.addingTimeInterval(300)
+    action.transition(to: .scheduled)
+    let snoozedRestored = action.restoreFollowUp(at: queueNow)
+    #expect(!snoozedRestored)
+    action.snoozedUntil = nil
+    for status in [TaskActionStatus.awaitingApproval, .approved, .executing, .completed] {
+        action.transition(to: status)
+        let activeRestored = action.restoreFollowUp(at: queueNow)
+        #expect(!activeRestored)
+    }
+    #expect(action.status == .completed)
+}
