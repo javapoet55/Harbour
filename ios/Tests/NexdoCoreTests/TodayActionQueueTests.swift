@@ -153,3 +153,64 @@ private func queue(_ pairs: [(TaskAction, NexdoTask)], now: Date = queueNow) -> 
         #expect(task.todayPlacement(days: ["2026-12-19"], accountZone: "UTC") == nil)
     }
 }
+
+@Test func attentionMergesFollowUpsIntoMatchingOverdueTasks() {
+    let pairs = (1...7).map { queued("Task\($0)", minutes: -Double($0)) }
+    let tasks = pairs.map(\.1) + [pairs[0].1]
+    let actions = [pairs[0].0, pairs[1].0, pairs[0].0]
+    let queue = TodayActionQueue(actions: actions, tasks: tasks, now: queueNow, timeZone: queueZone)
+    let result = TodayAttention(tasks: tasks, queue: queue, now: queueNow)
+    #expect(result.summary == "7 overdue tasks (2 with follow-ups)")
+    #expect(result.overdue.count == 7)
+    #expect(result.standaloneFollowUps.isEmpty)
+    #expect(result.followUpByTask["Task1"]?.id == pairs[0].0.id)
+    #expect(result.overdue.first?.id == "Task7")
+}
+
+@Test func attentionIncludesFollowUpsWithoutAnOverdueTaskAndPromotesOnce() {
+    let pair = queued("Call", minutes: 0)
+    let tasks = [pair.1]
+    let due = TodayAttention(tasks: tasks, queue: queue([pair]), now: queueNow)
+    #expect(due.summary == "1 follow-up due")
+    #expect(due.standaloneFollowUps == [pair.0])
+    #expect(due.overdue.isEmpty)
+    let later = queueNow.addingTimeInterval(1)
+    let past = TodayAttention(tasks: tasks, queue: queue([pair], now: later), now: later)
+    #expect(past.summary == "1 overdue task with a follow-up")
+    #expect(past.standaloneFollowUps.isEmpty)
+    #expect(past.followUpByTask["Call"] == pair.0)
+}
+
+@Test func attentionKeepsSnoozedTasksAndExcludesFutureAndDismissedActions() {
+    var old = queued("Old", minutes: -30)
+    let future = queued("Next", minutes: 5)
+    old.0.snoozedUntil = queueNow.addingTimeInterval(3600)
+    let result = TodayAttention(tasks: [old.1, future.1], queue: queue([old, future]), now: queueNow)
+    #expect(result.summary == "1 overdue task")
+    #expect(result.followUpByTask.isEmpty)
+    old.0.snoozedUntil = nil
+    old.0.transition(to: .cancelled)
+    #expect(TodayAttention(tasks: [old.1], queue: queue([old]), now: queueNow).summary == "1 overdue task")
+    #expect(TodayAttention(tasks: [future.1], queue: queue([future]), now: queueNow).isEmpty)
+}
+
+@Test func attentionKeepsScheduleChecksButIgnoresServerOverdueRollup() throws {
+    let checks = try JSONDecoder().decode([ScheduleIntelligenceResponse.Today.AttentionItem].self, from: Data("""
+        [{"id":"overdue","label":"Late","title":"Late","explanation":"","recommendedAction":"","kind":"task"},
+         {"id":"conflict","label":"Conflict","title":"Conflict","explanation":"","recommendedAction":"","kind":"conflict"}]
+        """.utf8))
+    let result = TodayAttention(tasks: [], queue: queue([]), now: queueNow, checks: checks)
+    #expect(result.summary == "1 schedule check")
+    #expect(!result.isEmpty)
+    #expect(TodayAttention(tasks: [], queue: queue([]), now: queueNow, checks: [checks[0]]).isEmpty)
+}
+
+@Test func attentionSeparatesAdditionalFollowUpsFromThoseAlreadyCounted() {
+    let old = queued("Old", minutes: -30)
+    let plain = queued("Plain", minutes: -15)
+    let due = queued("Now", minutes: 0)
+    let tasks = [old.1, plain.1, due.1]
+    let result = TodayAttention(tasks: tasks, queue: queue([old, due]), now: queueNow)
+    #expect(result.summary == "2 overdue tasks (1 with a follow-up) · 1 other follow-up due")
+    #expect(result.standaloneFollowUps == [due.0])
+}

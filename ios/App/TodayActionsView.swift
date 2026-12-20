@@ -7,79 +7,91 @@ struct TodayActionSelection: Identifiable {
     var channel: TaskActionChannel? = nil
 }
 
-struct TodayActionsView: View {
+struct TodayFollowUpsView: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
-    let queue: TodayActionQueue
-    let now: Date
-    let onTask: (String) -> Void
+    @State var selectedActionID: String
     @State private var selection: TodayActionSelection?
+    @State private var editing: NexdoTask?
     @State private var showingAll = false
     @State private var refresh = UUID()
-    @State private var selectedActionID: String?
-    private var selectedIndex: Int {
-        queue.dueActions.firstIndex { $0.id == selectedActionID } ?? 0
-    }
-    private func moveAction(by offset: Int) {
-        let index = selectedIndex + offset
-        guard queue.dueActions.indices.contains(index) else { return }
-        selectedActionID = queue.dueActions[index].id
-    }
+
     var body: some View {
-        VStack(spacing: 16) {
-            if !queue.dueActions.isEmpty {
-                if queue.dueActions.count > 1 {
-                    VStack(spacing: 10) {
-                        HStack {
-                            Text("\(queue.dueActions.count) Actions need attention").font(.headline)
-                            Spacer()
-                            Button("View all") { showingAll = true }
-                                .accessibilityIdentifier("today.actions.viewAllDue")
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let actions = model.todayQueue(actions: coordinator.actions, at: context.date).dueActions
+            if actions.isEmpty {
+                ContentUnavailableView("No follow-ups due", systemImage: "checkmark.circle")
+            } else {
+                let index = actions.firstIndex { $0.id == selectedActionID } ?? 0
+                let action = actions[index]
+                ScrollView {
+                    VStack(spacing: 16) {
+                        if actions.count > 1 {
+                            HStack {
+                                Button {
+                                    if index > 0 { selectedActionID = actions[index - 1].id }
+                                } label: { Label("Previous", systemImage: "chevron.left") }
+                                    .disabled(index == 0)
+                                    .accessibilityIdentifier("today.actions.previous")
+                                Spacer()
+                                Text("\(index + 1) of \(actions.count)").monospacedDigit()
+                                Spacer()
+                                Button {
+                                    if index + 1 < actions.count { selectedActionID = actions[index + 1].id }
+                                } label: { HStack { Text("Next"); Image(systemName: "chevron.right") } }
+                                    .disabled(index == actions.count - 1)
+                                    .accessibilityIdentifier("today.actions.next")
+                            }.font(.subheadline).buttonStyle(.bordered)
                         }
-                        HStack {
-                            Button { moveAction(by: -1) } label: {
-                                Label("Previous", systemImage: "chevron.left")
-                            }.disabled(selectedIndex == 0)
-                                .accessibilityIdentifier("today.actions.previous")
-                            Spacer()
-                            Text("\(selectedIndex + 1) of \(queue.dueActions.count)")
-                                .monospacedDigit().accessibilityAddTraits(.updatesFrequently)
-                            Spacer()
-                            Button { moveAction(by: 1) } label: {
-                                HStack { Text("Next"); Image(systemName: "chevron.right") }
-                            }.disabled(selectedIndex == queue.dueActions.count - 1)
-                                .accessibilityIdentifier("today.actions.next")
-                        }.font(.subheadline).buttonStyle(.bordered)
-                    }.padding(14).modifier(ActionGlass())
+                        ActionNeededCard(action: action, now: context.date,
+                            onChoose: { selection = TodayActionSelection(action: action) },
+                            onExecute: { selection = TodayActionSelection(action: action, channel: $0) },
+                            onTask: { editing = model.tasks.first { $0.id == action.taskId } })
+                            .id(action.id + refresh.uuidString)
+                    }.padding()
                 }
-                let action = queue.dueActions[selectedIndex]
-                ActionNeededCard(action: action, now: now,
-                    onChoose: { selection = TodayActionSelection(action: action) }, onExecute: { selection = TodayActionSelection(action: action, channel: $0) }, onTask: { onTask(action.taskId) })
-                    .id(action.id + refresh.uuidString)
-            }
-            if !queue.upcomingActions.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Next up", systemImage: "clock").font(.headline)
-                        Text("\(queue.upcomingActions.count) actions").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("View all") { showingAll = true }.font(.subheadline)
-                            .accessibilityIdentifier("today.actions.viewAll")
-                    }
-                    ForEach(queue.upcomingActions.prefix(3)) { action in
-                        Divider()
-                        Button { selection = TodayActionSelection(action: action) } label: {
-                            NextActionRow(action: action, now: now)
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(16).modifier(ActionGlass())
             }
         }
-        .onChange(of: queue.dueActions.map(\.id)) { _, ids in
-            if let selectedActionID, !ids.contains(selectedActionID) { self.selectedActionID = nil }
+        .navigationTitle("Follow-ups").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("View all") { showingAll = true }
+                    .accessibilityIdentifier("today.actions.viewAllDue")
+            }
         }
         .sheet(item: $selection, onDismiss: { refresh = UUID() }) { value in
             TaskActionView(actionID: value.action.id, preferred: value.channel ?? value.action.preferredAction,
                            startSelectedAction: value.channel != nil)
+        }
+        .sheet(item: $editing) { task in NavigationStack { TaskEditor(task: task) } }
+        .sheet(isPresented: $showingAll) { ActionQueueSheet() }
+    }
+}
+
+struct TodayUpcomingActionsView: View {
+    let actions: [TaskAction]
+    let now: Date
+    @State private var selection: TodayActionSelection?
+    @State private var showingAll = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Next up", systemImage: "clock").font(.headline)
+                Text("\(actions.count) action\(actions.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("View all") { showingAll = true }.font(.subheadline)
+                    .accessibilityIdentifier("today.actions.viewAll")
+            }
+            ForEach(actions.prefix(3)) { action in
+                Divider()
+                Button { selection = TodayActionSelection(action: action) } label: {
+                    NextActionRow(action: action, now: now)
+                }.buttonStyle(.plain)
+            }
+        }.padding(16).modifier(ActionGlass())
+        .sheet(item: $selection) { value in
+            TaskActionView(actionID: value.action.id, preferred: value.action.preferredAction, startSelectedAction: false)
         }
         .sheet(isPresented: $showingAll) { ActionQueueSheet() }
     }
@@ -297,7 +309,7 @@ struct ActionQueueSheet: View {
     var body: some View {
         NavigationStack {
             TimelineView(.periodic(from: .now, by: 60)) { context in
-                let queue = TodayActionQueue(actions: coordinator.actions, tasks: model.tasks, now: context.date, timeZone: .current)
+                let queue = model.todayQueue(actions: coordinator.actions, at: context.date)
                 let all = [queue.primaryAction].compactMap { $0 } + queue.nextActions + queue.laterActions
                 List {
                     ForEach([true, false], id: \.self) { due in

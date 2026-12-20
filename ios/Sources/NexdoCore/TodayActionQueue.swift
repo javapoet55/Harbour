@@ -69,3 +69,45 @@ public enum ActionTimeLabel {
         return remainder == 0 ? "\(hours) hr" : "\(hours) hr \(remainder) min"
     }
 }
+
+/// One task row per ID. A due follow-up can also belong to an overdue task.
+struct TodayAttention: Sendable {
+    let overdue: [NexdoTask]
+    let followUpByTask: [String: TaskAction]
+    let standaloneFollowUps: [TaskAction]
+    let checks: [ScheduleIntelligenceResponse.Today.AttentionItem]
+
+    init(tasks: [NexdoTask], queue: TodayActionQueue, now: Date,
+         checks: [ScheduleIntelligenceResponse.Today.AttentionItem] = []) {
+        var seen = Set<String>()
+        overdue = OverdueTasks.results(tasks, now: now).filter { seen.insert($0.id).inserted }
+        // The queue selects one live action per task and excludes snoozed and future actions.
+        followUpByTask = Dictionary(uniqueKeysWithValues: queue.dueActions.map { ($0.taskId, $0) })
+        standaloneFollowUps = queue.dueActions.filter { !seen.contains($0.taskId) }
+        self.checks = checks.filter { $0.id != "overdue" }
+    }
+
+    var isEmpty: Bool { overdue.isEmpty && standaloneFollowUps.isEmpty && checks.isEmpty }
+
+    var summary: String {
+        let included = followUpByTask.count - standaloneFollowUps.count
+        var parts = [String]()
+        if !overdue.isEmpty {
+            var text = "\(overdue.count) overdue task\(overdue.count == 1 ? "" : "s")"
+            if included > 0 {
+                let label = included == 1 ? "with a follow-up" : "with follow-ups"
+                text += overdue.count == 1 ? " \(label)" : " (\(included) \(label))"
+            }
+            parts.append(text)
+        }
+        let count = standaloneFollowUps.count
+        if count > 0 {
+            let other = included > 0 ? "other " : ""
+            parts.append("\(count) \(other)follow-up\(count == 1 ? "" : "s") due")
+        }
+        if !checks.isEmpty {
+            parts.append("\(checks.count) schedule check\(checks.count == 1 ? "" : "s")")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
