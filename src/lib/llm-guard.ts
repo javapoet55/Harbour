@@ -1,4 +1,4 @@
-import { restrictedTopic, refusal, type RestrictedTopic } from './prompt-policy';
+import { blockedInput, restrictedTopic, refusal, type RestrictedTopic } from './prompt-policy';
 
 const TRIGGERED_PHRASE = 'I can’t help with that request. Ask me about your tasks, deadlines, or schedule instead.';
 
@@ -84,22 +84,9 @@ export function sanitizeAssistantOutput(turn: {
   const nextViolation = turn.visual.next ? detectPolicyViolation(turn.visual.next) : null;
 
   const violation = spokenViolation ?? summaryViolation ?? nextViolation ?? (sectionViolation ? { category: 'common_question' as const, reason: 'suspicious output' } : null);
-  if (!violation) return turn;
+  // A refusal must never carry the original plan, approval or follow-up handle.
+  if (!violation && !blockedInput([turn.visual, turn.confirmation, turn.executive])) return turn;
 
-  const refusal = policyRefusal(violation.category);
-  return {
-    transcript: turn.transcript,
-    spoken: refusal,
-    visual: {
-      summary: refusal,
-      sections: [{ title: 'AI Response', items: [refusal] }],
-      tasks: [],
-      appointments: [],
-      overdue: [],
-      next: '',
-    },
-    confirmation: turn.confirmation,
-    contextActionId: turn.contextActionId,
-    executive: turn.executive,
-  };
+  const { transcript, spoken, visual } = blockedAssistantTurn(turn.transcript, violation?.category);
+  return { transcript, spoken, visual, voiceEnabled: false as const };
 }
