@@ -11,7 +11,8 @@ struct TodayQuickAccess: View {
                 Image(systemName: "chart.bar.xaxis")
                     .font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 48, height: 48)
-                    .background(NexdoTheme.gradient, in: RoundedRectangle(cornerRadius: 15))
+                    .background(NexdoTheme.gradient, in: Circle())
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Weekly Summary")
                 .accessibilityIdentifier("quick-access-weekly")
         }

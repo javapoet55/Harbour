@@ -175,6 +175,34 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Speak your task"].waitForExistence(timeout: 5))
     }
 
+    func testTodayQuickAccessAndExecuteInSettings() {
+        app.terminate()
+        app.launchArguments = ["-today-design-preview"]
+        app.launch()
+        let weekly = app.buttons["quick-access-weekly"]
+        XCTAssertTrue(weekly.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(weekly.frame.height, 44)
+        XCTAssertEqual(weekly.frame.width, weekly.frame.height, accuracy: 1)
+        let execute = app.buttons["settings-execute"]
+        XCTAssertFalse(execute.exists)
+        let today = XCTAttachment(screenshot: app.screenshot())
+        today.name = "Today – Quick Access and commitments"
+        today.lifetime = .keepAlways
+        add(today)
+        weekly.tap()
+        XCTAssertTrue(app.navigationBars["Weekly Summary"].waitForExistence(timeout: 5))
+        app.navigationBars["Weekly Summary"].buttons.firstMatch.tap()
+        let account = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Open account for'")).firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        account.tap()
+        let settings = app.buttons["Edit profile and settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(execute.waitForExistence(timeout: 5))
+        execute.tap()
+        XCTAssertTrue(app.navigationBars["AI Execution Center"].waitForExistence(timeout: 5))
+    }
+
     func testTodayCompactAttentionOpensOnDemand() {
         app.terminate()
         app.launchArguments = ["-today-design-preview"]

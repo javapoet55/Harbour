@@ -29,6 +29,7 @@ struct ExecutionCenterPanel: View {
                 }
                 .tint(.nexdoActionForeground)
                 .multilineTextAlignment(.leading)
+                .accessibilityIdentifier("settings-execute")
                 .sheet(isPresented: $presenting, onDismiss: refresh) {
                     NavigationStack {
                         ExecutionCenterPanel(compact: false).id(model.profile?.id)
