@@ -1,9 +1,7 @@
 import SwiftUI
 
-enum WellnessExit { case home, calendar, tasks, askAI }
-
 struct WellnessChooserView: View {
-    let onSelect: (WellnessExit) -> Void
+    let onSelect: (NexdoTab) -> Void
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -135,28 +133,9 @@ struct WellnessChooserView: View {
         }
     }
     private var bottomBar: some View {
-        HStack(alignment: .center, spacing: 0) {
-            footer("Today", icon: "sun.max") { onSelect(.home) }
-            footer("Tasks", icon: "checkmark.circle") { onSelect(.tasks) }
-            Button {} label: {
-                Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
-                    .frame(width: 62, height: 58)
-            }.buttonStyle(.plain).frame(maxWidth: .infinity).accessibilityLabel("Wellness menu").accessibilityAddTraits(.isSelected)
-            footer("Ask AI", icon: "sparkles") { onSelect(.askAI) }
-            footer("Calendar", icon: "calendar") { onSelect(.calendar) }
-        }.padding(.horizontal, 13).padding(.top, 10).padding(.bottom, 5)
+        NexdoTabBar(activeTab: nil, onSelect: onSelect, onWellness: {})
+            .padding(.bottom, 5)
             .background(isDark ? surface : .white.opacity(0.98), in: UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22))
-    }
-    private func footer(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 19))
-                Text(title).font(.caption2)
-            }
-            .foregroundStyle(Color.nexdoSecondary)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(title)
     }
 }
 

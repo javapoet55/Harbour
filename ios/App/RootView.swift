@@ -150,15 +150,58 @@ struct RootView: View {
     }
 }
 
-private enum NexdoTab: String, CaseIterable, Identifiable {
-    case today, tasks, askAI, calendar, listen
+enum NexdoTab: String, CaseIterable, Identifiable {
+    case today, tasks, calendar, askAI, listen
     var id: String { rawValue }
     var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar"; case .listen: "Listen" } }
     var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar"; case .listen: "headphones" } }
 }
 
-private struct NexdoTabShell: View {
+struct NexdoTabBar: View {
     @Environment(\.dynamicTypeSize) private var tabSize
+    let activeTab: NexdoTab?
+    let onSelect: (NexdoTab) -> Void
+    let onWellness: () -> Void
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4),
+                            count: tabSize.isAccessibilitySize ? 3 : NexdoTab.allCases.count + 1)
+        LazyVGrid(columns: columns, spacing: 2) {
+            ForEach(NexdoTab.allCases) { tab in
+                Button { onSelect(tab) } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
+                        Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .foregroundStyle(activeTab == tab ? Color.nexdoReadableIndigo : Color.nexdoSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(activeTab == tab ? Color.nexdoIndigo.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(tab.title)
+                .accessibilityIdentifier("navigation.\(tab.rawValue)")
+                .accessibilityAddTraits(activeTab == tab ? .isSelected : [])
+            }
+            Button(action: onWellness) {
+                Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
+                    .frame(maxWidth: 54, maxHeight: 54)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(activeTab == nil ? "Wellness menu" : "Wellness menu: Calorie Tracker, Pomodoro, Moments and Shopping")
+            .accessibilityIdentifier("navigation.wellness")
+            .accessibilityAddTraits(activeTab == nil ? .isSelected : [])
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+    }
+}
+
+private struct NexdoTabShell: View {
     @Binding var selection: NexdoTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: AppModel
@@ -167,7 +210,7 @@ private struct NexdoTabShell: View {
     @State private var askPrompt = ""
     @State private var showingPomodoro = false
     @State private var showingWellness = false
-    @State private var wellnessChoice: WellnessExit?
+    @State private var wellnessChoice: NexdoTab?
     @ObservedObject private var pomodoroRoute = PomodoroNotificationRoute.shared
     private var activeTab: NexdoTab { showingAsk ? .askAI : selection }
 
@@ -212,43 +255,11 @@ private struct NexdoTabShell: View {
                     }
                 }
                 FocusSessionStrip()
-                let tabLayout = tabSize.isAccessibilitySize
-                    ? [GridItem](repeating: GridItem(.flexible(), spacing: 4), count: 3)
-                    : [GridItem](repeating: GridItem(.flexible(), spacing: 4), count: 6)
-                LazyVGrid(columns: tabLayout, spacing: 2) {
-                    ForEach(NexdoTab.allCases) { tab in
-                        if tab == .askAI {
-                            Button { showingWellness = true } label: {
-                                Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
-                                    .frame(maxWidth: 54, maxHeight: 54)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Wellness menu: Calorie Tracker, Pomodoro, Moments and Shopping")
-                        }
-                        Button { if tab == .askAI { showingAsk = true } else {
-                            if tab == .tasks && selection != .tasks { model.taskQuery.date = .today }
-                            selection = tab
-                        } } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
-                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
-                                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                                    .lineLimit(1).minimumScaleFactor(0.7)
-                            }
-                            .foregroundStyle(activeTab == tab ? Color.nexdoReadableIndigo : Color.nexdoSecondary)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(activeTab == tab ? Color.nexdoIndigo.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(tab.title)
-                        .accessibilityAddTraits(activeTab == tab ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
+                NexdoTabBar(activeTab: activeTab, onSelect: { tab in
+                    if tab == .askAI { showingAsk = true; return }
+                    if tab == .tasks && selection != .tasks { model.taskQuery.date = .today }
+                    selection = tab
+                }, onWellness: { showingWellness = true })
                 .background(.ultraThinMaterial)
                 .overlay(alignment: .top) { Divider().opacity(0.45) }
             }
@@ -267,7 +278,11 @@ private struct NexdoTabShell: View {
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {
             guard let choice = wellnessChoice else { openPomodoroNotification(); return }
             wellnessChoice = nil
-            switch choice { case .home: selection = .today; case .calendar: selection = .calendar; case .tasks: model.taskQuery.date = .today; selection = .tasks; case .askAI: showingAsk = true }
+            switch choice {
+            case .askAI: showingAsk = true
+            case .tasks: model.taskQuery.date = .today; selection = .tasks
+            case .today, .calendar, .listen: selection = choice
+            }
         }) {
             WellnessChooserView { choice in wellnessChoice = choice; showingWellness = false }.bugReportScreen("wellness")
         }
