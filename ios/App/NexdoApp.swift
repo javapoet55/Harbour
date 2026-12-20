@@ -37,7 +37,11 @@ struct NexdoApp: App {
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var profile: Profile?
+    @Published var profile: Profile? {
+        didSet {
+            if let previous = oldValue?.id, previous != profile?.id { withdrawConsent() }
+        }
+    }
     // Each module's guide belongs to this sign-in, not to a presentation of Wellness.
     @Published var seenWellnessGuides: Set<String> = []
     @Published private(set) var voiceUsage: VoiceUsage?
@@ -144,6 +148,24 @@ final class AppModel: ObservableObject {
     @Published var aiConsent = false
     @Published private(set) var lastSignedInFirstName = UserDefaults.standard.string(forKey: "nexdo.lastSignedInFirstName")
     private var contextID: String?
+    private var assistantGeneration = UUID()
+
+    // A reply (including a 401) belongs only to the account and grant that sent it.
+    // Re-enabling sharing must never revive an earlier request.
+    private func assistantResponse<T: Sendable>(_ send: () async throws -> T) async throws -> T {
+        guard aiConsent, let owner = profile?.id else { throw CancellationError() }
+        try Task.checkCancellation()
+        let generation = assistantGeneration
+        let result: Result<T, Error>
+        do { result = .success(try await send()) }
+        catch { result = .failure(error) }
+        try Task.checkCancellation()
+        guard aiConsent, generation == assistantGeneration, profile?.id == owner else {
+            throw CancellationError()
+        }
+        return try result.get()
+    }
+
     private var profileRevision = 0
     private var photoSaveInProgress = false
     private var focusCompletion: Task<Void, Never>?
@@ -861,7 +883,9 @@ final class AppModel: ObservableObject {
     func recommendDoNow(minutes: Int? = nil) async throws -> DoNowRecommendation {
         guard aiConsent else { throw APIError.response(403) }
         let prompt = minutes.map { "I have \($0) minutes free. What should I do?" } ?? "What should I do next?"
-        let response: DoNowResponse = try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(AssistantRequest(transcript: prompt)))
+        let response: DoNowResponse = try await assistantResponse {
+            try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(AssistantRequest(transcript: prompt)))
+        }
         guard let recommendation = response.executive, recommendation.nextAction != nil else { throw APIError.invalidResponse }
         return recommendation
     }
@@ -927,7 +951,9 @@ final class AppModel: ObservableObject {
         guard aiConsent, voiceConsent else { throw VoiceUploadError.consentRequired }
         let upload = try VoiceUpload(audio: audio)
         do {
-            let result: VoiceTranscript = try await api.request("/api/transcribe", method: "POST", body: upload.body, contentType: upload.contentType)
+            let result: VoiceTranscript = try await assistantResponse {
+                try await api.request("/api/transcribe", method: "POST", body: upload.body, contentType: upload.contentType)
+            }
             try Task.checkCancellation()
             guard aiConsent, voiceConsent else { throw VoiceUploadError.consentRequired }
             return try result.validatedText()
@@ -940,7 +966,9 @@ final class AppModel: ObservableObject {
     func speechAudio(for text: String) async throws -> Data {
         guard aiConsent, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw VoiceUploadError.consentRequired }
         do {
-            let data = try await api.requestData("/api/speech", method: "POST", body: JSONEncoder().encode(["text": text]), timeout: 50, expectedMimeType: "audio/mpeg")
+            let data = try await assistantResponse {
+                try await api.requestData("/api/speech", method: "POST", body: JSONEncoder().encode(["text": text]), timeout: 50, expectedMimeType: "audio/mpeg")
+            }
             try Task.checkCancellation()
             guard aiConsent else { throw VoiceUploadError.consentRequired }
             return data
@@ -955,7 +983,9 @@ final class AppModel: ObservableObject {
         await perform(errorMessage:"Shopping recommendations are unavailable. Please try again.") {
             struct Input:Encodable{let prompt:String;let listName:String;let itemNames:[String]}
             let input=Input(prompt:text,listName:context.listName,itemNames:context.itemNames)
-            let result:AssistantTurn=try await api.request("/api/shopping/recommendations",method:"POST",body:JSONEncoder().encode(input),timeout:40)
+            let result: AssistantTurn = try await assistantResponse {
+                try await api.request("/api/shopping/recommendations",method:"POST",body:JSONEncoder().encode(input),timeout:40)
+            }
             turn=result;lastAssistantPrompt=text;contextID=nil;succeeded=true
         }
         return succeeded
@@ -967,7 +997,9 @@ final class AppModel: ObservableObject {
         var succeeded = false
         await perform(errorMessage: "Nexdo couldn’t complete that request. Please try again.") {
             let request = AssistantRequest(transcript: text, contextActionId: contextID, confirmActionId: accept == true ? proposal : nil, rejectActionId: accept == false ? proposal : nil)
-            let result: AssistantTurn = try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(request))
+            let result: AssistantTurn = try await assistantResponse {
+                try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(request))
+            }
             turn = result; lastAssistantPrompt = text; contextID = result.contextActionId
             succeeded = true
             if accept == true || result.createdTaskId != nil {
@@ -986,8 +1018,16 @@ final class AppModel: ObservableObject {
         let response: TasksResponse = try await api.request("/api/tasks", timeout: 15)
         return try summary.taskGroups(from: response.tasks)
     }
-    func withdrawConsent() { voiceConsent = false; aiConsent = false; turn = nil; lastAssistantPrompt = nil; contextID = nil }
+    func withdrawConsent() {
+        assistantGeneration = UUID()
+        voiceConsent = false
+        aiConsent = false
+        turn = nil
+        lastAssistantPrompt = nil
+        contextID = nil
+    }
     func reset() async {
+        withdrawConsent()
         seenWellnessGuides.removeAll()
         calendarConnectionGeneration = UUID()
         calendarConnections = []; calendarConnectionsLoaded = false; calendarConnectionsError = nil
@@ -1000,7 +1040,7 @@ final class AppModel: ObservableObject {
         await api.clearSession()
         focusCompletion?.cancel(); focusCompletion = nil
         focusSession = nil
-        taskQuery = TaskQuery(); tasksLoadFailed = false; profile = nil; voiceUsage = nil; tasks = []; agenda = nil; scheduleIntelligence = nil; weather = nil; withdrawConsent()
+        taskQuery = TaskQuery(); tasksLoadFailed = false; profile = nil; voiceUsage = nil; tasks = []; agenda = nil; scheduleIntelligence = nil; weather = nil
     }
     func bugReportHistory(status: BugReportStatus, cursor: String?) async throws -> BugReportHistoryPage {
         var query = URLComponents()
