@@ -1,4 +1,9 @@
 import { router, Tabs } from 'expo-router';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { BottomTabBar, type BottomTabBarProps } from 'expo-router/js-tabs';
+import { useEffect, useState } from 'react';
+import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TabBarButton, TaskSymbol } from '../../src/components';
@@ -8,14 +13,6 @@ import { useReviewPrompt } from '../../src/features/review/useReviewPrompt';
 import { useSession } from '../../src/store/session';
 import { useTheme } from '../../src/theme';
 
-/**
- * `NexdoTabShell` (ios/App/RootView.swift:84-190) and `NexdoTab` (`:77-82`).
- *
- * Ask AI IS NOT A TAB in the Swift app. `NexdoTab.askAI` has a tab-bar item, but tapping it runs
- * `if tab == .askAI { showingAsk = true }` (RootView.swift:120) — it presents `AskNexdoView` as a
- * sheet over whatever tab is showing and leaves `selection` untouched. `tabPress` is intercepted here
- * for the same reason: the press opens `/ask` and never selects the screen behind it.
- */
 export default function TabsLayout() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -25,6 +22,7 @@ export default function TabsLayout() {
   useReviewPrompt();
   return (
     <Tabs
+      tabBar={(props) => <AssistantDock {...props} />}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: theme.colors.link,
@@ -34,10 +32,12 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: theme.colors.tabBarBackground,
           borderTopColor: theme.colors.separator,
-          height: 58 + insets.bottom,
+          borderRadius: 22,
+          marginHorizontal: 12,
+          height: 66 + insets.bottom,
           paddingBottom: insets.bottom,
         },
-        tabBarLabelStyle: { fontSize: 13, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
         // Swift draws a rounded capsule behind the selected tab. TabBarButton draws it inside the
         // button, because `tabBarActiveBackgroundColor` paints a view `tabBarItemStyle` cannot round.
         tabBarButton: (props) => <TabBarButton {...props} />,
@@ -62,11 +62,9 @@ export default function TabsLayout() {
           tabBarHideOnKeyboard: true,
         }}
       />
-      {/* The centre Wellness button sits between Tasks and Ask AI (RootView.swift:172-182) and opens the
-          chooser as a full-screen cover; like Ask AI it never selects a tab. */}
       <Tabs.Screen
         name="wellness"
-        options={{ title: 'Wellness', tabBarButton: (props) => <WellnessTabButton {...props} /> }}
+        options={{ title: 'Apps', tabBarButton: (props) => <WellnessTabButton {...props} /> }}
         listeners={{
           tabPress: (event) => {
             event.preventDefault();
@@ -76,7 +74,7 @@ export default function TabsLayout() {
       />
       <Tabs.Screen
         name="ask"
-        options={{ title: 'Ask AI', tabBarIcon: ({ color }) => <TaskSymbol name="sparkles" size={22} color={String(color)} /> }}
+        options={{ href: null }}
         listeners={{
           tabPress: (event) => {
             event.preventDefault();
@@ -91,6 +89,42 @@ export default function TabsLayout() {
           tabBarIcon: ({ color }) => <TaskSymbol name="calendar" size={22} color={String(color)} />,
         }}
       />
+      <Tabs.Screen
+        name="listen"
+        options={{ title: 'Listen', tabBarIcon: ({ color }) => <Ionicons name="headset-outline" size={22} color={color} /> }}
+        listeners={{ tabPress: (event) => { event.preventDefault(); router.push('/listen'); } }}
+      />
     </Tabs>
   );
 }
+
+/** Reserve space for Ask AI so it cannot cover scrollable screen content. */
+function AssistantDock(props: BottomTabBarProps) {
+  const [keyboardVisible, setKeyboardVisible] = useState(Keyboard.isVisible());
+  const theme = useTheme();
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return <View style={{ backgroundColor: theme.colors.background }}>
+    {!keyboardVisible && <View style={[styles.assistantRow, { backgroundColor: theme.colors.background }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Ask AI"
+        accessibilityHint="Opens your AI assistant" testID="floating-ask-ai"
+        onPress={() => router.push('/ask')}
+        style={({ pressed }) => [styles.assistantButton, { opacity: pressed ? 0.8 : 1 }]}>
+        <LinearGradient colors={['#C52CE5', '#6036F1', '#098BFA']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.assistantGradient}>
+          <Ionicons name="sparkles" size={21} color="#FFFFFF" />
+          <Text style={styles.assistantLabel}>Ask AI</Text>
+        </LinearGradient>
+      </Pressable>
+    </View>}
+    <BottomTabBar {...props} />
+  </View>;
+}
+const styles = StyleSheet.create({
+  assistantRow: { alignItems: 'flex-end', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12 },
+  assistantButton: { borderRadius: 28, shadowColor: '#6036F1', shadowOpacity: 0.22, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
+  assistantGradient: { minHeight: 48, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 28, borderWidth: 1, borderColor: '#FFFFFF45' },
+  assistantLabel: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+});

@@ -159,7 +159,6 @@ private struct NexdoTabShell: View {
     @State private var showingWellness = false
     @State private var wellnessChoice: WellnessExit?
     @ObservedObject private var pomodoroRoute = PomodoroNotificationRoute.shared
-    private var activeTab: NexdoTab { showingAsk ? .askAI : selection }
 
     var body: some View {
         // Give navigation screens a physically smaller viewport. An outer
@@ -191,35 +190,64 @@ private struct NexdoTabShell: View {
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selection)
             VStack(spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        askPrompt = ""
+                        showingAsk = true
+                    } label: {
+                        Label("Ask AI", systemImage: "sparkles")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 48)
+                            .background(
+                                LinearGradient(colors: [Color(red: 0.77, green: 0.17, blue: 0.90), Color(red: 0.38, green: 0.21, blue: 0.95), Color(red: 0.04, green: 0.55, blue: 0.98)], startPoint: .leading, endPoint: .trailing),
+                                in: Capsule()
+                            )
+                            .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens your AI assistant")
+                    .accessibilityIdentifier("floating-ask-ai")
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
                 FocusSessionStrip()
                 HStack(spacing: 4) {
-                    ForEach(NexdoTab.allCases) { tab in
-                        if tab == .askAI {
+                    ForEach(NexdoTab.allCases.filter { $0 != .askAI }) { tab in
+                        if tab == .calendar {
                             Button { showingWellness = true } label: {
-                                Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
-                                    .frame(width: 62, height: 58)
+                                VStack(spacing: 4) {
+                                    Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
+                                        .frame(width: 30, height: 30)
+                                    Text("Apps").font(.caption2.weight(.medium))
+                                        .foregroundStyle(Color.nexdoSecondary)
+                                }
+                                .frame(minHeight: 52)
                             }
                             .frame(maxWidth: .infinity)
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Wellness menu: Calorie Tracker, Pomodoro, Moments and Shopping")
+                            .accessibilityLabel("Apps menu: Calorie Tracker, Pomodoro, Moments and Shopping")
                         }
-                        Button { if tab == .askAI { showingAsk = true } else {
+                        Button {
                             if tab == .tasks && selection != .tasks { model.taskQuery.date = .today }
                             selection = tab
-                        } } label: {
+                        } label: {
                             VStack(spacing: 4) {
                                 Image(systemName: tab.icon)
-                                    .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
-                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
+                                    .font(.system(size: 19, weight: selection == tab ? .semibold : .regular))
+                                Text(tab.title).font(.caption2.weight(selection == tab ? .semibold : .regular))
                             }
-                            .foregroundStyle(activeTab == tab ? Color.nexdoIndigo : Color.nexdoSecondary)
+                            .foregroundStyle(selection == tab ? Color.nexdoIndigo : Color.nexdoSecondary)
                             .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(activeTab == tab ? Color.nexdoIndigo.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(selection == tab ? Color.nexdoIndigo.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(tab.title)
-                        .accessibilityAddTraits(activeTab == tab ? .isSelected : [])
+                        .accessibilityAddTraits(selection == tab ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 8)

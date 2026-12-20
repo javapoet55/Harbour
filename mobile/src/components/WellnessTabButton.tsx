@@ -1,17 +1,13 @@
-import { Image, Pressable, StyleSheet, type PressableProps } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, type PressableProps } from 'react-native';
 
+import { useTheme } from '../theme';
 import { WELLNESS_NAVIGATION } from '../features/wellness/art';
 
-/**
- * The tab bar's centre button (ios/App/RootView.swift:174-182): `Image("wellness-navigation")` at
- * 62×58, between Tasks and Ask AI, with no title and no selection capsule — it opens the Wellness
- * chooser and is never a selected tab. Expo Router's `onPress` fires the `tabPress` the layout
- * intercepts.
- */
 export function WellnessTabButton({ onPress, onLongPress, testID }: PressableProps & { children?: React.ReactNode }) {
+  const theme = useTheme();
   return (
     <Pressable
-      accessibilityLabel="Wellness menu: Calorie Tracker, Pomodoro, Moments and Shopping"
+      accessibilityLabel="Apps menu: Calorie Tracker, Pomodoro, Moments and Shopping"
       accessibilityRole="button"
       onLongPress={onLongPress}
       onPress={onPress}
@@ -19,11 +15,13 @@ export function WellnessTabButton({ onPress, onLongPress, testID }: PressablePro
       testID={testID ?? 'tab-wellness'}
     >
       <Image accessible={false} resizeMode="contain" source={WELLNESS_NAVIGATION} style={styles.image} />
+      <Text style={[styles.label, { color: theme.colors.secondary }]}>Apps</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  button: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  image: { width: 62, height: 58 },
+  button: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  image: { width: 30, height: 30 },
+  label: { fontSize: 11, fontWeight: '600' },
 });
