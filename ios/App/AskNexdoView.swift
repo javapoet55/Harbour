@@ -441,7 +441,6 @@ struct AskNexdoView: View {
             else { succeeded = await model.ask(query) }
             guard !Task.isCancelled else { submitting = false; return }
             if succeeded {
-                if shoppingContext != nil {model.lastAssistantPrompt=query}
                 if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == query { prompt = "" }
                 if speakResponse { speakAnswer() }
             } else { failedQuery = query }
