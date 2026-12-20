@@ -25,13 +25,15 @@ struct TodayAttentionSheet: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let queue = model.todayQueue(actions: includeFollowUps ? coordinator.actions : [], at: context.date)
-            TodayAttentionList(attention: model.todayAttention(queue: queue, at: context.date))
+            TodayAttentionList(attention: model.todayAttention(queue: queue, at: context.date),
+                               dismissed: includeFollowUps ? coordinator.actions.filter { $0.canRestoreFollowUp(at: context.date) } : [])
         }
     }
 }
 
 private struct TodayAttentionList: View {
     let attention: TodayAttention
+    let dismissed: [TaskAction]
     @EnvironmentObject private var model: AppModel
     @State private var reviewID: String?
     @Environment(\.dismiss) private var dismiss
@@ -107,6 +109,16 @@ private struct TodayAttentionList: View {
                                 }.buttonStyle(.borderless)
                                     .accessibilityLabel("Review follow-up for \(task.title)")
                                     .accessibilityIdentifier("today.followUp.\(task.id)")
+                            } else if let action = dismissed.first(where: { $0.taskId == task.id }) {
+                                Button {
+                                    TaskActionCoordinator.shared.update(action.id) { _ = $0.restoreFollowUp(at: Date()) }
+                                } label: {
+                                    Label("Restore follow-up", systemImage: "bell.badge")
+                                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                                }.buttonStyle(.borderless).disabled(model.busy || saving)
+                                    .accessibilityLabel("Restore follow-up for \(task.title)")
+                                    .accessibilityHint("Return the dismissed reminder to Today")
+                                    .accessibilityIdentifier("today.restoreFollowUp.\(task.id)")
                             }
                         }.padding(.vertical, 12)
                             .listRowBackground(Color(uiColor: .systemGray5))

@@ -70,6 +70,20 @@ public enum ActionTimeLabel {
     }
 }
 
+extension TaskAction {
+    // Restoring a dismissed reminder only returns it to the due list.
+    // It never selects a communication channel or grants execution approval.
+    func canRestoreFollowUp(at now: Date) -> Bool {
+        status == .cancelled && (notificationDate ?? .distantFuture) <= now
+    }
+
+    @discardableResult
+    mutating func restoreFollowUp(at now: Date) -> Bool {
+        guard canRestoreFollowUp(at: now) else { return false }
+        return transition(to: .scheduled, now: now)
+    }
+}
+
 /// One task row per ID. A due follow-up can also belong to an overdue task.
 struct TodayAttention: Sendable {
     let overdue: [NexdoTask]
