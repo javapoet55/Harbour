@@ -34,9 +34,8 @@ struct WeeklySummaryView: View {
                 ShareLink(item: shareText).disabled(summary == nil).accessibilityLabel("Share weekly summary")
             }
         }
-        .task {
-            guard summary == nil else { return }
-            weekStart = currentWeek
+        .task(id: model.taskRevision) {
+            if summary == nil { weekStart = currentWeek }
             await load()
         }
     }
@@ -240,6 +239,7 @@ private enum WeeklyTaskFilter: String, CaseIterable {
 
 private struct WeeklySummaryTasksView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var groupRequest = UUID()
     @State private var loadedGroups: WeeklySummary.TaskGroups?
     @State private var loading = false
     @State private var loadError: String?
@@ -253,7 +253,7 @@ private struct WeeklySummaryTasksView: View {
     }
 
     private var tasks: [NexdoTask]? {
-        guard let groups = loadedGroups ?? summary.taskGroups else { return nil }
+        guard let groups = loadedGroups else { return nil }
         switch filter {
         case .completed: return groups.completed
         case .planned: return groups.planned.filter { $0.status == "PLANNED" }
@@ -302,7 +302,7 @@ private struct WeeklySummaryTasksView: View {
                 }
             }
         }
-        .task { await loadTasks() }
+        .task(id: model.taskRevision) { await loadTasks() }
         .refreshable { await loadTasks() }
         .navigationTitle("\(filter.rawValue) tasks")
         .navigationBarTitleDisplayMode(.inline)
@@ -316,12 +316,22 @@ private struct WeeklySummaryTasksView: View {
     }
 
     private func loadTasks() async {
-        guard !loading else { return }
+        let request = UUID()
+        groupRequest = request
         loading = true
         loadError = nil
-        defer { loading = false }
-        do { loadedGroups = try await model.weeklySummaryTasks(for: summary) }
-        catch { loadError = "Couldn’t load this week’s tasks. Please try again." }
+        defer { if request == groupRequest { loading = false } }
+        do {
+            // The value captured by the navigation link predates edits in Task Details.
+            let fresh = try await model.weeklySummary(start: summary.start)
+            let groups = try await model.weeklySummaryTasks(for: fresh)
+            guard !Task.isCancelled, request == groupRequest else { return }
+            loadedGroups = groups
+        } catch {
+            guard !Task.isCancelled, request == groupRequest else { return }
+            loadedGroups = nil
+            loadError = "Couldn’t load this week’s tasks. Please try again."
+        }
     }
 
     private func taskSubtitle(_ task: NexdoTask) -> String {

@@ -142,6 +142,7 @@ struct RootView: View {
 
     private var authenticatedTabs: some View {
         NexdoTabShell(selection: $selectedTab)
+            .id(model.profile?.id)
             .modifier(AppReviewPromptModifier(busy: model.busy || model.error != nil || taskActions.route != nil))
     }
 }
@@ -154,6 +155,7 @@ private enum NexdoTab: String, CaseIterable, Identifiable {
 }
 
 private struct NexdoTabShell: View {
+    @Environment(\.dynamicTypeSize) private var tabSize
     @Binding var selection: NexdoTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: AppModel
@@ -207,7 +209,10 @@ private struct NexdoTabShell: View {
                     }
                 }
                 FocusSessionStrip()
-                HStack(spacing: 4) {
+                let tabLayout = tabSize.isAccessibilitySize
+                    ? [GridItem](repeating: GridItem(.flexible(), spacing: 4), count: 3)
+                    : [GridItem](repeating: GridItem(.flexible(), spacing: 4), count: 6)
+                LazyVGrid(columns: tabLayout, spacing: 2) {
                     ForEach(NexdoTab.allCases) { tab in
                         if tab == .askAI {
                             Button { showingWellness = true } label: {
@@ -225,9 +230,11 @@ private struct NexdoTabShell: View {
                             VStack(spacing: 4) {
                                 Image(systemName: tab.icon)
                                     .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
-                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.7)
+                                Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
+                                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                                    .lineLimit(1).minimumScaleFactor(0.7)
                             }
-                            .foregroundStyle(activeTab == tab ? Color.nexdoIndigo : Color.nexdoSecondary)
+                            .foregroundStyle(activeTab == tab ? Color.nexdoReadableIndigo : Color.nexdoSecondary)
                             .frame(maxWidth: .infinity, minHeight: 52)
                             .background(activeTab == tab ? Color.nexdoIndigo.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .contentShape(Rectangle())
@@ -1163,8 +1170,26 @@ private struct TodayScheduleItem: Identifiable {
     let sourceId: String
     let title: String
     let dateValue: Date
-    let timeLabel: String
+    let zone: String
+    var allDay = false
+    var deadlineOnly = false
+    var showsDate = false
     let detail: String
+
+    // Format only the visible rows, not every task in a collapsed schedule.
+    var timeLabel: String {
+        if allDay { return "All day" }
+        guard dateValue != .distantFuture, let tz = TimeZone(identifier: zone) else { return "Time unavailable" }
+        let time = dateValue.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: tz))
+        return deadlineOnly ? "Due \(time)" : time
+    }
+
+    var detailLabel: String {
+        guard showsDate, dateValue != .distantFuture, let tz = TimeZone(identifier: zone) else { return detail }
+        let day = dateValue.formatted(Date.FormatStyle(timeZone: tz).weekday().month().day())
+        return "\(day) · \(detail)"
+    }
+
     let task: NexdoTask?
     let isPast: Bool
 }
@@ -1219,7 +1244,7 @@ private struct TodayView: View {
                     sourceId: item.sourceId,
                     title: item.title,
                     dateValue: ServerDate.parse(item.startAt) ?? .distantFuture,
-                    timeLabel: item.allDay ? "All day" : (item.deadlineOnly ? "Due \(ServerDate.time(item.startAt, timeZone: snapshot.timeZone))" : ServerDate.time(item.startAt, timeZone: snapshot.timeZone)),
+                    zone: snapshot.timeZone, allDay: item.allDay, deadlineOnly: item.deadlineOnly,
                     detail: task.map { taskDetail($0, deadlineOnly: item.deadlineOnly) } ?? "Calendar appointment",
                     task: task,
                     isPast: item.past
@@ -1233,15 +1258,15 @@ private struct TodayView: View {
             days.contains { ServerDate.occurs(event, on: $0, timeZone: agenda.timeZone) }
         }.map { event in
             TodayScheduleItem(id: "event:\(event.id)", sourceId: event.id, title: event.title, dateValue: ServerDate.parse(event.startAt) ?? .distantFuture,
-                              timeLabel: event.allDay == true ? "All day" : ServerDate.time(event.startAt, timeZone: agenda.timeZone),
+                              zone: event.isDeviceCalendarEvent && event.allDay == true ? event.timeZone ?? agenda.timeZone : agenda.timeZone,
+                              allDay: event.allDay == true, showsDate: range != .today,
                               detail: "Calendar appointment", task: nil,
                               isPast: (ServerDate.parse(event.endAt) ?? .distantFuture) < Date())
         }
         let taskItems = agenda.tasks.compactMap { task -> TodayScheduleItem? in
             guard let slot = task.todayPlacement(days: days, accountZone: agenda.timeZone) else { return nil }
-            let time = ServerDate.time(slot.timestamp, timeZone: agenda.timeZone)
             return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: ServerDate.parse(slot.timestamp) ?? .distantFuture,
-                                     timeLabel: slot.deadlineOnly ? "Due \(time)" : time,
+                                     zone: agenda.timeZone, deadlineOnly: slot.deadlineOnly, showsDate: range != .today,
                                      detail: taskDetail(task, deadlineOnly: slot.deadlineOnly), task: task, isPast: false)
         }
         return (eventItems + taskItems).sorted(by: scheduleOrder)
@@ -1252,9 +1277,8 @@ private struct TodayView: View {
         var result = schedule.filter { item in item.task.map { !$0.isDone && $0.status != "CANCELLED" && !queue.reservedTaskIDs.contains($0.id) } ?? true }
         for action in queue.laterActions {
             guard let task = model.tasks.first(where: { $0.id == action.taskId }), let date = action.notificationDate else { continue }
-            let value = ISO8601DateFormatter().string(from: date)
             result.append(TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: date,
-                timeLabel: ServerDate.time(value, timeZone: timeZone), detail: "Nexdo Action", task: task, isPast: false))
+                zone: timeZone, detail: "Nexdo Action", task: task, isPast: false))
         }
         var seen = Set<String>()
         return result.sorted(by: scheduleOrder).filter { seen.insert($0.task.map { "task:\($0.id)" } ?? $0.id).inserted }
@@ -1408,7 +1432,7 @@ private struct TodayView: View {
                 }
                 .scrollIndicators(.hidden)
                 .clipped()
-                .refreshable { await model.refresh() }
+                .refreshable { await model.refreshToday() }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -1710,6 +1734,7 @@ private struct TodayIntelligenceCard: View {
                     .accessibilityLabel(showingSearch ? "Close task search" : "Search tasks")
                     .accessibilityHint("Search tasks in the selected date range")
                     Button(action: onCalendar) { Label("View day", systemImage: "chevron.down").labelStyle(.titleAndIcon).font(.caption) }
+                        .tint(.nexdoActionForeground)
                         .accessibilityLabel("Open Calendar")
                 }
                 .padding(.bottom, 10)
@@ -1755,6 +1780,7 @@ private struct TodayIntelligenceCard: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .padding(.top, 8)
+                        .tint(.nexdoReadableIndigo)
                         .accessibilityIdentifier("today-schedule-expand")
                         .accessibilityHint(scheduleExpanded ? "Shows the first three schedule items" : "Shows all schedule items here")
                     }
@@ -1788,28 +1814,36 @@ private struct TodayIntelligenceCard: View {
 }
 
 private struct TodayScheduleRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: TodayScheduleItem
     private var isCritical: Bool { item.task?.priority == "CRITICAL" || item.task?.critical == true }
     var body: some View {
-        HStack(spacing: 12) {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             Text(item.timeLabel)
                 .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoScheduleBlue)
-                .frame(width: 64, alignment: .leading).lineLimit(2).minimumScaleFactor(0.8)
-            Image(systemName: item.task == nil ? "calendar" : "checkmark.square.fill")
-                .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoReadableIndigo : Color.green)
-                .frame(width: 28, height: 28)
-                .background((item.task == nil ? Color.nexdoIndigo : Color.green).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(isCritical ? Color.red : Color.nexdoInk).lineLimit(2)
-                Text(item.detail).font(.caption2).foregroundStyle(Color.nexdoSecondary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .layoutPriority(1)
+                .frame(minWidth: 64, alignment: .leading)
+            HStack(spacing: 12) {
+                Image(systemName: item.task == nil ? "calendar" : "checkmark.square.fill")
+                    .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoReadableIndigo : Color.green)
+                    .frame(width: 28, height: 28)
+                    .background((item.task == nil ? Color.nexdoIndigo : Color.green).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(isCritical ? Color.red : Color.nexdoInk).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    Text(item.detailLabel).font(.caption2).foregroundStyle(Color.nexdoSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.nexdoSecondary.opacity(0.45))
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.nexdoSecondary.opacity(0.45))
         }
         .padding(.vertical, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeLabel), \(item.title), \(item.detail)")
+        .accessibilityLabel("\(item.timeLabel), \(item.title), \(item.detailLabel)")
         .accessibilityHint(item.task == nil ? "Opens Calendar" : "Opens task details")
     }
 }
