@@ -1232,11 +1232,7 @@ private struct TodayView: View {
     private var selectedDays: Set<String> {
         CalendarDates(timeZone: timeZone).todayWindow(at: Date(), count: range.rawValue)
     }
-    private var currentAnalysis: ScheduleIntelligenceResponse.Today? {
-        guard let today = model.scheduleIntelligence?.today,
-              today.day == CalendarDates(timeZone: today.timeZone).key(Date()) else { return nil }
-        return today
-    }
+    private var currentAnalysis: ScheduleIntelligenceResponse.Today? { model.todayAnalysis(at: Date()) }
 
     private func taskDetail(_ task: NexdoTask, deadlineOnly: Bool) -> String {
         if task.priority == "CRITICAL" || task.critical == true { return "Critical task" }
@@ -1324,11 +1320,10 @@ private struct TodayView: View {
             ZStack {
                 TodayBackdrop()
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                let queue = TodayActionQueue(actions: range == .today ? actionCoordinator.actions : [], tasks: model.tasks,
-                    now: context.date, timeZone: TimeZone(identifier: timeZone) ?? .current)
+                let queue = model.todayQueue(actions: range == .today ? actionCoordinator.actions : [], at: context.date)
                 let rows = schedule
                 let appointments = rows.filter { $0.task == nil }.count
-                let analysis = currentAnalysis
+                let attention = model.todayAttention(queue: queue, at: context.date)
                 ScrollView {
                     LazyVStack(spacing: 16) {
                         TodayTopBar(
@@ -1377,23 +1372,16 @@ private struct TodayView: View {
                             appointments: appointments,
                             taskCount: rows.count - appointments,
                             momentCount: range == .today ? moments.today.count : 0,
-                            availableMinutes: range == .today ? analysis?.availableMinutes : nil,
-                            overdueCount: OverdueTasks.results(model.tasks, now: context.date).count,
-                            otherAttentionCount: analysis?.attention.filter { $0.id != "overdue" }.count ?? 0,
-                            attentionCount: range == .today ? (analysis?.attention.count ?? model.agenda?.overdue.count ?? 0) : (model.agenda?.overdue.count ?? 0),
+                            attention: attention,
                             schedule: remainingSchedule(queue, schedule: rows),
                             searchSchedule: rows,
-                            recommendation: range == .today ? analysis?.recommendation : nil,
-                            actionRecommendation: queue.recommendation,
-                            showsSummary: true,
                             onOpenTask: { editing = $0 },
                             onAttention: { showingAttention = true },
-                            onAsk: { showingDoNow = true },
                             onCalendar: onCalendar
                         )
 
-                        if range == .today {
-                            TodayActionsView(queue: queue, now: context.date, onTask: { id in editing = model.tasks.first { $0.id == id } })
+                        if !queue.upcomingActions.isEmpty {
+                            TodayUpcomingActionsView(actions: queue.upcomingActions, now: context.date)
                         }
 
                         if range == .today, let proposal = model.protectedTime {
@@ -1463,7 +1451,7 @@ private struct TodayView: View {
             }
             .sheet(isPresented: $showingAttention) {
                 NavigationStack {
-                    TodayAttentionSheet()
+                    TodayAttentionSheet(includeFollowUps: range == .today)
                 }.presentationDetents([.fraction(0.65), .large]).presentationDragIndicator(.visible).presentationCornerRadius(36)
             }
             .navigationDestination(item: $selectedScheduleCheck) { item in
@@ -1651,18 +1639,11 @@ private struct TodayIntelligenceCard: View {
     let appointments: Int
     let taskCount: Int
     var momentCount: Int = 0
-    let availableMinutes: Int?
-    var overdueCount: Int = 0
-    var otherAttentionCount: Int = 0
-    let attentionCount: Int
+    let attention: TodayAttention
     let schedule: [TodayScheduleItem]
     let searchSchedule: [TodayScheduleItem]
-    let recommendation: ScheduleIntelligenceResponse.Today.Recommendation?
-    var actionRecommendation: String? = nil
-    var showsSummary = true
     let onOpenTask: (NexdoTask) -> Void
     let onAttention: () -> Void
-    let onAsk: () -> Void
     let onCalendar: () -> Void
 
     @State private var showingTaskCreator = false
@@ -1681,17 +1662,9 @@ private struct TodayIntelligenceCard: View {
         }
     }
 
-    private var attentionDescription: String {
-        var parts: [String] = []
-        if overdueCount > 0 { parts.append("\(overdueCount) overdue task\(overdueCount == 1 ? "" : "s")") }
-        if otherAttentionCount > 0 { parts.append("\(otherAttentionCount) schedule check\(otherAttentionCount == 1 ? "" : "s")") }
-        return parts.joined(separator: " · ")
-    }
-
     private var commitmentCount: Int { appointments + taskCount + momentCount }
     var body: some View {
         VStack(spacing: 12) {
-            if showsSummary {
             VStack(alignment: .leading, spacing: 12) {
                 Label(range == .today ? "Your day, in focus" : "Your next \(range.rawValue) days", systemImage: "sparkles")
                     .font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
@@ -1708,9 +1681,8 @@ private struct TodayIntelligenceCard: View {
             .background(LinearGradient(colors: [Color.nexdoBlue.opacity(0.08), Color.nexdoMagenta.opacity(0.09)], startPoint: .topLeading, endPoint: .bottomTrailing))
             .clipShape(RoundedRectangle(cornerRadius: 24))
             .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.nexdoIndigo.opacity(0.11)))
-            }
 
-            if showsSummary && (overdueCount + otherAttentionCount > 0) {
+            if !attention.isEmpty {
                 Button(action: onAttention) {
                     HStack(spacing: 14) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -1719,7 +1691,8 @@ private struct TodayIntelligenceCard: View {
                             .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Needs attention").font(.headline).foregroundStyle(Color.nexdoInk)
-                            Text(attentionDescription).font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                            Text(attention.summary).font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right").font(.body.weight(.medium)).foregroundStyle(Color.nexdoSecondary)
@@ -1730,13 +1703,13 @@ private struct TodayIntelligenceCard: View {
                     .contentShape(RoundedRectangle(cornerRadius: 20))
                 }.buttonStyle(.plain)
                     .accessibilityIdentifier("today-attention-summary")
-                    .accessibilityHint("Opens overdue tasks and schedule checks to complete or reschedule")
+                    .accessibilityHint("Review overdue tasks, due follow-ups and schedule checks")
             }
 
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(showsSummary ? "On your schedule" : "Later Today").font(.headline).foregroundStyle(Color.nexdoInk)
+                    Text("On your schedule").font(.headline).foregroundStyle(Color.nexdoInk)
                     Spacer()
                     Button {
                         showingSearch.toggle()

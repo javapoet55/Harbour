@@ -1,8 +1,39 @@
 import SwiftUI
 
-/// Progressive disclosure keeps the Today page short without hiding actionable issues.
+extension AppModel {
+    func todayAnalysis(at now: Date) -> ScheduleIntelligenceResponse.Today? {
+        guard let today = scheduleIntelligence?.today,
+              today.day == CalendarDates(timeZone: today.timeZone).key(now) else { return nil }
+        return today
+    }
+
+    func todayQueue(actions: [TaskAction], at now: Date) -> TodayActionQueue {
+        let zone = agenda?.timeZone ?? profile?.timeZone ?? TimeZone.current.identifier
+        return TodayActionQueue(actions: actions, tasks: tasks, now: now, timeZone: TimeZone(identifier: zone) ?? .current)
+    }
+
+    func todayAttention(queue: TodayActionQueue, at now: Date) -> TodayAttention {
+        TodayAttention(tasks: tasks, queue: queue, now: now, checks: todayAnalysis(at: now)?.attention ?? [])
+    }
+}
+
 struct TodayAttentionSheet: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var coordinator = TaskActionCoordinator.shared
+    let includeFollowUps: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let queue = model.todayQueue(actions: includeFollowUps ? coordinator.actions : [], at: context.date)
+            TodayAttentionList(attention: model.todayAttention(queue: queue, at: context.date))
+        }
+    }
+}
+
+private struct TodayAttentionList: View {
+    let attention: TodayAttention
+    @EnvironmentObject private var model: AppModel
+    @State private var reviewID: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var editing: NexdoTask?
@@ -11,48 +42,72 @@ struct TodayAttentionSheet: View {
     @State private var saving = false
     @State private var failure: String?
 
-    private var tasks: [NexdoTask] { OverdueTasks.results(model.tasks) }
-    private var checks: [ScheduleIntelligenceResponse.Today.AttentionItem] {
-        model.scheduleIntelligence?.today.attention.filter { $0.id != "overdue" } ?? []
-    }
+    private var tasks: [NexdoTask] { attention.overdue }
+    private var checks: [ScheduleIntelligenceResponse.Today.AttentionItem] { attention.checks }
+
     var body: some View {
         List {
-            if tasks.isEmpty && checks.isEmpty {
+            if attention.isEmpty && !model.tasksLoadFailed {
                 ContentUnavailableView("All caught up", systemImage: "checkmark.circle", description: Text("Nothing needs attention right now."))
             }
             if model.tasksLoadFailed {
                 Text("Couldn’t refresh tasks. Pull down to retry.").foregroundStyle(.secondary)
             }
+            if !attention.standaloneFollowUps.isEmpty {
+                Section("Follow-ups due") {
+                    ForEach(attention.standaloneFollowUps) { action in
+                        Button { reviewID = action.id } label: {
+                            Label(action.sourceTitle, systemImage: "bell.fill")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .accessibilityHint("Review follow-up")
+                    }
+                }
+            }
             if !tasks.isEmpty {
                 Section("\(tasks.count) overdue task\(tasks.count == 1 ? "" : "s")") {
                     ForEach(tasks) { task in
-                        HStack(spacing: 12) {
-                            Button {
-                                Task {
-                                    do {
-                                        try await model.changeTaskStatus(task, status: "COMPLETED")
-                                        await model.refreshScheduleIntelligence()
-                                    } catch { failure = error.localizedDescription }
-                                }
-                            } label: {
-                                Image(systemName: "circle").font(.title2).frame(width: 44, height: 44)
-                                    .foregroundStyle(Color.nexdoReadableIndigo)
-                            }.buttonStyle(.borderless).disabled(model.busy || saving)
-                                .accessibilityLabel("Complete \(task.title)")
-                            Button { editing = task } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(task.title).font(.headline).foregroundStyle(Color.nexdoInk)
-                                    if let due = (task.startAt ?? task.dueAt).flatMap(ServerDate.parse) {
-                                        Text("Overdue · \(due.formatted(.dateTime.month(.abbreviated).day()))")
-                                            .font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 12) {
+                                Button {
+                                    Task {
+                                        do {
+                                            try await model.changeTaskStatus(task, status: "COMPLETED")
+                                            await model.refreshScheduleIntelligence()
+                                        } catch { failure = error.localizedDescription }
                                     }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(.borderless)
-                            Button { editing = task } label: {
-                                Image(systemName: "calendar").frame(width: 44, height: 44)
-                                    .foregroundStyle(Color.nexdoReadableIndigo)
-                                    .background(Color.nexdoReadableIndigo.opacity(colorScheme == .dark ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 12))
-                            }.buttonStyle(.borderless).accessibilityLabel("Reschedule \(task.title)")
+                                } label: {
+                                    Image(systemName: "circle").font(.title2).frame(width: 44, height: 44)
+                                        .foregroundStyle(Color.nexdoReadableIndigo)
+                                }.buttonStyle(.borderless).disabled(model.busy || saving)
+                                    .accessibilityLabel("Complete \(task.title)")
+                                Button { editing = task } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(task.title).font(.headline).foregroundStyle(Color.nexdoInk)
+                                        if let due = (task.startAt ?? task.dueAt).flatMap(ServerDate.parse) {
+                                            Text("Overdue · \(due.formatted(.dateTime.month(.abbreviated).day()))")
+                                                .font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                                        }
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(.borderless)
+                                Button { editing = task } label: {
+                                    Image(systemName: "calendar").frame(width: 44, height: 44)
+                                        .foregroundStyle(Color.nexdoReadableIndigo)
+                                        .background(Color.nexdoReadableIndigo.opacity(colorScheme == .dark ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 12))
+                                }.buttonStyle(.borderless).accessibilityLabel("Reschedule \(task.title)")
+                            }
+                            if let action = attention.followUpByTask[task.id] {
+                                Button { reviewID = action.id } label: {
+                                    HStack {
+                                        Label("Review follow-up", systemImage: "bell.fill")
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption)
+                                    }.font(.subheadline.weight(.semibold))
+                                        .frame(minHeight: 44).contentShape(Rectangle())
+                                }.buttonStyle(.borderless)
+                                    .accessibilityLabel("Review follow-up for \(task.title)")
+                                    .accessibilityIdentifier("today.followUp.\(task.id)")
+                            }
                         }.padding(.vertical, 12)
                             .listRowBackground(Color(uiColor: .systemGray5))
                     }
@@ -94,6 +149,9 @@ struct TodayAttentionSheet: View {
         .tint(.nexdoReadableIndigo)
         .navigationTitle("Needs attention").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() }.tint(.nexdoReadableIndigo).disabled(saving) } }
+        .navigationDestination(item: $reviewID) { id in
+            TodayFollowUpsView(selectedActionID: id)
+        }
         .interactiveDismissDisabled(saving)
         .refreshable { await model.refreshTasks(); await model.refreshScheduleIntelligence() }
         .sheet(item: $editing, onDismiss: { Task { await model.refreshTasks(); await model.refreshScheduleIntelligence() } }) { task in
