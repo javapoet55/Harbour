@@ -22,7 +22,7 @@ async function healthHandlerPOST(req: Request) {
         { headers: { 'Cache-Control': 'private, no-store' } });
     }
 
-    // A new question uses the day's quota; confirming, rejecting or following up on an earlier turn does not.
+    // Questions, including follow-ups, use quota. Confirmations and rejections are free.
     const asking = !confirmActionId && !rejectActionId;
     if (asking) await takeAiQuota(user, 'assistant');
     let turn;
@@ -33,7 +33,7 @@ async function healthHandlerPOST(req: Request) {
       throw agentError;
     }
     const safeTurn = sanitizeAssistantOutput({ transcript: requestedTranscript, spoken: turn.spoken, visual: turn.visual, confirmation: turn.confirmation, contextActionId: turn.contextActionId, executive: turn.executive });
-    return NextResponse.json({ ...safeTurn, voiceEnabled: user.preference?.voiceEnabled ?? true }, { headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json({ voiceEnabled: user.preference?.voiceEnabled ?? true, ...safeTurn }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
     if (err instanceof Error && err.message === 'CALENDAR_UNAVAILABLE') return NextResponse.json({ error: 'Your calendar could not be refreshed. No task changes were applied. Reconnect or synchronize your calendar, then ask again.' }, { status: 409 });
     if (err instanceof Error && ['STALE_AGENT_PLAN', 'STALE_REPLAN'].includes(err.message)) {
