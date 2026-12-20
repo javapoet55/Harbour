@@ -117,3 +117,44 @@ it('screens restricted follow-ups before running the agent', async () => {
   expect((await response.json()).spoken).toContain('I can’t help');
   expect(runConversationalAgent).not.toHaveBeenCalled();
 });
+
+it.each(['Election advice', 'Dating tips', 'Sexual content', 'Violent attack', 'Why is the sky blue?'])(
+  'drops approval, plan, context and automatic speech when the answer is blocked (%s)', async (text) => {
+    vi.mocked(requireUser).mockResolvedValue({ id: 'owner', preference: { voiceEnabled: true } } as Awaited<ReturnType<typeof requireUser>>);
+    vi.mocked(runConversationalAgent).mockResolvedValue({
+      spoken: text, visual: { summary: text },
+      confirmation: { actionId: 'qa-action', prompt: 'Approve this change?' },
+      executive: { proposedScheduleChanges: [{ title: 'qa-move' }] },
+      contextActionId: 'qa-context',
+    } as unknown as Awaited<ReturnType<typeof runConversationalAgent>>);
+    const response = await POST(request({ transcript: 'List my tasks' }));
+    const body = await response.json();
+    expect(body.spoken).toContain('I can’t help');
+    expect(body.confirmation).toBeUndefined();
+    expect(body.executive).toBeUndefined();
+    expect(body.contextActionId).toBeUndefined();
+    expect(body.voiceEnabled).toBe(false);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  },
+);
+
+it('keeps a valid task approval but suppresses restricted content in a nested plan', async () => {
+  vi.mocked(requireUser).mockResolvedValue({ id: 'owner' } as Awaited<ReturnType<typeof requireUser>>);
+  for (const title of ['QA review', 'Dating tips']) {
+    const confirmation = { actionId: 'qa-action', prompt: 'Approve this change?' };
+    const executive = { proposedScheduleChanges: [{ title }] };
+    vi.mocked(runConversationalAgent).mockResolvedValue({
+      spoken: 'Check this plan.', visual: { summary: 'A task change.' },
+      confirmation, executive, contextActionId: 'qa-context',
+    } as unknown as Awaited<ReturnType<typeof runConversationalAgent>>);
+    const response = await POST(request({ transcript: 'Update my task' }));
+    const body = await response.json();
+    if (title === 'QA review') {
+      expect(body).toMatchObject({ confirmation, executive, contextActionId: 'qa-context', voiceEnabled: true });
+    } else {
+      expect(body.confirmation).toBeUndefined();
+      expect(body.executive).toBeUndefined();
+      expect(body.voiceEnabled).toBe(false);
+    }
+  }
+});
