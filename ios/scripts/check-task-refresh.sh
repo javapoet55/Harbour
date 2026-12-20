@@ -4,19 +4,32 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 check_dir=$(mktemp -d /private/tmp/nexdo-task-refresh.XXXXXX)
 trap 'rm -rf "$check_dir"' EXIT
-# Compile the actual AppModel against a mocked URL transport on macOS. Exclude
-# only the iOS App entry point and the focus banner View, not model behavior.
+# Compile the app model and the shopping input with local URL transport on macOS.
+# Stub unrelated iOS services and view-only response types that these checks never invoke.
 python3 - "$repo_root" "$check_dir" <<'PY'
 import pathlib,sys
 root=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2])
 s=(root/'ios/App/NexdoApp.swift').read_text()
-(out/'AppModel.swift').write_text('import SwiftUI\n'+s[s.index('@MainActor\nfinal class AppModel'):])
+(out/'AppModel.swift').write_text(s[:s.index('@main')] + s[s.index('@MainActor\nfinal class AppModel'):])
 s=(root/'ios/App/FocusSessionStrip.swift').read_text()
 (out/'FocusModels.swift').write_text(s[:s.index('/// A single native presentation')])
+s=(root/'ios/App/AskNexdoView.swift').read_text()
+(out/'Shopping.swift').write_text('import Foundation\n'+s[s.index('struct ShoppingRecommendationContext:'):s.index('struct AskNexdoView:')])
+(out/'Stub.swift').write_text("""import Foundation
+struct ExecuteEmailSnapshot: Decodable, Sendable {}
+enum PomodoroStore { static func cancelAlerts(owner: String) async {} }
+struct WeatherLocationProvider {
+    func locate(requestPermission: Bool) async throws -> (latitude: Double, longitude: Double) { throw CancellationError() }
+}
+""")
+if not (root/'ios/Sources/NexdoCore/ExecutionPage.swift').exists():
+    with (out/'Stub.swift').open('a') as stub:
+        stub.write('struct ExecutionPage: Decodable, Sendable {}\n')
 PY
 "${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" \
   -swift-version 6 -parse-as-library -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   "$repo_root"/ios/Sources/NexdoCore/*.swift \
+  "$check_dir/Shopping.swift" "$check_dir/Stub.swift" "$repo_root/ios/Tests/AppModelChecks/UIKitShim.swift" \
   "$check_dir/AppModel.swift" "$check_dir/FocusModels.swift" \
   "$repo_root/ios/Tests/AppModelChecks/TaskRefreshChecks.swift" \
   -o "$check_dir/checks"

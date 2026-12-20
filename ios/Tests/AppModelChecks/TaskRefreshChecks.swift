@@ -198,5 +198,57 @@ struct TaskRefreshChecks {
         }
         await batch.reset()
         print("PASS: bulk conflicts and recovery from partial failure")
+
+        try await checkAssistantSession()
+    }
+
+    @MainActor static func checkAssistantSession() async throws {
+        var failures: [String] = []
+        // Wait until the request reaches the local URLProtocol before invalidating it.
+        for shopping in [false, true] {
+            let path = shopping ? "/api/shopping/recommendations" : "/api/assistant"
+            let context = ShoppingRecommendationContext(listName: "QA", itemNames: ["Rice"])
+            for scenario in ["off", "current", "withdraw", "regrant", "switch", "expired", "timeout", "cancel", "unauthorized", "sameProfile"] {
+                let account = try model()
+                account.aiConsent = scenario != "off"
+                let payload = #"{"spoken":"QA","visual":{"summary":"QA"},"contextActionId":"qa-context"}"#
+                MockProtocol.state.configure { _ in
+                    Reply(status: ["expired", "unauthorized"].contains(scenario) ? 401 : 200, body: payload, delay: 0.15,
+                          failure: scenario == "timeout" ? .timedOut : nil)
+                }
+                let pending = Task { @MainActor in
+                    if shopping { return await account.askShopping("QA", context: context) }
+                    return await account.ask("QA")
+                }
+                if scenario != "off" {
+                    for _ in 0..<200 where MockProtocol.state.count(path) == 0 {
+                        try await Task.sleep(for: .milliseconds(5))
+                    }
+                    expect(MockProtocol.state.count(path) == 1, "Expected a single request")
+                }
+                switch scenario {
+                case "cancel": pending.cancel()
+                case "sameProfile":
+                    account.profile = Profile(id: "qa", name: "Updated", email: "qa@example.test", timeZone: "UTC")
+                case "withdraw": account.withdrawConsent()
+                case "regrant": account.withdrawConsent(); account.aiConsent = true
+                case "switch", "expired":
+                    account.profile = Profile(id: "other", name: "Other", email: "other@example.test", timeZone: "UTC")
+                default: break
+                }
+                let success = await pending.value
+                let expected = scenario == "current" || scenario == "sameProfile"
+                let correct = success == expected && (account.turn != nil) == expected
+                    && (account.lastAssistantPrompt != nil) == expected && !account.busy
+                    && (scenario != "off" || MockProtocol.state.count(path) == 0)
+                    && (scenario != "expired" || account.profile?.id == "other")
+                    && (scenario != "unauthorized" || account.profile == nil)
+                    && (scenario != "timeout" || (account.error != nil && account.profile?.id == "qa"))
+                    && (scenario != "switch" || (!account.aiConsent && account.error == nil))
+                print("\(correct ? "PASS" : "FAIL"): \(path) \(scenario)")
+                if !correct { failures.append("\(path) \(scenario)") }
+            }
+        }
+        expect(failures.isEmpty, "Unexpected assistant results: \(failures)")
     }
 }
