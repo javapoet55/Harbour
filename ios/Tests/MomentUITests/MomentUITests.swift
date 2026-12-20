@@ -188,20 +188,40 @@ import XCTest
         first.tap()
         let now = app.navigationBars["Now playing"]
         XCTAssertTrue(now.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Full article unavailable. Reading the headline only."].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Headline finished. The full article was unavailable."].waitForExistence(timeout: 20))
-        app.buttons["Retry full article"].tap()
-        XCTAssertTrue(app.staticTexts["Section 1 of 3"].waitForExistence(timeout: 5))
+        let allow = app.buttons["Allow and listen"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 4))
+        app.buttons["Not now"].tap()
+        XCTAssertTrue(now.waitForNonExistence(timeout: 5))
+        first.tap()
+        XCTAssertTrue(allow.waitForExistence(timeout: 4))
+        allow.tap()
+        XCTAssertTrue(app.buttons["Retry"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Read headline aloud"].exists)
         now.buttons["Close player"].tap()
         XCTAssertTrue(now.waitForNonExistence(timeout: 5))
         let second = app.buttons["listen.article." + String(repeating: "1", count: 64)]
         if !second.isHittable { app.swipeUp() }
         second.tap()
-        XCTAssertTrue(now.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["Section 1 of 3"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Section 2 of 3"].waitForExistence(timeout: 30))
-        app.buttons["Back"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Section 1 of 3"].waitForExistence(timeout: 5))
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        allow.tap()
+        XCTAssertTrue(app.staticTexts["OpenAI narration"].waitForExistence(timeout: 5))
+        let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " / 0:12")).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        let pause = app.buttons["pause.circle.fill"]
+        pause.tap()
+        let play = app.buttons["play.circle.fill"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        let paused = progress.label
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 4))
+        let advanced = expectation(for: NSPredicate(format: "label != %@", paused), evaluatedWith: progress)
+        XCTAssertEqual(XCTWaiter().wait(for: [advanced], timeout: 4), .completed)
+        pause.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 4))
+        app.buttons["gobackward.15"].tap()
+        XCTAssertTrue(app.staticTexts["0:00 / 0:12"].waitForExistence(timeout: 3))
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 4))
         now.buttons["Close player"].tap()
         XCTAssertTrue(now.waitForNonExistence(timeout: 5))
     }

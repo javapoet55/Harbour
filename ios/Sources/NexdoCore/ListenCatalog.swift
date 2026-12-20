@@ -139,7 +139,7 @@ struct ListenCatalog: Decodable, Sendable {
         let a = list[i]
         guard a.kind == "article", a.isStoryPage,
           p.language == "Any language" || a.language == p.language,
-          !(daily || p.format == "brief") || a.eligible
+          !(daily || p.format == "brief" || p.format == "article") || a.eligible
         else { continue }
         let publisher = (a.publisher + " " + (a.link?.host ?? "")).lowercased()
         let text = a.title.lowercased() + " " + publisher

@@ -23,7 +23,34 @@ import UIKit
     let owner: String, text: String, audio: String?, mp3: Data?, voiceNotice: String?, seconds: Int?
   }
   @Published var current: Track?
-  @Published private(set) var articleRetry: Track?
+  @Published private(set) var needsArticlePermission = false
+  private weak var model: AppModel?
+  private var articlePermission = false
+  private var canNarrate: Bool { articlePermission || model?.aiConsent == true }
+
+  // Granting narration alone never authorizes sharing tasks or calendar data.
+  func allowArticleNarration() {
+    guard needsArticlePermission, let track = current, track.mode == "article" else { return }
+    articlePermission = true
+    start(track)
+  }
+  // Keep only this account's most recent article in memory for replay and retry.
+  private var articleID: String?
+  private var articleText = ""
+  private var passages = [String]()
+  private var recordings = [Int: Data]()
+  private var part = 0
+  private var articleKey: String { "openai-article-" + (articleID ?? "") }
+  private var partKey: String { "listen." + folder.lastPathComponent + "." + articleKey + ".part" }
+
+  func withdrawArticlePermission() {
+    articlePermission = false
+    if current?.mode == "article" { close() }
+    recordings.removeAll()
+    passages.removeAll()
+    articleID = nil
+    articleText = ""
+  }
   @Published var upcoming = [Track]()
   @Published var playing = false
   @Published var loading = false
@@ -43,9 +70,15 @@ import UIKit
   private var commands = [(MPRemoteCommand, Any)]()
   private var budget: Double?
   private var lastSaved = 0
+  // Serialize session changes off the UI thread, including fast close/replay.
+  private static let sessionQueue = DispatchQueue(label: "com.nexdo.listen.session", qos: .userInitiated)
+  private var activation: UUID?
+  private var requestedSession = false
   private var interrupted = false
   private var past = [Track]()
-  init(api: APIClient, owner: String) {
+  init(model: AppModel, owner: String) {
+    self.model = model
+    let api = model.momentAPI
     self.api = api
     self.owner = owner
     let key = SHA256.hash(data: Data((api.baseURL.absoluteString + "|" + owner).utf8)).map {
@@ -72,7 +105,7 @@ import UIKit
   }
   private func handleInterruption(_ type: UInt, _ options: UInt) {
     if type == AVAudioSession.InterruptionType.began.rawValue {
-      interrupted = playing
+      interrupted = playing || activation != nil
       pause()
     } else if interrupted {
       interrupted = false
@@ -181,9 +214,52 @@ import UIKit
     return try await task.value
   }
 
+  private func articleAudio(_ item: ListenStory) async throws -> AVAudioPlayer {
+    guard item.eligible else {
+      throw APIError.server(403, "OpenAI narration is unavailable for this story.")
+    }
+    guard let model, model.profile?.id == owner, canNarrate else { throw APIError.signedOut }
+    if articleID != item.id {
+      let text = try await ListenArticle.load(api: api, owner: owner, id: item.id)
+      try Task.checkCancellation()
+      let parts = try ListenArticle.passages(text)
+      recordings.removeAll()
+      articleID = item.id
+      articleText = text
+      passages = parts
+    }
+    part = UserDefaults.standard.integer(forKey: partKey)
+    if !passages.indices.contains(part) { part = 0 }
+    current?.key = articleKey + "-\(part)"
+    transcript = articleText
+    notice = passages.count > 1 ? "OpenAI narration · Part \(part + 1) of \(passages.count)" : "OpenAI narration"
+    if let cached = recordings[part] { return try AVAudioPlayer(data: cached) }
+    guard canNarrate, model.profile?.id == owner else { throw APIError.signedOut }
+    let background = UIApplication.shared.beginBackgroundTask(withName: "Article narration")
+    defer {
+      if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+    }
+    let bytes = try await ListenArticle.narration(api: api, text: passages[part])
+    try Task.checkCancellation()
+    guard canNarrate, model.profile?.id == owner else { throw APIError.signedOut }
+    let audio = try AVAudioPlayer(data: bytes)
+    guard audio.duration > 0 else { throw APIError.invalidResponse }
+    recordings[part] = bytes
+    let seconds = ceil(audio.duration)
+    Task { [weak model, owner] in
+      guard let model, model.profile?.id == owner else { return }
+      await model.recordVoiceUsage(sessionID: UUID(), duration: seconds)
+    }
+    return audio
+  }
+
   func start(_ t: Track) {
     reset()
     current = t
+    if t.mode == "article", !canNarrate {
+      needsArticlePermission = true
+      return
+    }
     loading = true
     pending = Task { [weak self] in
       guard let self else { return }
@@ -204,18 +280,10 @@ import UIKit
             notice = "AI recording unavailable. Reading the headline with your device voice."
             current?.key = "fallback-" + t.key
           }
-        } else if let item = t.story, t.mode == "article" {
-          let article = try await ListenArticle.load(api: api, owner: owner, id: item.id)
-          try Task.checkCancellation()
-          if let article {
-            text = article
-          } else {
-            // Do not overwrite the user's place in a full article with headline progress.
-            articleRetry = t
-            current?.key = "headline" + item.id
-            notice = "Full article unavailable. Reading the headline only."
-            text = item.publisher + ". " + item.title
-          }
+        } else if t.mode == "article" {
+          guard let item = t.story else { throw APIError.invalidResponse }
+          audio = try await articleAudio(item)
+          text = articleText
         } else if let item = t.story, t.mode != "headline" {
           let daily = t.mode == "daily" || t.mode == "pick"
           guard item.eligible else {
@@ -298,20 +366,43 @@ import UIKit
     }
   }
   func pause() {
+    activation = nil
     guard playing else { return }
     playing = false
-    player?.pause()
+    if let player {
+      player.pause()
+      position = timing.listeningTime(player.currentTime)
+    }
     if utterance != nil { voice.pauseSpeaking(at: .immediate) }
     ticker?.cancel()
     save()
     metadata()
   }
   func resume() {
-    guard current != nil, !playing, !loading, duration > 0 else { return }
+    guard current != nil, !playing, !loading, duration > 0, activation == nil else { return }
+    let id = UUID()
+    activation = id
+    requestedSession = true
+    Self.sessionQueue.async { [weak self] in
+      let result = Result {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback || session.mode != .spokenAudio {
+          try session.setCategory(.playback, mode: .spokenAudio)
+        }
+        try session.setActive(true)
+      }
+      Task { @MainActor [weak self] in
+        guard let self, self.activation == id else { return }
+        self.activation = nil
+        switch result {
+        case .success: self.beginPlayback()
+        case .failure(let error): self.error = error.localizedDescription
+        }
+      }
+    }
+  }
+  private func beginPlayback() {
     do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .spokenAudio)
-      try session.setActive(true)
       if let player {
         player.rate = timing.rate(speed)
         guard player.play() else { throw APIError.invalidResponse }
@@ -412,13 +503,19 @@ import UIKit
     position = 0
     save()
     duration = 0
-    // Keep retry and the original link available after a short headline ends.
-    let retry = upcoming.isEmpty ? articleRetry : nil
+    if let track = current, track.mode == "article" {
+      let more = part + 1 < passages.count
+      UserDefaults.standard.set(more ? part + 1 : 0, forKey: partKey)
+      if more {
+        start(track)
+        return
+      }
+    }
     next()
-    if let retry { articleRetry = retry }
   }
   private func reset() {
-    articleRetry = nil
+    activation = nil
+    needsArticlePermission = false
     inFlight?.cancel()
     inFlight = nil
     notice = nil
@@ -443,7 +540,7 @@ import UIKit
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
   func close() {
-    articleRetry = nil
+    articlePermission = false
     buffered?.task.cancel()
     buffered = nil
     let active = current != nil
@@ -453,8 +550,11 @@ import UIKit
     budget = nil
     for (cmd, target) in commands { cmd.removeTarget(target) }
     commands = []
-    if active {
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    if requestedSession {
+      requestedSession = false
+      Self.sessionQueue.async {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
     }
   }
   private func remote() {

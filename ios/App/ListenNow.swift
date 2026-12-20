@@ -10,7 +10,7 @@ struct ListenMiniPlayer: View {
           HStack {
             Image(systemName: "waveform").font(.title2)
             VStack(alignment: .leading) {
-              Text(player.error ?? (player.loading ? "Preparing audio…" : player.articleRetry != nil ? "Headline only" : "Now playing")).font(
+              Text(player.error ?? (player.loading ? "Preparing audio…" : player.needsArticlePermission ? "Allow OpenAI narration" : "Now playing")).font(
                 .caption
               ).lineLimit(1)
               Text(t.title).font(.subheadline.bold()).lineLimit(1)
@@ -18,7 +18,9 @@ struct ListenMiniPlayer: View {
             Spacer()
           }
         }
-        if player.loading {
+        if player.needsArticlePermission {
+          Button("Review", systemImage: "info.circle", action: expand)
+        } else if player.loading {
           ProgressView().tint(.white)
         } else if player.error != nil {
           Button("Retry", systemImage: "arrow.clockwise") { player.start(t) }
@@ -53,11 +55,19 @@ struct ListenNow: View {
             if let notice = player.notice {
               Text(notice).font(.footnote).foregroundStyle(.secondary)
             }
-            if player.loading { ProgressView("Preparing audio…") }
+            if player.needsArticlePermission {
+              Text("Allow NexDo to send the text of this article and queued articles to OpenAI for narration? New audio uses voice minutes. Closing the player ends this permission.")
+                .font(.subheadline)
+              Button("Allow and listen") {
+                player.allowArticleNarration()
+              }.buttonStyle(.borderedProminent)
+              Button("Not now") { player.close(); dismiss() }
+            }
+            if player.loading { ProgressView(t.mode == "article" ? "Preparing OpenAI narration…" : "Preparing audio…") }
             if let error = player.error {
               Text(error)
               Button("Retry") { player.start(t) }
-              if let item = t.story {
+              if t.mode != "article", let item = t.story {
                 Button("Read headline aloud") {
                   var h = t
                   h.mode = "headline"
@@ -77,7 +87,7 @@ struct ListenNow: View {
                   : time(player.position) + " / " + time(player.duration)
               ).monospacedDigit().font(.caption)
             }
-            controls
+            if !player.needsArticlePermission { controls }
             if t.presentation != "Driving" {
               if let url = t.story?.link { Link("Read original article ↗", destination: url) }
               if !player.transcript.isEmpty {
@@ -97,15 +107,8 @@ struct ListenNow: View {
                 }
               }
             }
-          } else if let retry = player.articleRetry {
-            Text(retry.title).font(.title2.bold()).multilineTextAlignment(.center)
-            Text("Headline finished. The full article was unavailable.")
-            if let url = retry.story?.link { Link("Read original article ↗", destination: url) }
           } else {
             Text("Playback complete")
-          }
-          if let retry = player.articleRetry {
-            Button("Retry full article") { player.start(retry) }
           }
         }.padding()
       }.navigationTitle("Now playing").navigationBarTitleDisplayMode(.inline)

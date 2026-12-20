@@ -34,7 +34,7 @@ struct ListenHero: View {
           Button("See lineup") { store.tab = "My AI Radio" }.buttonStyle(.bordered).tint(.white)
         }
       }
-      if daily || store.profile.format == "brief" {
+      if daily || store.profile.format == "brief" || store.profile.format == "article" {
         Text(
           "AI playback shares story text and preferences with OpenAI. New recordings use voice minutes."
         ).font(.caption).opacity(0.9)

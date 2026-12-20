@@ -49,6 +49,22 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 }
                 return (200, ["owner": "projects-preview", "text": String(repeating: "The new garden is open to the public. ", count: 14)])
             }
+            if path == "/api/speech", method == "POST", body["text"] as? String == String(repeating: "The new garden is open to the public. ", count: 14).trimmingCharacters(in: .whitespaces) {
+                // Silent 12-second PCM fixture. No network access or synthesized speech.
+                var audio = Data("RIFF".utf8)
+                func append(_ n: UInt32) {
+                    var little = n.littleEndian
+                    withUnsafeBytes(of: &little) { audio.append(contentsOf: $0) }
+                }
+                let size: UInt32 = 12 * 16000
+                append(36 + size)
+                audio.append(contentsOf: "WAVEfmt ".utf8)
+                append(16); append(0x00010001); append(8000); append(16000); append(0x00100002)
+                audio.append(contentsOf: "data".utf8)
+                append(size)
+                audio.append(Data(count: Int(size)))
+                return (200, audio)
+            }
             if path == "/api/realtime/task-session", method == "POST" {
                 return (503, ["error": "Voice service unavailable in the simulator test."])
             }
@@ -87,9 +103,10 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let (status, value) = Self.store.respond(request)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        let mime = value is Data ? "audio/mpeg" : "application/json"
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": mime])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: value))
+        client?.urlProtocol(self, didLoad: (value as? Data) ?? (try! JSONSerialization.data(withJSONObject: value)))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

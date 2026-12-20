@@ -187,24 +187,28 @@ struct ListenCard: View {
       }
       HStack {
         if item.kind == "article" {
-          Button("Listen", systemImage: "play.fill") {
-            store.player.play([store.track(item, mode: "article", station: station)])
-            store.showPlayer = true
-          }.buttonStyle(.borderedProminent)
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("listen.article." + item.id)
+          if item.eligible {
+            Button("Listen", systemImage: "play.fill") {
+              store.player.play([store.track(item, mode: "article", station: station)])
+              store.showPlayer = true
+            }.buttonStyle(.borderedProminent)
+              .frame(minHeight: 44)
+              .accessibilityHint("Uses OpenAI narration and voice minutes")
+              .accessibilityIdentifier("listen.article." + item.id)
+          }
           Menu {
-            Button("Add to queue") {
-              let t = store.track(item, mode: "article", station: station)
-              if store.player.current == nil {
-                store.player.play([t])
-              } else {
-                store.player.upcoming.append(t)
-                store.message = "Added to your queue."
-              }
-            }
             if item.eligible {
-              Button("AI audio · uses voice minutes") {
+              Button("Add to queue") {
+                let t = store.track(item, mode: "article", station: station)
+                if store.player.current == nil {
+                  store.player.play([t])
+                  store.showPlayer = true
+                } else {
+                  store.player.upcoming.append(t)
+                  store.message = "Added to your queue."
+                }
+              }
+              Button("AI conversation · uses voice minutes") {
                 store.player.play([store.track(item, mode: "pick", station: station)])
               }
             }
@@ -261,10 +265,11 @@ struct ListenStations: View {
               }
             }.labelStyle(.iconOnly).frame(width: 40, height: 44)
           }
-          let articles = rows.filter { $0.kind == "article" }
+          let articles = rows.filter { $0.eligible }
           if !articles.isEmpty {
             Button("Play all articles", systemImage: "play.fill") {
               store.player.play(articles.map { store.track($0, mode: "article", station: true) })
+              store.showPlayer = true
             }.buttonStyle(.bordered)
           }
         }.listenPanel()

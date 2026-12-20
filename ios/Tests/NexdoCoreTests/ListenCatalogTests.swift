@@ -22,6 +22,7 @@ private func story(_ id:String, _ category:String="ai", restricted:Bool=false) -
     p.daily=false
     p.format="article"
     #expect(catalog.lineup(p).count==8)
+    #expect(catalog.lineup(p).allSatisfy { $0.eligible })
     p.blocked="News"
     #expect(catalog.lineup(p).isEmpty)
 }

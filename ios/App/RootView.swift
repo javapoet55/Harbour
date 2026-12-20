@@ -270,7 +270,10 @@ private struct NexdoTabShell: View {
         .ignoresSafeArea(.keyboard, edges: selection == .tasks ? .bottom : [])
         .onChange(of: model.profile?.id, initial: true) { _, owner in
             listen?.end()
-            listen = owner.map { ListenStore(api: model.momentAPI, owner: $0) }
+            listen = owner.map { ListenStore(model: model, owner: $0) }
+        }
+        .onChange(of: model.aiConsent) { _, allowed in
+            if !allowed { listen?.player.withdrawArticlePermission() }
         }
         .onDisappear { listen?.end() }
         .onAppear { openPomodoroNotification() }

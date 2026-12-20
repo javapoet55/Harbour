@@ -35,8 +35,8 @@ import Foundation
       text: String?, sources: [Citation]?
   }
   struct Citation: Decodable { let publisher, url: String }
-  init(api: APIClient, owner: String) {
-    player = ListenPlayer(api: api, owner: owner)
+  init(model: AppModel, owner: String) {
+    player = ListenPlayer(model: model, owner: owner)
     if let data = try? Data(contentsOf: cache),
       let saved = try? JSONDecoder().decode([ListenEpisode].self, from: data)
     {
