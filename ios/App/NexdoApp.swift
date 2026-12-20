@@ -175,7 +175,7 @@ final class AppModel: ObservableObject {
     private let weatherClient = WeatherClient()
     private let weatherLocation = WeatherLocationProvider()
     private var taskLoadID: UUID?
-    private var taskRevision = 0
+    @Published private(set) var taskRevision = 0
     private var supplementaryRefresh: Task<Void, Never>?
     private var supplementaryID: UUID?
     private var intelligenceRefresh: Task<Void, Never>?
@@ -457,6 +457,48 @@ final class AppModel: ObservableObject {
         catch { /* Retain tasks and show the inline retry state, without a global alert. */ }
     }
 
+    // A foreground app can remain open across local midnight without a scene change.
+    // Retry on the next minute if a read was offline or raced a task mutation.
+    func refreshDayIfNeeded(now: Date = Date()) {
+        guard let profile, !busy else { return }
+        let day = CalendarDates(timeZone: profile.timeZone).key(now)
+        let staleAgenda = agenda.map { $0.range.days.first != day } ?? false
+        let staleAnalysis = scheduleIntelligence.map { $0.today.day != day } ?? false
+        guard staleAgenda || staleAnalysis || (agenda == nil && scheduleIntelligence == nil) else { return }
+        if staleAnalysis { invalidateScheduleIntelligence() }
+        refreshSupplementaryData()
+    }
+
+    /// A confirmed calendar write supersedes both cached representations and
+    /// any pre-write requests. Keep unrelated rows visible even when offline.
+    func calendarDidChange(eventID: String? = nil, replacement: CalendarEvent? = nil) {
+        cancelScheduleReads()
+        invalidateScheduleIntelligence()
+        if let eventID, let old = agenda {
+            agenda = old.replacingEvent(id: eventID, with: replacement)
+        }
+        refreshSupplementaryData()
+    }
+
+    private func cancelScheduleReads() {
+        supplementaryRefresh?.cancel()
+        supplementaryRefresh = nil
+        supplementaryID = nil
+        cancelIntelligenceRead()
+    }
+
+    func refreshToday() async {
+        guard !busy, let owner = profile?.id else { return }
+        do { try await synchronizeDeviceTimeZone() }
+        catch { self.error = "Couldn’t synchronize your device time zone. Please reconnect and try again."; return }
+        guard profile?.id == owner else { return }
+        cancelScheduleReads()
+        refreshSupplementaryData()
+        let pending = supplementaryRefresh
+        await refreshTasks()
+        await pending?.value
+    }
+
     private func refreshSupplementaryData() {
         guard supplementaryID == nil, let userID = profile?.id else { return }
         let requestID = UUID()
@@ -470,15 +512,15 @@ final class AppModel: ObservableObject {
                     self.supplementaryRefresh = nil
                 }
             }
-            async let agendaUpdate: Void = self.refreshAgenda(userID: userID, revision: revision)
+            async let agendaUpdate: Void = self.refreshAgenda(userID: userID, revision: revision, requestID: requestID)
             async let intelligenceUpdate: Void = self.refreshScheduleIntelligence()
             _ = await (agendaUpdate, intelligenceUpdate)
         }
     }
 
-    private func refreshAgenda(userID: String, revision: Int) async {
+    private func refreshAgenda(userID: String, revision: Int, requestID: UUID) async {
         if let value: Agenda = try? await api.request("/api/agenda?days=5", timeout: 15),
-           !Task.isCancelled, profile?.id == userID, taskRevision == revision { agenda = value }
+           !Task.isCancelled, supplementaryID == requestID, profile?.id == userID, taskRevision == revision { agenda = value }
     }
 
     /// Calendar can refresh its analysis independently of slower optional services.
@@ -519,11 +561,15 @@ final class AppModel: ObservableObject {
         await refresh.value
     }
 
-    private func invalidateScheduleIntelligence() {
+    private func cancelIntelligenceRead() {
         intelligenceRefresh?.cancel()
         intelligenceRefresh = nil
         intelligenceID = nil
         intelligenceLoading = false
+    }
+
+    private func invalidateScheduleIntelligence() {
+        cancelIntelligenceRead()
         intelligenceError = nil
         scheduleIntelligence = nil
     }
@@ -578,7 +624,7 @@ final class AppModel: ObservableObject {
         let body = try JSONSerialization.data(withJSONObject: payload)
         let result: VoiceToolResponse = try await scheduleRequest("/api/calendar/events", method: "POST", body: body)
         guard result.success else { throw APIError.invalidResponse }
-        if profile?.id == owner { await refresh() }
+        if profile?.id == owner { calendarDidChange() }
     }
 
     func voiceTaskSession(calendarOnly: Bool = false, foodContext: FoodVoiceContext? = nil) async throws -> VoiceTaskSession {
@@ -603,7 +649,7 @@ final class AppModel: ObservableObject {
         var parts = URLComponents()
         parts.path = "/api/execution-center"
         parts.queryItems = [URLQueryItem(name: "limit", value: compact ? "1" : "25")]
-        if !compact { parts.queryItems?.append(URLQueryItem(name: "analyticsDays", value: String(analyticsDays))) }
+        if !compact && cursor.isEmpty { parts.queryItems?.append(URLQueryItem(name: "analyticsDays", value: String(analyticsDays))) }
         if !category.isEmpty { parts.queryItems?.append(URLQueryItem(name: "category", value: category)) }
         if !cursor.isEmpty { parts.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await api.request(parts.string ?? "/api/execution-center")
@@ -665,10 +711,10 @@ final class AppModel: ObservableObject {
         return try JSONEncoder().encode(response)
     }
 
-    func saveTask(id: String?, title: String, notes: String, duration: Int, scheduledAt: Date? = nil, projectId: String? = nil) async -> Bool {
+    func saveTask(id: String?, title: String, notes: String, duration: Int, scheduledAt: Date? = nil, projectId: String? = nil, submissionID: String? = nil) async -> Bool {
         var saved = false
         await perform(errorMessage: "Couldn’t update your task. Refresh to check its current state before retrying.") {
-            let input = TaskSaveInput(title: title, notes: notes, durationMin: duration, isNew: id == nil, scheduledAt: scheduledAt, projectId: projectId)
+            let input = TaskSaveInput(title: title, notes: notes, durationMin: duration, isNew: id == nil, scheduledAt: scheduledAt, projectId: projectId, idempotencyKey: submissionID)
             let response: TaskResponse = try await scheduleRequest(id.map { "/api/tasks/\($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!)" } ?? "/api/tasks", method: id == nil ? "POST" : "PATCH", body: JSONEncoder().encode(input))
             replaceTask(response.task)
             tasksLoadFailed = false
@@ -680,7 +726,7 @@ final class AppModel: ObservableObject {
     func saveClarifiedStep(_ task: NexdoTask, title: String) async -> Bool {
         var saved = false
         await perform {
-            let body = try JSONSerialization.data(withJSONObject: ["title": title, "subtasks": [title]])
+            let body = try TaskDraft(task: task).addingNextStep(title)
             let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: body)
             replaceTask(response.task)
             try await loadTasks()
@@ -726,6 +772,37 @@ final class AppModel: ObservableObject {
         }
         invalidateScheduleIntelligence()
         Task { await refreshScheduleIntelligence() }
+    }
+
+    /// Unlike an individual edit, a batch cannot silently approve a conflict
+    /// for a later task the user never reviewed.
+    func rescheduleOverdue(_ batch: [NexdoTask], startingAt start: Date) async throws {
+        guard !busy, let owner = profile?.id else { throw TaskEditError.busy }
+        busy = true
+        defer { busy = false }
+        var next = start
+        for task in batch {
+            guard profile?.id == owner, !Task.isCancelled else { throw CancellationError() }
+            let original = TaskDraft(task: task)
+            var draft = original
+            draft.schedule = next
+            do {
+                guard let body = try draft.scheduleBody(comparedTo: original) else { continue }
+                let response: TaskResponse = try await api.request("/api/tasks/\(task.id)", method: "PATCH", body: body)
+                guard profile?.id == owner else { throw CancellationError() }
+                replaceTask(response.task)
+                next = next.addingTimeInterval(Double(max(1, task.durationMin)) * 60)
+            } catch {
+                guard profile?.id == owner, !Task.isCancelled else { throw CancellationError() }
+                throw BatchScheduleFailure(task: task.title, retryAt: next, reason: error.localizedDescription)
+            }
+        }
+    }
+
+    struct BatchScheduleFailure: Error {
+        let task: String
+        let retryAt: Date
+        let reason: String
     }
 
     func saveTaskDetails(task: NexdoTask, draft: TaskDraft, original: TaskDraft) async throws {
@@ -783,11 +860,20 @@ final class AppModel: ObservableObject {
 
     func changeTaskStatus(_ task: NexdoTask, status: String) async throws {
         guard !busy else { throw TaskEditError.busy }
-        if focusSession?.taskID == task.id && status == "COMPLETED" { try await finishFocus() }
+        if focusSession?.taskID == task.id && ["COMPLETED", "CANCELLED"].contains(status) { try await finishFocus() }
         busy = true
         defer { busy = false }
         let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: JSONEncoder().encode(["status": status]))
         replaceTask(response.task)
+        if status == "CANCELLED" {
+            tasks.removeAll { $0.id == task.id }
+            if let old = agenda {
+                agenda = Agenda(timeZone: old.timeZone, range: old.range, tasks: old.tasks.filter { $0.id != task.id },
+                                events: old.events, overdue: old.overdue.filter { $0.id != task.id })
+            }
+            refreshSupplementaryData()
+            return
+        }
         // Completion can create the next occurrence; use the existing task retrieval.
         if task.recurrence != nil && status == "COMPLETED" {
             if let response: TasksResponse = try? await api.request("/api/tasks") { tasks = response.tasks }

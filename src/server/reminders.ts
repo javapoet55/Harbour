@@ -35,13 +35,36 @@ export async function scheduleDefaultReminders(userId: string, taskId: string, d
   }
 }
 
-export async function scheduleRequestedReminder(userId: string, taskId: string, fireAt: Date, critical = false) {
+export async function scheduleRequestedReminder(userId: string, taskId: string, fireAt: Date, critical = false, db: ReminderDb = prisma) {
   const idempotencyKey = `${taskId}:requested`;
   return upsertReminderOccurrence(
-    prisma,
+    db,
     { userId, taskId, fireAt, offsetLabel: 'requested reminder', critical, idempotencyKey, channelPlan: critical ? 'push,sms' : 'push' },
     { critical, channelPlan: critical ? 'push,sms' : 'push' },
   );
+}
+
+// Reconcile the same two modes used on creation. Keep delivery history, invalidate stale jobs
+// and never create default notifications for a call-only reminder.
+export async function reconcileTaskAlerts(db: ReminderDb, task: Pick<Prisma.TaskGetPayload<object>,
+  'id' | 'userId' | 'startAt' | 'dueAt' | 'reminderAt' | 'critical' | 'notifyPush' | 'status'>) {
+  const { id, userId, startAt, dueAt, reminderAt, critical } = task;
+  if (['COMPLETED', 'CANCELLED'].includes(task.status)) return cancelTaskReminders(db, userId, id);
+  const labels = reminderAt ? (task.notifyPush ? ['requested reminder'] : [])
+    : critical ? ['1 day before', '1 hour before', '10 minutes before', 'at due time'] : ['30 minutes before', 'at due time'];
+  await db.reminder.updateMany({
+    where: { userId, taskId: id, status: { in: ['SCHEDULED', 'QUEUED', 'RETRYING'] },
+      offsetLabel: { in: ['requested reminder', '1 day before', '1 hour before', '10 minutes before', '30 minutes before', 'at due time'], notIn: labels } },
+    data: { status: 'CANCELLED', generation: { increment: 1 } },
+  });
+  if (reminderAt) {
+    if (labels.length) await scheduleRequestedReminder(userId, id, reminderAt, critical, db);
+  } else if (startAt) await scheduleDefaultReminders(userId, id, dueAt ?? startAt, critical, db);
+  // Only re-arm a cancelled future occurrence, never an already delivered alert.
+  await db.reminder.updateMany({
+    where: { userId, taskId: id, status: 'CANCELLED', offsetLabel: { in: labels }, fireAt: { gt: new Date() } },
+    data: { status: 'SCHEDULED', generation: { increment: 1 } },
+  });
 }
 
 type ReminderDb = Pick<Prisma.TransactionClient, 'reminder'>;

@@ -110,6 +110,12 @@ public struct Agenda: Decodable, Sendable {
     public let tasks: [NexdoTask]
     public let events: [CalendarEvent]
     public let overdue: [NexdoTask]
+
+    func replacingEvent(id: String, with replacement: CalendarEvent?) -> Agenda {
+        var updated = events.filter { $0.id != id }
+        if let replacement { updated.append(replacement) }
+        return Agenda(timeZone: timeZone, range: range, tasks: tasks, events: updated, overdue: overdue)
+    }
 }
 public struct WeatherResponse: Decodable, Sendable {
     public struct Current: Decodable, Sendable {
@@ -267,10 +273,7 @@ public struct AssistantRequest: Encodable, Sendable {
 public enum ServerDate {
     public static func time(_ value: String, timeZone: String) -> String {
         guard let date = parse(value), let zone = TimeZone(identifier: timeZone) else { return "Time unavailable" }
-        let formatter = DateFormatter()
-        formatter.timeZone = zone
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone))
     }
     // An event ending exactly at midnight does not occupy the following day.
     public static func occurs(_ event: CalendarEvent, on day: String, timeZone: String) -> Bool {
@@ -283,18 +286,18 @@ public enum ServerDate {
         return start <= day && last >= day
     }
     public static func parse(_ value: String) -> Date? {
+        // Value-style parsing avoids allocating two formatters per comparison in large agendas.
+        if let instant = try? Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains(".")).parse(value) {
+            return instant
+        }
+        // Keep support for older payloads accepted only by Foundation's legacy formatter.
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
     }
     public static func day(_ value: String, timeZone: String) -> String? {
         guard let date = parse(value), let zone = TimeZone(identifier: timeZone) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = zone
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        return CalendarDates(timeZone: zone.identifier).key(date)
     }
 }
 

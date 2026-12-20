@@ -106,7 +106,11 @@ struct RootView: View {
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                if phase == .active { model.refreshNextAction(); await moments.refresh() }
+                if phase == .active {
+                    model.refreshDayIfNeeded()
+                    model.refreshNextAction()
+                    await moments.refresh()
+                }
             }
         }
         .onChange(of: momentRoutes.pending) { _, _ in Task { await moments.refresh(); moments.resolveRoute() } }
@@ -138,21 +142,24 @@ struct RootView: View {
 
     private var authenticatedTabs: some View {
         NexdoTabShell(selection: $selectedTab)
+            .id(model.profile?.id)
             .modifier(AppReviewPromptModifier(busy: model.busy || model.error != nil || taskActions.route != nil))
     }
 }
 
 private enum NexdoTab: String, CaseIterable, Identifiable {
-    case today, tasks, askAI, calendar
+    case today, tasks, askAI, calendar, listen
     var id: String { rawValue }
-    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar" } }
-    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar" } }
+    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar"; case .listen: "Listen" } }
+    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar"; case .listen: "headphones" } }
 }
 
 private struct NexdoTabShell: View {
+    @Environment(\.dynamicTypeSize) private var tabSize
     @Binding var selection: NexdoTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: AppModel
+    @State private var listen: ListenStore?
     @State private var showingAsk = false
     @State private var askPrompt = ""
     @State private var showingPomodoro = false
@@ -173,6 +180,10 @@ private struct NexdoTabShell: View {
                 case .tasks: TasksView()
                 case .askAI: TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
                 case .calendar: CalendarView()
+                case .listen:
+                    if let listen, listen.owner == model.profile?.id {
+                        ListenView(store: listen)
+                    } else { ProgressView() }
                 }
             }
             .id(selection)
@@ -191,13 +202,22 @@ private struct NexdoTabShell: View {
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selection)
             VStack(spacing: 0) {
+                if let listen, listen.owner == model.profile?.id {
+                    ListenMiniPlayer(player: listen.player) {
+                        selection = .listen
+                        listen.showPlayer = true
+                    }
+                }
                 FocusSessionStrip()
-                HStack(spacing: 4) {
+                let tabLayout = tabSize.isAccessibilitySize
+                    ? [GridItem](repeating: GridItem(.flexible(), spacing: 4), count: 3)
+                    : [GridItem](repeating: GridItem(.flexible(), spacing: 4), count: 6)
+                LazyVGrid(columns: tabLayout, spacing: 2) {
                     ForEach(NexdoTab.allCases) { tab in
                         if tab == .askAI {
                             Button { showingWellness = true } label: {
                                 Image("wellness-navigation").renderingMode(.original).resizable().scaledToFit()
-                                    .frame(width: 62, height: 58)
+                                    .frame(maxWidth: 54, maxHeight: 54)
                             }
                             .frame(maxWidth: .infinity)
                             .buttonStyle(.plain)
@@ -211,8 +231,10 @@ private struct NexdoTabShell: View {
                                 Image(systemName: tab.icon)
                                     .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
                                 Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
+                                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                                    .lineLimit(1).minimumScaleFactor(0.7)
                             }
-                            .foregroundStyle(activeTab == tab ? Color.nexdoIndigo : Color.nexdoSecondary)
+                            .foregroundStyle(activeTab == tab ? Color.nexdoReadableIndigo : Color.nexdoSecondary)
                             .frame(maxWidth: .infinity, minHeight: 52)
                             .background(activeTab == tab ? Color.nexdoIndigo.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .contentShape(Rectangle())
@@ -232,6 +254,11 @@ private struct NexdoTabShell: View {
         }
         // On Tasks the tab bar stays at the bottom, under the keyboard, instead of riding up above it during a search.
         .ignoresSafeArea(.keyboard, edges: selection == .tasks ? .bottom : [])
+        .onChange(of: model.profile?.id, initial: true) { _, owner in
+            listen?.end()
+            listen = owner.map { ListenStore(api: model.momentAPI, owner: $0) }
+        }
+        .onDisappear { listen?.end() }
         .onAppear { openPomodoroNotification() }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {
@@ -1142,9 +1169,27 @@ private struct TodayScheduleItem: Identifiable {
     let id: String
     let sourceId: String
     let title: String
-    let dateValue: String
-    let timeLabel: String
+    let dateValue: Date
+    let zone: String
+    var allDay = false
+    var deadlineOnly = false
+    var showsDate = false
     let detail: String
+
+    // Format only the visible rows, not every task in a collapsed schedule.
+    var timeLabel: String {
+        if allDay { return "All day" }
+        guard dateValue != .distantFuture, let tz = TimeZone(identifier: zone) else { return "Time unavailable" }
+        let time = dateValue.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: tz))
+        return deadlineOnly ? "Due \(time)" : time
+    }
+
+    var detailLabel: String {
+        guard showsDate, dateValue != .distantFuture, let tz = TimeZone(identifier: zone) else { return detail }
+        let day = dateValue.formatted(Date.FormatStyle(timeZone: tz).weekday().month().day())
+        return "\(day) · \(detail)"
+    }
+
     let task: NexdoTask?
     let isPast: Bool
 }
@@ -1166,7 +1211,14 @@ private struct TodayView: View {
     @State private var selectedScheduleCheck: ScheduleIntelligenceResponse.Today.AttentionItem?
 
     private var timeZone: String { model.agenda?.timeZone ?? model.profile?.timeZone ?? TimeZone.current.identifier }
-    private var selectedDays: Set<String> { Set(model.agenda?.range.days.prefix(range.rawValue) ?? []) }
+    private var selectedDays: Set<String> {
+        CalendarDates(timeZone: timeZone).todayWindow(at: Date(), count: range.rawValue)
+    }
+    private var currentAnalysis: ScheduleIntelligenceResponse.Today? {
+        guard let today = model.scheduleIntelligence?.today,
+              today.day == CalendarDates(timeZone: today.timeZone).key(Date()) else { return nil }
+        return today
+    }
 
     private func taskDetail(_ task: NexdoTask, deadlineOnly: Bool) -> String {
         if task.priority == "CRITICAL" || task.critical == true { return "Critical task" }
@@ -1177,20 +1229,22 @@ private struct TodayView: View {
         let lhsCritical = lhs.task?.priority == "CRITICAL" || lhs.task?.critical == true
         let rhsCritical = rhs.task?.priority == "CRITICAL" || rhs.task?.critical == true
         if lhsCritical != rhsCritical { return lhsCritical }
-        return (ServerDate.parse(lhs.dateValue) ?? .distantFuture) < (ServerDate.parse(rhs.dateValue) ?? .distantFuture)
+        return lhs.dateValue < rhs.dateValue
     }
 
     private var schedule: [TodayScheduleItem] {
-        guard let agenda = model.agenda else { return [] }
-        if range == .today, let snapshot = model.scheduleIntelligence?.today {
+        // Today can load independently of the five-day agenda.
+        if range == .today, let snapshot = currentAnalysis {
+            let tasks = Dictionary((model.tasks + (model.agenda?.tasks ?? [])).map { ($0.id, $0) },
+                                   uniquingKeysWith: { first, _ in first })
             return snapshot.timeline.map { item in
-                let task = item.kind == "task" ? (model.tasks.first(where: { $0.id == item.sourceId }) ?? agenda.tasks.first(where: { $0.id == item.sourceId })) : nil
+                let task = item.kind == "task" ? tasks[item.sourceId] : nil
                 return TodayScheduleItem(
                     id: item.id,
                     sourceId: item.sourceId,
                     title: item.title,
-                    dateValue: item.startAt,
-                    timeLabel: item.allDay ? "All day" : (item.deadlineOnly ? "Due \(ServerDate.time(item.startAt, timeZone: snapshot.timeZone))" : ServerDate.time(item.startAt, timeZone: snapshot.timeZone)),
+                    dateValue: ServerDate.parse(item.startAt) ?? .distantFuture,
+                    zone: snapshot.timeZone, allDay: item.allDay, deadlineOnly: item.deadlineOnly,
                     detail: task.map { taskDetail($0, deadlineOnly: item.deadlineOnly) } ?? "Calendar appointment",
                     task: task,
                     isPast: item.past
@@ -1198,41 +1252,33 @@ private struct TodayView: View {
             }
         }
 
+        guard let agenda = model.agenda else { return [] }
+        let days = selectedDays
         let eventItems = agenda.events.filter { event in
-            selectedDays.contains { ServerDate.occurs(event, on: $0, timeZone: agenda.timeZone) }
+            days.contains { ServerDate.occurs(event, on: $0, timeZone: agenda.timeZone) }
         }.map { event in
-            TodayScheduleItem(id: "event:\(event.id)", sourceId: event.id, title: event.title, dateValue: event.startAt,
-                              timeLabel: event.allDay == true ? "All day" : ServerDate.time(event.startAt, timeZone: agenda.timeZone),
+            TodayScheduleItem(id: "event:\(event.id)", sourceId: event.id, title: event.title, dateValue: ServerDate.parse(event.startAt) ?? .distantFuture,
+                              zone: event.isDeviceCalendarEvent && event.allDay == true ? event.timeZone ?? agenda.timeZone : agenda.timeZone,
+                              allDay: event.allDay == true, showsDate: range != .today,
                               detail: "Calendar appointment", task: nil,
                               isPast: (ServerDate.parse(event.endAt) ?? .distantFuture) < Date())
         }
-        let taskItems = agenda.tasks.filter { task in
-            guard !task.isDone, task.status != "CANCELLED", let date = task.startAt ?? task.dueAt else { return false }
-            let zone = task.timeZone ?? agenda.timeZone
-            return selectedDays.contains(ServerDate.day(date, timeZone: zone) ?? "")
-        }.map { task in
-            let value = task.startAt ?? task.dueAt!
-            let zone = task.timeZone ?? agenda.timeZone
-            return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: value,
-                                     timeLabel: task.startAt == nil ? "Due \(ServerDate.time(value, timeZone: zone))" : ServerDate.time(value, timeZone: zone),
-                                     detail: taskDetail(task, deadlineOnly: task.startAt == nil), task: task, isPast: false)
+        let taskItems = agenda.tasks.compactMap { task -> TodayScheduleItem? in
+            guard let slot = task.todayPlacement(days: days, accountZone: agenda.timeZone) else { return nil }
+            return TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: ServerDate.parse(slot.timestamp) ?? .distantFuture,
+                                     zone: agenda.timeZone, deadlineOnly: slot.deadlineOnly, showsDate: range != .today,
+                                     detail: taskDetail(task, deadlineOnly: slot.deadlineOnly), task: task, isPast: false)
         }
         return (eventItems + taskItems).sorted(by: scheduleOrder)
     }
 
-    private var counts: (appointments: Int, tasks: Int) {
-        let events = schedule.filter { $0.task == nil }.count
-        return (events, schedule.count - events)
-    }
-
-    private func remainingSchedule(_ queue: TodayActionQueue) -> [TodayScheduleItem] {
+    private func remainingSchedule(_ queue: TodayActionQueue, schedule: [TodayScheduleItem]) -> [TodayScheduleItem] {
         guard range == .today else { return schedule }
         var result = schedule.filter { item in item.task.map { !$0.isDone && $0.status != "CANCELLED" && !queue.reservedTaskIDs.contains($0.id) } ?? true }
         for action in queue.laterActions {
             guard let task = model.tasks.first(where: { $0.id == action.taskId }), let date = action.notificationDate else { continue }
-            let value = ISO8601DateFormatter().string(from: date)
-            result.append(TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: value,
-                timeLabel: ServerDate.time(value, timeZone: timeZone), detail: "Nexdo Action", task: task, isPast: false))
+            result.append(TodayScheduleItem(id: "task:\(task.id)", sourceId: task.id, title: task.title, dateValue: date,
+                zone: timeZone, detail: "Nexdo Action", task: task, isPast: false))
         }
         var seen = Set<String>()
         return result.sorted(by: scheduleOrder).filter { seen.insert($0.task.map { "task:\($0.id)" } ?? $0.id).inserted }
@@ -1262,6 +1308,9 @@ private struct TodayView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                 let queue = TodayActionQueue(actions: range == .today ? actionCoordinator.actions : [], tasks: model.tasks,
                     now: context.date, timeZone: TimeZone(identifier: timeZone) ?? .current)
+                let rows = schedule
+                let appointments = rows.filter { $0.task == nil }.count
+                let analysis = currentAnalysis
                 ScrollView {
                     LazyVStack(spacing: 16) {
                         TodayTopBar(
@@ -1307,16 +1356,16 @@ private struct TodayView: View {
 
                         TodayIntelligenceCard(
                             range: range,
-                            appointments: counts.appointments,
-                            taskCount: counts.tasks,
+                            appointments: appointments,
+                            taskCount: rows.count - appointments,
                             momentCount: range == .today ? moments.today.count : 0,
-                            availableMinutes: range == .today ? model.scheduleIntelligence?.today.availableMinutes : nil,
+                            availableMinutes: range == .today ? analysis?.availableMinutes : nil,
                             overdueCount: OverdueTasks.results(model.tasks, now: context.date).count,
-                            otherAttentionCount: model.scheduleIntelligence?.today.attention.filter { $0.id != "overdue" }.count ?? 0,
-                            attentionCount: range == .today ? (model.scheduleIntelligence?.today.attention.count ?? model.agenda?.overdue.count ?? 0) : (model.agenda?.overdue.count ?? 0),
-                            schedule: remainingSchedule(queue),
-                            searchSchedule: schedule,
-                            recommendation: range == .today ? model.scheduleIntelligence?.today.recommendation : nil,
+                            otherAttentionCount: analysis?.attention.filter { $0.id != "overdue" }.count ?? 0,
+                            attentionCount: range == .today ? (analysis?.attention.count ?? model.agenda?.overdue.count ?? 0) : (model.agenda?.overdue.count ?? 0),
+                            schedule: remainingSchedule(queue, schedule: rows),
+                            searchSchedule: rows,
+                            recommendation: range == .today ? analysis?.recommendation : nil,
                             actionRecommendation: queue.recommendation,
                             showsSummary: true,
                             onOpenTask: { editing = $0 },
@@ -1383,7 +1432,7 @@ private struct TodayView: View {
                 }
                 .scrollIndicators(.hidden)
                 .clipped()
-                .refreshable { await model.refresh() }
+                .refreshable { await model.refreshToday() }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -1685,6 +1734,7 @@ private struct TodayIntelligenceCard: View {
                     .accessibilityLabel(showingSearch ? "Close task search" : "Search tasks")
                     .accessibilityHint("Search tasks in the selected date range")
                     Button(action: onCalendar) { Label("View day", systemImage: "chevron.down").labelStyle(.titleAndIcon).font(.caption) }
+                        .tint(.nexdoActionForeground)
                         .accessibilityLabel("Open Calendar")
                 }
                 .padding(.bottom, 10)
@@ -1730,6 +1780,7 @@ private struct TodayIntelligenceCard: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .padding(.top, 8)
+                        .tint(.nexdoReadableIndigo)
                         .accessibilityIdentifier("today-schedule-expand")
                         .accessibilityHint(scheduleExpanded ? "Shows the first three schedule items" : "Shows all schedule items here")
                     }
@@ -1763,28 +1814,36 @@ private struct TodayIntelligenceCard: View {
 }
 
 private struct TodayScheduleRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: TodayScheduleItem
     private var isCritical: Bool { item.task?.priority == "CRITICAL" || item.task?.critical == true }
     var body: some View {
-        HStack(spacing: 12) {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             Text(item.timeLabel)
                 .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoScheduleBlue)
-                .frame(width: 64, alignment: .leading).lineLimit(2).minimumScaleFactor(0.8)
-            Image(systemName: item.task == nil ? "calendar" : "checkmark.square.fill")
-                .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoReadableIndigo : Color.green)
-                .frame(width: 28, height: 28)
-                .background((item.task == nil ? Color.nexdoIndigo : Color.green).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(isCritical ? Color.red : Color.nexdoInk).lineLimit(2)
-                Text(item.detail).font(.caption2).foregroundStyle(Color.nexdoSecondary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .layoutPriority(1)
+                .frame(minWidth: 64, alignment: .leading)
+            HStack(spacing: 12) {
+                Image(systemName: item.task == nil ? "calendar" : "checkmark.square.fill")
+                    .font(.headline).foregroundStyle(item.task == nil ? Color.nexdoReadableIndigo : Color.green)
+                    .frame(width: 28, height: 28)
+                    .background((item.task == nil ? Color.nexdoIndigo : Color.green).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(isCritical ? Color.red : Color.nexdoInk).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    Text(item.detailLabel).font(.caption2).foregroundStyle(Color.nexdoSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.nexdoSecondary.opacity(0.45))
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.nexdoSecondary.opacity(0.45))
         }
         .padding(.vertical, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.timeLabel), \(item.title), \(item.detail)")
+        .accessibilityLabel("\(item.timeLabel), \(item.title), \(item.detailLabel)")
         .accessibilityHint(item.task == nil ? "Opens Calendar" : "Opens task details")
     }
 }
@@ -2241,6 +2300,7 @@ struct TaskEditor: View {
     @State private var projectID: String?
     @State private var projectInitialized = false
     @State private var title = ""
+    @State private var submissionID = UUID().uuidString
     @State private var checkingAvailability = false
     @State private var notes = ""
     @State private var duration = 30
@@ -2519,7 +2579,7 @@ struct TaskEditor: View {
         Task {
             defer { checkingAvailability = false }
 
-            if await model.saveTask(id: task?.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), notes: notes, duration: duration, scheduledAt: task == nil || dateExplicitlyChosen ? resolvedCreationDate : nil, projectId: projectID) {
+            if await model.saveTask(id: task?.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), notes: notes, duration: duration, scheduledAt: task == nil || dateExplicitlyChosen ? resolvedCreationDate : nil, projectId: projectID, submissionID: submissionID) {
                 dismiss()
             }
         }

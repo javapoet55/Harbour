@@ -227,3 +227,54 @@ it('keeps recurring call-only reminders out of the notification queue', async ()
  expect(next.reminderAt).toBeTruthy();
  expect(next.reminders).toHaveLength(0);
 });
+
+
+it('keeps completed step identity and progress when inserting a new step', async () => {
+ const t = await task({ subtasks: { create: { title: 'Done', completedAt: now } } });
+ const before = await prisma.subtask.findFirstOrThrow({ where: { taskId: t.id } });
+ expect((await patch(t.id, { subtasks: ['New', 'Done'] })).status).toBe(200);
+ const steps = await prisma.subtask.findMany({ where: { taskId: t.id }, orderBy: { sortOrder: 'asc' } });
+ expect(steps).toMatchObject([{ title: 'New', completedAt: null }, { id: before.id, title: 'Done', completedAt: now }]);
+});
+it.each(['  ', 123, null])('rejects invalid edit title %j before writing', async title => {
+ const t = await task();
+ expect((await patch(t.id, { title, notes: 'changed' })).status).toBe(400);
+ expect(await prisma.task.findUnique({ where: { id: t.id } })).toMatchObject({ title: t.title, notes: t.notes });
+});
+it.each(['COMPLETED','IN_PROGRESS','WAITING'])('preserves %s on iPhone schedule save', async status => {
+ const startAt = new Date(+now + 86400000);
+ const completedAt = status === 'COMPLETED' ? now : null;
+ const t = await task({ status, completedAt, startAt });
+ expect((await patch(t.id, { startAt, durationMin: 45 })).status).toBe(200);
+ expect(await prisma.task.findUnique({ where: { id: t.id } })).toMatchObject({ status, completedAt, durationMin: 45 });
+ if (completedAt) expect(await prisma.reminder.count({ where: { taskId: t.id } })).toBe(0);
+});
+it.each([{subtasks:['keep',42]}, {subtasks:Array(51).fill('step')}])('rejects destructive invalid steps before editing %#', async body => {
+ const t = await task({ subtasks: { create: { title: 'original' } } });
+ expect((await patch(t.id, { ...body, title: 'changed' })).status).toBe(400);
+ expect(await prisma.task.findUnique({ where: { id: t.id }, include: { subtasks: true } })).toMatchObject({ title: t.title, subtasks: [{ title: 'original' }] });
+});
+it('moves requested reminders with the task and removes obsolete critical alerts', async () => {
+ const startAt = new Date(+now + 172800000);
+ const t = await task({ startAt, reminderAt: startAt, critical: true });
+ await scheduleRequestedReminder(userId, t.id, startAt, true);
+ await scheduleDefaultReminders(userId, t.id, startAt, true);
+ const moved = new Date(+startAt + 3600000);
+ expect((await patch(t.id, { startAt: moved, critical: false })).status).toBe(200);
+ const active = await prisma.reminder.findMany({ where: { taskId:t.id, status:'SCHEDULED' } });
+ expect(active.find(r => r.offsetLabel === 'requested reminder')).toMatchObject({ fireAt: moved, critical:false, channelPlan:'push' });
+ expect(active.some(r => r.critical)).toBe(false);
+});
+
+it('keeps call-only reminders out of push on reschedule', async () => {
+ const t = await task({ startAt: now, reminderAt: now, notifyPush: false, notifyCall: true });
+ await scheduleTask(userId, t.id, new Date(+now + 3600000));
+ expect(await prisma.reminder.count({ where: { taskId: t.id } })).toBe(0);
+});
+it('restores future alerts once on explicit reopen', async () => {
+ const startAt = new Date(+now + 86400000);
+ const t = await task({ startAt });
+ await scheduleDefaultReminders(userId,t.id,startAt);
+ for (const status of ['COMPLETED', 'PLANNED', 'PLANNED']) expect((await patch(t.id, {status})).status).toBe(200);
+ expect(await prisma.reminder.count({ where:{ taskId: t.id, status:'SCHEDULED' } })).toBe(2);
+});

@@ -1,50 +1,14 @@
 import SwiftUI
 
-struct ExecutionPage: Decodable, Sendable {
-    struct Item: Decodable, Sendable, Identifiable {
-        let id, agent, taskId, title, detail, category, createdAt: String
-        let taskAvailable: Bool
-        let reviewUrl: String?
-    }
-    struct Analytics: Decodable, Sendable {
-        struct Metrics: Decodable, Sendable {
-            let total, providerAccepted, storeConfirmed, storeReady, rejected, uncertain: Int
-            let counts: [String: Int]
-        }
-        let days: Int
-        let from, asOf: String
-        let totals: Metrics
-        let agents: [String: Metrics]
-    }
-    struct AIUsage: Decodable, Sendable {
-        struct Metrics: Decodable, Sendable {
-            let requests, pricedRequests, nonSuccessfulRequests: Int
-            let inputTokens, outputTokens: Int?
-            let estimatedCostUsd: Double?
-        }
-        struct Group: Decodable, Sendable {
-            let feature, operation, model: String
-            let requests, pricedRequests, nonSuccessfulRequests: Int
-            let inputTokens, outputTokens: Int?
-            let estimatedCostUsd: Double?
-        }
-        let totals: Metrics
-        let groups: [Group]
-    }
-    let aiUsage: AIUsage?
-    let analytics: Analytics?
-    let counts: [String: Int]
-    let items: [Item]
-    let nextCursor: String?
-}
-
 struct ExecutionCenterPanel: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     let compact: Bool
     @State private var category = ""
     @State private var days = 30
-    @State private var cursor = ""
+    @State private var requestedCursor: String?
+    @State private var loadingOlder = false
+    @State private var depth = 1
     @State private var generation = UUID()
     @State private var page: ExecutionPage?
     @State private var failed = false
@@ -63,6 +27,8 @@ struct ExecutionCenterPanel: View {
                         } else { Text(failed ? "Execution history unavailable" : "Loading executions…") }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding()
                 }
+                .tint(.nexdoActionForeground)
+                .multilineTextAlignment(.leading)
                 .sheet(isPresented: $presenting, onDismiss: refresh) {
                     NavigationStack {
                         ExecutionCenterPanel(compact: false).id(model.profile?.id)
@@ -91,33 +57,72 @@ struct ExecutionCenterPanel: View {
                             ForEach(keys, id: \.self) { key in
                                 Text("\(labels[key] ?? key) (\(page.counts[key, default: 0]))").tag(key)
                             }
-                        }.onChange(of: category) { _, _ in cursor = "" }
+                        }
                         if page.items.isEmpty { Text("No executions in this view.") }
                         ForEach(page.items) { item in row(item) }
-                        if let next = page.nextCursor { Button("Older executions") { cursor = next } }
+                        if let next = page.nextCursor {
+                            Button(loadingOlder ? "Loading…" : "Older executions") {
+                                loadingOlder = true
+                                requestedCursor = next
+                                generation = UUID()
+                            }.disabled(loadingOlder)
+                        }
                     } else if !failed { ProgressView("Loading executions…") }
                     Text("Updates every 15 seconds while open").font(.caption).foregroundStyle(.secondary)
                     Button("Refresh history", action: refresh)
                 }
             }
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
-        .task(id: [category, cursor, generation.uuidString, model.profile?.id ?? "", String(describing: scenePhase), String(presenting), String(days)]) {
-            let owner = model.profile?.id
-            page = nil
-            failed = false
-            guard owner != nil, scenePhase == .active, !(compact && presenting) else { return }
-            while !Task.isCancelled && model.profile?.id == owner {
-                do {
-                    let result = try await model.executionPage(category: category, cursor: cursor, compact: compact, analyticsDays: days)
-                    guard !Task.isCancelled, model.profile?.id == owner else { return }
-                    page = result; failed = false
-                } catch {
-                    guard !Task.isCancelled, model.profile?.id == owner else { return }
-                    page = nil; failed = true
+        .tint(.nexdoReadableIndigo)
+        .onChange(of: category) { _, _ in refresh() }
+        .onChange(of: days) { _, _ in refresh() }
+        .onChange(of: model.profile?.id) { _, _ in refresh() }
+        .task(id: [generation.uuidString, model.profile?.id ?? "", String(describing: scenePhase), String(presenting)]) {
+            guard let owner = model.profile?.id, scenePhase == .active, !(compact && presenting) else { return }
+            await loadHistory(owner: owner)
+        }
+    }
+
+    private func loadHistory(owner: String) async {
+        let request = generation
+        let filter = category
+        let period = days
+        func current() -> Bool {
+            !Task.isCancelled && generation == request && model.profile?.id == owner
+                && category == filter && days == period
+        }
+        func fetch(_ cursor: String) async throws -> ExecutionPage {
+            try await model.executionPage(category: filter, cursor: cursor, compact: compact, analyticsDays: period)
+        }
+        while current() {
+            do {
+                if let cursor = requestedCursor, let previous = page, previous.nextCursor == cursor {
+                    let older = try await fetch(cursor)
+                    guard current() else { return }
+                    page = previous.appending(older)
+                    depth += 1
+                } else {
+                    // Rebuild the visible window against fresh cursors on poll.
+                    // Publish atomically so transient failures keep the last good rows.
+                    var updated = try await fetch("")
+                    var loaded = 1
+                    while loaded < depth, let cursor = updated.nextCursor {
+                        guard current() else { return }
+                        updated = updated.appending(try await fetch(cursor))
+                        loaded += 1
+                    }
+                    guard current() else { return }
+                    depth = loaded
+                    page = updated
                 }
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                failed = false
+            } catch {
+                guard current() else { return }
+                failed = true
             }
+            requestedCursor = nil
+            loadingOlder = false
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
         }
     }
 
@@ -197,5 +202,12 @@ struct ExecutionCenterPanel: View {
             }
         }.buttonStyle(.borderless)
     }
-    private func refresh() { cursor = ""; generation = UUID() }
+    private func refresh() {
+        generation = UUID()
+        requestedCursor = nil
+        loadingOlder = false
+        depth = 1
+        page = nil
+        failed = false
+    }
 }
