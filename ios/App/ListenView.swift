@@ -205,7 +205,11 @@ struct ListenCard: View {
                 store.player.play([store.track(item, mode: "pick", station: station)])
               }
             }
-            if !station { Button("Notes, tasks & insights") { store.selected = item } }
+            if !station {
+              Button(item.eligible ? "Quick Brief, notes & tasks" : "Notes, tasks & insights") {
+                store.selected = item
+              }
+            }
             if let url = item.link { ShareLink(item: url) }
           } label: {
             Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 40)

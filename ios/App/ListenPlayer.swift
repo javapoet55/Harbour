@@ -32,6 +32,7 @@ import UIKit
   @Published var position: Double = 0
   @Published var duration: Double = 0
   @Published var speed: Float = 1
+  private var timing = ListenTiming(recording: 0)
   let api: APIClient, owner: String, folder: URL
   private var player: AVAudioPlayer?
   private let voice = AVSpeechSynthesizer()
@@ -242,7 +243,11 @@ import UIKit
         player = audio
         if let audio {
           audio.enableRate = true
-          duration = audio.duration
+          timing = ListenTiming(recording: audio.duration, target: t.briefLength)
+          duration = timing.duration
+          if let length = t.briefLength, abs(duration - Double(length.rawValue)) >= 1 {
+            notice = "Length adjusted for the available narration."
+          }
         } else {
           chunks = []
           var part = ""
@@ -262,7 +267,7 @@ import UIKit
           .position
           ?? 0
         position = saved < duration ? max(0, saved) : 0
-        player?.currentTime = position
+        player?.currentTime = timing.playerTime(position)
         lastSaved = Int(position)
         loading = false
         resume()
@@ -295,7 +300,7 @@ import UIKit
       try session.setCategory(.playback, mode: .spokenAudio)
       try session.setActive(true)
       if let player {
-        player.rate = speed
+        player.rate = timing.rate(speed)
         guard player.play() else { throw APIError.invalidResponse }
       } else if utterance == nil || !voice.continueSpeaking() {
         speak()
@@ -316,7 +321,7 @@ import UIKit
             }
           }
           if let p = self.player {
-            self.position = p.currentTime
+            self.position = self.timing.listeningTime(p.currentTime)
             if !p.isPlaying && !self.interrupted {
               self.finished()
               return
@@ -357,7 +362,7 @@ import UIKit
     guard duration > 0 else { return }
     position = min(max(0, time), max(0, duration - (player == nil ? 1 : 0.1)))
     if let player {
-      player.currentTime = position
+      player.currentTime = timing.playerTime(position)
     } else {
       position = floor(position)
       utterance = nil
@@ -371,7 +376,7 @@ import UIKit
   func changeSpeed(_ rate: Float) {
     speed = rate
     if let player {
-      player.rate = rate
+      player.rate = timing.rate(rate)
       metadata()
     } else {
       seek(position)
@@ -407,6 +412,7 @@ import UIKit
     save()
     player?.stop()
     player = nil
+    timing = ListenTiming(recording: 0)
     utterance = nil
     voice.stopSpeaking(at: .immediate)
     current = nil
@@ -464,7 +470,7 @@ import UIKit
     guard let current else { return }
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: current.title, MPMediaItemPropertyArtist: "NexDo Listen",
-      MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0,
+      MPNowPlayingInfoPropertyPlaybackRate: playing ? timing.rate(speed) / Float(timing.scale) : 0,
     ]
     if !speech {
       info[MPMediaItemPropertyPlaybackDuration] = duration

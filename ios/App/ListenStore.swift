@@ -119,7 +119,9 @@ import Foundation
       case "My AI Radio":
         try await discovery()
         try await reloadEntries()
-      default: try await discovery()
+      default:
+        try await discovery()
+        if message == "Topic updates are paused on this server." { message = nil }
       }
     } catch { if !Task.isCancelled { message = error.localizedDescription } }
   }
