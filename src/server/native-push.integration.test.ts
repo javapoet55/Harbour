@@ -4,6 +4,8 @@ import { createSession, revokeSession } from './session-store';
 import { nativePush, checkNativeReceipts } from './native-push';
 import { POST, DELETE } from '@/app/api/native-push/route';
 import { pushProvider } from '@/providers';
+import * as apple from './apple-push';
+import { POST as testPush } from '@/app/api/native-push/test/route';
 
 const auth = vi.hoisted(() => ({ id: '', sessionId: '', preference: { pushEnabled: true } }));
 vi.mock('@/server/auth', () => ({ requireUser: async () => auth }));
@@ -37,9 +39,39 @@ beforeEach(async () => {
   auth.sessionId = (await createSession(auth.id)).id;
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   await prisma.user.delete({ where: { id: auth.id } });
+});
+it('separates Apple and Expo devices, scopes Develop tests and retires only unregistered tokens', async () => {
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID', '87ef667d-83c1-4e44-b999-da36996d4cfd');
+  const device = 'ad'.repeat(32);
+  const post = (platform: string, value = device) => POST(new Request('https://example.test/api/native-push', {
+    method: 'POST', body: JSON.stringify({ platform, token: value, owner: auth.id }),
+  }));
+  const test = () => testPush(new Request('https://example.test/api/native-push/test', {
+    method: 'POST', body: JSON.stringify({ owner: auth.id }),
+  }));
+  await register();
+  auth.sessionId = (await createSession(auth.id)).id;
+  expect((await post('apns-production')).status).toBe(400);
+  expect((await post('apns-sandbox', token)).status).toBe(400);
+  expect((await post('apns-sandbox')).ok).toBe(true);
+  const push = vi.spyOn(apple, 'sendApplePush').mockResolvedValue({ accepted: 'apns:ok' });
+  expect((await test()).ok).toBe(true);
+  expect((await test()).status).toBe(429);
+  expect(push).toHaveBeenCalledWith('apns-sandbox', device, false);
+  expect(send).not.toHaveBeenCalled();
+  send.mockImplementation(async () => Response.json({ data: [{status: 'ok', id: crypto.randomUUID()}] }));
+  push.mockResolvedValueOnce({ status: 503 }).mockResolvedValueOnce({ status: 410 });
+  expect((await nativePush(message())).count).toBe(2);
+  expect((await nativePush(message())).count).toBe(2);
+  expect((await nativePush(message())).count).toBe(1);
+  expect(JSON.stringify(send.mock.calls)).not.toContain(device);
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID', 'ae671585-c210-4f49-b8f8-9047e9f38182');
+  expect((await test()).status).toBe(404);
+  expect((await post('apns-production')).ok).toBe(true);
 });
 it('rejects stale accounts and invalid registrations and cleans up on logout', async () => {
   expect((await register('wrong')).status).toBe(400);

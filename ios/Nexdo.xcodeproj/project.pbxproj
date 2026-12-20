@@ -141,6 +141,7 @@
 					A00000000000000000000002 = {
 						CreatedOnToolsVersion = 26.0;
 						SystemCapabilities = {
+							com.apple.Push = { enabled = 1; };
 							com.apple.SignInWithApple = {
 								enabled = 1;
 							};
@@ -337,7 +338,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/Nexdo.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 23;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = YES;

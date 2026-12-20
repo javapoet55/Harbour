@@ -94,8 +94,17 @@ struct ListenPicks: View {
         Spacer()
         Button("Update topic", systemImage: "arrow.triangle.2.circlepath") {
           store.run("Updating picks") {
-            try await store.send("/discovery", ["action": "refresh", "category": store.topic])
+            struct Refresh: Decodable { let status: String }
+            let result: Refresh = try await store.post(
+              "/discovery", ["action": "refresh", "category": store.topic])
             try await store.discovery()
+            switch result.status {
+            case "paused": store.message = "Topic updates are paused on this server."
+            case "claimed", "RUNNING": store.message = "This topic is updating. Refresh again shortly."
+            case "EMPTY": store.message = "No fresh stories found for this topic yet."
+            case "FAILED", "UNCERTAIN": store.message = "Couldn’t update this topic. Try again later."
+            default: break
+            }
           }
         }.font(.caption).disabled(store.busy != nil)
       }
@@ -196,7 +205,11 @@ struct ListenCard: View {
                 store.player.play([store.track(item, mode: "pick", station: station)])
               }
             }
-            if !station { Button("Notes, tasks & insights") { store.selected = item } }
+            if !station {
+              Button(item.eligible ? "Quick Brief, notes & tasks" : "Notes, tasks & insights") {
+                store.selected = item
+              }
+            }
             if let url = item.link { ShareLink(item: url) }
           } label: {
             Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 40)

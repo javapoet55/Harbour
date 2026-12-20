@@ -3,6 +3,7 @@ import { prisma } from './db';
 import { sessionIdleMs } from './session-store';
 import type { PushMessage } from '@/providers/types';
 import { log } from '@/lib/logger';
+import { sendApplePush } from './apple-push';
 
 type Ticket = { status?: string; id?: string; details?: { error?: string } };
 async function expo<T>(path: 'send' | 'getReceipts', body: unknown): Promise<T> {
@@ -18,10 +19,11 @@ async function expo<T>(path: 'send' | 'getReceipts', body: unknown): Promise<T> 
   return (await response.json()).data;
 }
 
-export async function nativePush(message: PushMessage) {
+export async function nativePush(message: PushMessage, testSessionId?: string) {
   const now = new Date();
   const devices = await prisma.nativePushDevice.findMany({
     where: {
+      ...(testSessionId ? { sessionId: testSessionId, platform: 'apns-sandbox' } : {}),
       session: {
         userId: message.userId,
         expiresAt: { gt: now },
@@ -29,12 +31,27 @@ export async function nativePush(message: PushMessage) {
         user: { deletedAt: null, emailVerifiedAt: { not: null }, preference: { pushEnabled: true } },
       },
     },
-    select: { id: true, token: true },
+    select: { id: true, token: true, platform: true },
   });
   const accepted: string[] = [];
   const shopping = message.url?.startsWith('/shopping/agent?') ?? false;
-  for (let offset = 0; offset < devices.length; offset += 100) {
-    const batch = devices.slice(offset, offset + 100);
+  const apple = devices.filter(d => d.platform.startsWith('apns-'));
+  const expoDevices = devices.filter(d => d.platform === 'ios' || d.platform === 'android');
+  await Promise.all(apple.map(async device => {
+    try {
+      const result = await sendApplePush(device.platform, decryptCredential(device.token)!, shopping);
+      if ('accepted' in result) accepted.push(result.accepted);
+      else {
+        log('warn', 'push.apple_unconfirmed', { status: result.status });
+        if (result.status === 410)
+          await prisma.nativePushDevice.deleteMany({ where: { id: device.id } });
+      }
+    } catch {
+      log('warn', 'push.apple_unconfirmed', { status: 0 });
+    }
+  }));
+  for (let offset = 0; offset < expoDevices.length; offset += 100) {
+    const batch = expoDevices.slice(offset, offset + 100);
     // No task content, customer identifiers or approval URLs on lock screens.
     const tickets = await expo<Ticket[]>(
       'send',

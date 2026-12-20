@@ -97,6 +97,9 @@ struct RootView: View {
         .environmentObject(moments)
         .tint(.nexdoIndigo)
         .onAppear { BugReportCoordinator.shared.configure(model: model, active: phase == .active) }
+        .task(id: PushContext(owner: model.profile?.id, enabled: model.profile?.preference?.pushEnabled, active: phase == .active)) {
+            await ApplePushRegistration.shared.sync(profile: model.profile, api: model.momentAPI, active: phase == .active)
+        }
         .onChange(of: model.profile?.id) { _, id in BugReportCoordinator.shared.configure(model: model, active: phase == .active); taskActions.activate(userID: id); model.refreshNextAction(); Task { await moments.activate(id) } }
         .onReceive(model.$tasks) { tasks in
             if let id = model.profile?.id { taskActions.synchronize(tasks: tasks, userID: id); if phase == .active { model.refreshNextAction() } }

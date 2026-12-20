@@ -6,7 +6,9 @@ import { readSession } from '@/server/session';
 import { prisma } from '@/server/db';
 import { jsonError } from '@/lib/http';
 
-const registration = z
+import { applePlatform } from '@/server/apple-push';
+
+const expoRegistration = z
   .object({
     owner: z.string().min(1),
     platform: z.enum(['ios', 'android']),
@@ -16,6 +18,12 @@ const registration = z
       .regex(/^Expo(nent)?PushToken\[[\w-]{8,220}\]$/),
   })
   .strict();
+
+const registration = z.union([expoRegistration, z.object({
+  owner: z.string().min(1),
+  platform: z.enum(['apns-sandbox', 'apns-production']).refine(platform => platform === applePlatform()),
+  token: z.string().max(512).regex(/^(?:[0-9a-f]{2}){16,256}$/),
+}).strict()]);
 
 export async function POST(request: Request) {
   try {

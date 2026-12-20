@@ -1,5 +1,40 @@
 import Foundation
 
+enum QuickBriefLength: Int, CaseIterable, Sendable {
+  case short = 30, standard = 60, extended = 180
+  var label: String {
+    switch self {
+    case .short: "30 sec"
+    case .standard: "1 min"
+    case .extended: "3 min"
+    }
+  }
+  func playbackKey(for id: String) -> String { "brief-\(rawValue)-" + id }
+}
+
+// Keep a brief's timeline in listening seconds at 1x. Bound the tempo correction
+// so a short source stays short and unusually long speech remains intelligible.
+struct ListenTiming: Sendable {
+  let duration: Double
+  let scale: Double
+
+  init(recording: Double, target: QuickBriefLength? = nil) {
+    if let target, recording.isFinite, recording > 0 {
+      let seconds = Double(target.rawValue)
+      let ratio = recording / seconds
+      scale = min(1.25, max(0.85, ratio))
+      duration = ratio == scale ? seconds : recording / scale
+    } else {
+      scale = 1
+      duration = recording
+    }
+  }
+
+  func playerTime(_ position: Double) -> Double { position * scale }
+  func listeningTime(_ time: Double) -> Double { time / scale }
+  func rate(_ speed: Float) -> Float { min(2, max(0.5, speed * Float(scale))) }
+}
+
 struct ListenStory: Codable, Identifiable, Sendable {
   let id, title, publisher, url, kind, language, category, publishedAt: String
   var storyKey: String?

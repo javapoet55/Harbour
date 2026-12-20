@@ -8,6 +8,7 @@ struct ListenStoryTools: View {
   @State private var note = ""
   @State private var answer: ListenStore.Result?
   @State private var confirm = false
+  @State private var length = QuickBriefLength.standard
   var body: some View {
     NavigationStack {
       Form {
@@ -78,9 +79,18 @@ struct ListenStoryTools: View {
       Text(
         "AI tools send article text, questions and relevant profile preferences to OpenAI. Usage limits apply."
       ).font(.caption)
-      Button("AI Quick Brief") {
+      Picker("Quick Brief length", selection: $length) {
+        ForEach(QuickBriefLength.allCases, id: \.self) { option in
+          Text(option.label).tag(option)
+        }
+      }.pickerStyle(.segmented)
+      Text("AI narration uses voice minutes.").font(.caption).foregroundStyle(.secondary)
+      Button("AI Quick Brief · " + length.label) {
+        var track = store.track(item, mode: "brief")
+        track.briefLength = length
+        track.key = length.playbackKey(for: item.id)
         store.selected = nil
-        store.player.play([store.track(item, mode: "brief")])
+        store.player.play([track])
       }
       Picker("Language", selection: $language) {
         ForEach(Array(ListenCatalog.languages.dropFirst()), id: \.self) { Text($0) }
