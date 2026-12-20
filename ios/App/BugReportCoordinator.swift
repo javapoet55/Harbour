@@ -8,7 +8,7 @@ import CoreMotion
     private var owner: String?
     private weak var model: AppModel?
     private weak var host: UIViewController?
-    private let motion = CMMotionManager()
+    private var motion: CMMotionManager?
     private var gate = BugShakeGate()
     private var active = false
     var screen = "app"
@@ -16,6 +16,8 @@ import CoreMotion
         self.model = model; self.active = active
         let id = model.profile?.id
         if owner != id {
+            stopMotion()
+            gate = BugShakeGate()
             host?.dismiss(animated: false); host = nil
             owner = id; shakeEnabled = id.map { UserDefaults.standard.bool(forKey: "bug.shake.\($0)") } ?? false
         }
@@ -25,15 +27,27 @@ import CoreMotion
         guard let owner else { return }
         shakeEnabled = value; UserDefaults.standard.set(value, forKey: "bug.shake.\(owner)"); updateMotion()
     }
+    private func stopMotion() {
+        motion?.stopAccelerometerUpdates()
+        motion = nil
+    }
     private func updateMotion() {
-        motion.stopAccelerometerUpdates()
-        guard active, owner != nil, shakeEnabled, host == nil, motion.isAccelerometerAvailable else { return }
-        motion.accelerometerUpdateInterval = 0.1
-        motion.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+        // Even constructing CMMotionManager can read device preferences. Keep it out of normal launch.
+        guard active, owner != nil, shakeEnabled, host == nil else {
+            stopMotion()
+            return
+        }
+        guard motion == nil else { return }
+        let manager = CMMotionManager()
+        guard manager.isAccelerometerAvailable else { return }
+        motion = manager
+        manager.accelerometerUpdateInterval = 0.1
+        manager.startAccelerometerUpdates(to: .main) { [weak self, weak manager] data, _ in
             guard let a = data?.acceleration else { return }
             let magnitude = sqrt(a.x*a.x + a.y*a.y + a.z*a.z)
-            Task { @MainActor in
-                guard let self else { return }
+            MainActor.assumeIsolated {
+                // A queued sample can arrive after sign-out, disabling the feature or backgrounding.
+                guard let self, let manager, self.motion === manager else { return }
                 if self.gate.accept(enabled: self.shakeEnabled, active: self.active, presenting: self.host != nil, acceleration: magnitude, now: ProcessInfo.processInfo.systemUptime) { self.open() }
             }
         }
