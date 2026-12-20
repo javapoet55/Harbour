@@ -186,7 +186,9 @@ async function executeIntent(userId: string, timeZone: string, intent: ParsedInt
   if (intent.intent === 'LIST_TOMORROW') {
     const snap = await snapshotForRange(userId, timeZone, 2);
     const tomorrow = snap.range.days[1];
-    const tasks = snap.tasks.filter((t) => (t.dueAt && ymdInTz(t.dueAt, timeZone) === tomorrow) || (t.startAt && ymdInTz(t.startAt, timeZone) === tomorrow));
+    const tasks = snap.tasks.filter((t) => t.status !== 'COMPLETED' && (
+      (t.dueAt && ymdInTz(t.dueAt, timeZone) === tomorrow) || (t.startAt && ymdInTz(t.startAt, timeZone) === tomorrow)
+    ));
     const events = snap.events.filter((e) => ymdInTz(e.startAt, timeZone) === tomorrow);
     return compose(timeZone, `tomorrow (${weekdayName(tomorrow)})`, events, tasks, [], 'Start with the first appointment, then the highest-priority task.');
   }
@@ -314,7 +316,14 @@ function resolveWhen(whenText: string | undefined, timeZone: string, today: Date
 
 async function speakRange(userId: string, timeZone: string, days: number, label: string) {
   const snap = await snapshotForRange(userId, timeZone, days);
-  return compose(timeZone, label, snap.events, snap.tasks, snap.overdue, snap.tasks[0] ? `Start with ${snap.tasks[0].title}.` : 'Your schedule is clear.');
+  // The shared calendar snapshot also includes completed history.
+  const tasks = snap.tasks.filter((task) => task.status !== 'COMPLETED');
+  const first = tasks.find((task) => task.status !== 'WAITING' &&
+    task.dependencies.every((edge) => edge.dependsOn.status === 'COMPLETED'));
+  const next = first ? `Start with ${first.title}.` : tasks.length || snap.events.length || snap.overdue.length
+    ? 'Review your agenda before choosing the next task.'
+    : 'Your schedule is clear.';
+  return compose(timeZone, label, snap.events, tasks, snap.overdue, next);
 }
 
 function compose(
