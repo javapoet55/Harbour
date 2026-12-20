@@ -2,7 +2,14 @@ import XCTest
 
 @MainActor final class ShoppingUITests:XCTestCase {
     var app:XCUIApplication!
-    override func setUp(){super.setUp();continueAfterFailure=false;app=XCUIApplication();app.launchArguments=["-shopping-design-preview"];app.launch();XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout:15))}
+    @MainActor override func setUp() async throws {
+        try await super.setUp()
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-shopping-design-preview"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 15))
+    }
     func openList(){app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Weekly Shopping List")).firstMatch.tap();XCTAssertTrue(app.navigationBars["Shopping List"].waitForExistence(timeout:5))}
     func testItemPhotoPreviewZoomAndReturnToEditor() {
         app.terminate(); app.launchArguments.append("-shopping-photo-preview"); app.launch()

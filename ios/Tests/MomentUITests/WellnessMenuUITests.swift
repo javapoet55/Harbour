@@ -1,6 +1,29 @@
 import XCTest
 
 @MainActor final class WellnessMenuUITests: XCTestCase {
+    func testTabOrderFromTasksAndWellness() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-task-design-preview"]
+        app.launch()
+        let ids = ["today", "tasks", "calendar", "askAI", "listen", "wellness"]
+        let buttons = ids.map { app.buttons["navigation." + $0] }
+        for selected in ["tasks", "wellness"] {
+            let current = app.buttons["navigation." + selected]
+            XCTAssertTrue(current.waitForExistence(timeout: 10))
+            XCTAssertTrue(current.isSelected)
+            for (left, right) in zip(buttons, buttons.dropFirst()) {
+                XCTAssertTrue(left.isHittable)
+                XCTAssertTrue(right.isHittable)
+                let newRow = right.frame.minY > left.frame.maxY
+                XCTAssertTrue(newRow || right.frame.midX > left.frame.midX, "\(left.identifier) before \(right.identifier)")
+            }
+            if selected == "tasks" {
+                app.buttons["navigation.wellness"].tap()
+                XCTAssertTrue(app.buttons["wellness.calories"].waitForExistence(timeout: 5))
+            }
+        }
+    }
+
     func testFourModuleDestinations() {
         let app = XCUIApplication()
         app.launchArguments = ["-wellness-design-preview"]
