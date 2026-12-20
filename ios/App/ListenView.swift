@@ -189,7 +189,10 @@ struct ListenCard: View {
         if item.kind == "article" {
           Button("Listen", systemImage: "play.fill") {
             store.player.play([store.track(item, mode: "article", station: station)])
+            store.showPlayer = true
           }.buttonStyle(.borderedProminent)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("listen.article." + item.id)
           Menu {
             Button("Add to queue") {
               let t = store.track(item, mode: "article", station: station)

@@ -33,6 +33,22 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
             }
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if path == "/api/listen/discovery", method == "GET" {
+                let stories = ["A morning walk in the park", "The city opens a new garden"].enumerated().map { index, title in
+                    ["id": String(repeating: String(index), count: 64), "title": title,
+                     "publisher": "Sample News", "url": "https://example.org/story/\(index)",
+                     "kind": "article", "language": "English", "category": "ai", "publishedAt": "2026-12-20"]
+                }
+                return (200, ["owner": "projects-preview", "feeds": [["category": "ai", "items": stories]],
+                              "interests": ["ai"], "language": "English", "saved": []])
+            }
+            if path == "/api/listen/reader", method == "POST", body["mode"] as? String == "article" {
+                if body["id"] as? String == String(repeating: "0", count: 64), !failed {
+                    failed = true
+                    return (422, ["error": "This article could not be read. Open the original on the publisher’s site."])
+                }
+                return (200, ["owner": "projects-preview", "text": String(repeating: "The new garden is open to the public. ", count: 14)])
+            }
             if path == "/api/realtime/task-session", method == "POST" {
                 return (503, ["error": "Voice service unavailable in the simulator test."])
             }

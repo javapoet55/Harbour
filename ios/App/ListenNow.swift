@@ -10,7 +10,7 @@ struct ListenMiniPlayer: View {
           HStack {
             Image(systemName: "waveform").font(.title2)
             VStack(alignment: .leading) {
-              Text(player.error ?? (player.loading ? "Preparing audio…" : "Now playing")).font(
+              Text(player.error ?? (player.loading ? "Preparing audio…" : player.articleRetry != nil ? "Headline only" : "Now playing")).font(
                 .caption
               ).lineLimit(1)
               Text(t.title).font(.subheadline.bold()).lineLimit(1)
@@ -97,8 +97,15 @@ struct ListenNow: View {
                 }
               }
             }
+          } else if let retry = player.articleRetry {
+            Text(retry.title).font(.title2.bold()).multilineTextAlignment(.center)
+            Text("Headline finished. The full article was unavailable.")
+            if let url = retry.story?.link { Link("Read original article ↗", destination: url) }
           } else {
             Text("Playback complete")
+          }
+          if let retry = player.articleRetry {
+            Button("Retry full article") { player.start(retry) }
           }
         }.padding()
       }.navigationTitle("Now playing").navigationBarTitleDisplayMode(.inline)

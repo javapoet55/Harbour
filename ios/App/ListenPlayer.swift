@@ -23,6 +23,7 @@ import UIKit
     let owner: String, text: String, audio: String?, mp3: Data?, voiceNotice: String?, seconds: Int?
   }
   @Published var current: Track?
+  @Published private(set) var articleRetry: Track?
   @Published var upcoming = [Track]()
   @Published var playing = false
   @Published var loading = false
@@ -203,9 +204,21 @@ import UIKit
             notice = "AI recording unavailable. Reading the headline with your device voice."
             current?.key = "fallback-" + t.key
           }
+        } else if let item = t.story, t.mode == "article" {
+          let article = try await ListenArticle.load(api: api, owner: owner, id: item.id)
+          try Task.checkCancellation()
+          if let article {
+            text = article
+          } else {
+            // Do not overwrite the user's place in a full article with headline progress.
+            articleRetry = t
+            current?.key = "headline" + item.id
+            notice = "Full article unavailable. Reading the headline only."
+            text = item.publisher + ". " + item.title
+          }
         } else if let item = t.story, t.mode != "headline" {
           let daily = t.mode == "daily" || t.mode == "pick"
-          guard item.eligible || t.mode == "article" else {
+          guard item.eligible else {
             throw APIError.server(403, "AI audio is unavailable for this story.")
           }
           var body: [String: Any] = ["id": item.id, "mode": t.mode]
@@ -399,9 +412,13 @@ import UIKit
     position = 0
     save()
     duration = 0
+    // Keep retry and the original link available after a short headline ends.
+    let retry = upcoming.isEmpty ? articleRetry : nil
     next()
+    if let retry { articleRetry = retry }
   }
   private func reset() {
+    articleRetry = nil
     inFlight?.cancel()
     inFlight = nil
     notice = nil
@@ -426,6 +443,7 @@ import UIKit
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
   func close() {
+    articleRetry = nil
     buffered?.task.cancel()
     buffered = nil
     let active = current != nil

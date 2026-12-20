@@ -80,6 +80,36 @@ enum ListenPlayback {
   }
 }
 
+enum ListenArticle {
+  private struct Reading: Decodable, Sendable {
+    let owner: String
+    let text: String
+  }
+
+  // Only a missing/unreadable article or a connectivity failure can use the
+  // already displayed headline. Never turn a session or policy error into speech.
+  static func load(api: APIClient, owner: String, id: String) async throws -> String? {
+    try Task.checkCancellation()
+    let body = try JSONEncoder().encode(["id": id, "mode": "article"])
+    do {
+      let reading: Reading = try await api.request(
+        "/api/listen/reader", method: "POST", body: body, timeout: 20)
+      try Task.checkCancellation()
+      guard reading.owner == owner else { throw APIError.signedOut }
+      let text = reading.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      return text.isEmpty ? nil : text
+    } catch {
+      try Task.checkCancellation()
+      switch error as? APIError {
+      case .server(404, _), .server(422, _), .response(404), .response(422): return nil
+      default:
+        if ListenPlayback.transient(error) { return nil }
+        throw error
+      }
+    }
+  }
+}
+
 struct ListenClip: Sendable {
   let text: String
   let bytes: Data?

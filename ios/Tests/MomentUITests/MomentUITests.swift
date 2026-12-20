@@ -175,6 +175,37 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Speak your task"].waitForExistence(timeout: 5))
     }
 
+    func testDailyPicksListenOpensPlayerAndReadsAvailableText() {
+        app.terminate()
+        app.launchArguments = ["-projects-design-preview"]
+        app.launch()
+        let tab = app.buttons["navigation.listen"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tab.tap()
+        let first = app.buttons["listen.article." + String(repeating: "0", count: 64)]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        if !first.isHittable { app.swipeUp() }
+        first.tap()
+        let now = app.navigationBars["Now playing"]
+        XCTAssertTrue(now.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Full article unavailable. Reading the headline only."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Headline finished. The full article was unavailable."].waitForExistence(timeout: 20))
+        app.buttons["Retry full article"].tap()
+        XCTAssertTrue(app.staticTexts["Section 1 of 3"].waitForExistence(timeout: 5))
+        now.buttons["Close player"].tap()
+        XCTAssertTrue(now.waitForNonExistence(timeout: 5))
+        let second = app.buttons["listen.article." + String(repeating: "1", count: 64)]
+        if !second.isHittable { app.swipeUp() }
+        second.tap()
+        XCTAssertTrue(now.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Section 1 of 3"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Section 2 of 3"].waitForExistence(timeout: 30))
+        app.buttons["Back"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Section 1 of 3"].waitForExistence(timeout: 5))
+        now.buttons["Close player"].tap()
+        XCTAssertTrue(now.waitForNonExistence(timeout: 5))
+    }
+
     func testTodayCompletionRetriesAndRemovesOnlySelectedTask() {
         app.terminate()
         app.launchArguments = ["-today-design-preview", "-today-fail-first-completion"]
