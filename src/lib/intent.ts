@@ -73,7 +73,7 @@ export function parseIntent(input: string): ParsedIntent {
     return { intent: 'DRIVING_BRIEFING', confidence: .98, confirmationRequired: false, raw };
   }
   const available = text.match(/\bi have\s+(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?)\b/);
-  if (available || /\bi have (?:an?|one|half an) hour\b|\bwhat can i (?:get done|do) before my next meeting\b/.test(text)) {
+  if (available || /\bi have (?:an?|one|half an) hour\b|\bwhat can i (?:get done|do|fit) before my next meeting\b/.test(text)) {
     const durationMin = available ? Number(available[1]) * (/h/.test(available[2]) ? 60 : 1) : /half an hour/.test(text) ? 30 : /\bhour\b/.test(text) ? 60 : undefined;
     return { intent: 'FREE_WINDOW', confidence: .98, durationMin: durationMin === undefined ? undefined : Math.max(1, Math.min(480, Math.floor(durationMin))), confirmationRequired: false, raw };
   }
@@ -86,7 +86,7 @@ export function parseIntent(input: string): ParsedIntent {
   if (/\b(do i have (?:any )?conflicts?|can everything due today (?:actually )?fit|is my schedule (?:at )?risk)\b/.test(text)) {
     return { intent: 'SCHEDULE_INTELLIGENCE', confidence: 0.95, confirmationRequired: false, raw };
   }
-  if (/\b(what(?:['’]s| is) my day looking like|how is my day looking)\b/.test(text)) {
+  if (/\b(what(?:['’]s| is) my day looking like|how is my day looking|full day briefing for today|what(?:['’]s| is) on my schedule today)\b/.test(text)) {
     return { intent: 'LIST_TODAY', confidence: 0.95, confirmationRequired: false, raw };
   }
 

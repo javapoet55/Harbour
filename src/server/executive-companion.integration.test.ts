@@ -224,3 +224,37 @@ describe('executive conversation integrated with owned data', () => {
     expect(pushTaskToExternal).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  'Give me my full day briefing for today: priorities, deadlines, conflicts, and my next move.',
+  'What’s on my schedule today?',
+  'What is on my schedule today?',
+  'What is coming up during the next three days?',
+])('keeps completed tasks out of the active agenda and next step for %s', async (prompt) => {
+  const done = await create('Finished task', { status: 'COMPLETED', priority: 'CRITICAL', dueAt: at('13:00') });
+  const open = await create('Current work', { priority: 'HIGH', dueAt: at('16:00') });
+  const response = await turn(prompt);
+  expect(response.confirmation).toBeFalsy();
+  expect(JSON.stringify(response.visual)).not.toContain(done.title);
+  expect(response.spoken).not.toContain(done.title);
+  expect(JSON.stringify(response.visual)).toContain(open.title);
+  if (prompt.includes('today')) expect(response.intent.intent).toBe('LIST_TODAY');
+  expect(pushTaskToExternal).not.toHaveBeenCalled();
+});
+
+it('filters tomorrow’s completed work and leaves the live task in the agenda', async () => {
+  await create('Closed task', { status: 'COMPLETED', dueAt: at('10:00', '2026-09-08') });
+  await create('Future work', { dueAt: at('11:00', '2026-09-08') });
+  const result = await turn('What do I have tomorrow?');
+  expect(result.visual.tasks).toHaveLength(1);
+  expect(result.visual.tasks[0]).toContain('Future work');
+});
+
+it('does not recommend a waiting task before the next meeting or in an agenda', async () => {
+  await create('Waiting item', { status: 'WAITING', dueAt: at('13:00') });
+  const range = await turn('What is coming up during the next three days?');
+  expect(range.visual.next).not.toContain('Waiting item');
+  const fit = await turn('What can I fit before my next meeting?');
+  expect(fit.executive?.intent).toBe('FREE_WINDOW');
+  expect(fit.executive?.nextAction?.bestAction?.title).not.toBe('Waiting item');
+});
