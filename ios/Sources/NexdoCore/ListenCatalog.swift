@@ -1,5 +1,17 @@
 import Foundation
 
+enum QuickBriefLength: Int, CaseIterable, Sendable {
+  case short = 30, standard = 60, extended = 180
+  var label: String {
+    switch self {
+    case .short: "30 sec"
+    case .standard: "1 min"
+    case .extended: "3 min"
+    }
+  }
+  func playbackKey(for id: String) -> String { "brief-\(rawValue)-" + id }
+}
+
 struct ListenStory: Codable, Identifiable, Sendable {
   let id, title, publisher, url, kind, language, category, publishedAt: String
   var storyKey: String?

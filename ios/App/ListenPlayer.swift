@@ -11,6 +11,7 @@ import UIKit
     var presentation = "Everyday"
     var story: ListenStory?
     var mode = "headline"
+    var briefLength: QuickBriefLength?
     var mix: [String]?
     var index = 0
     var station = false
@@ -18,7 +19,9 @@ import UIKit
     var episode: ListenEpisode?
     var text = ""
   }
-  struct Source: Decodable { let owner: String, text: String, audio: String? }
+  struct Source: Decodable {
+    let owner: String, text: String, audio: String?, mp3: Data?, voiceNotice: String?, seconds: Int?
+  }
   @Published var current: Track?
   @Published var upcoming = [Track]()
   @Published var playing = false
@@ -209,6 +212,7 @@ import UIKit
             body = ["pick": item.id]
             if t.station { body["station"] = true }
           }
+          if t.mode == "brief", let length = t.briefLength { body["seconds"] = length.rawValue }
           if let lens = t.lens, t.mode != "pick" { body["lens"] = lens }
           let path = daily ? "/api/listen/daily" : "/api/listen/reader"
           let payload = try JSONSerialization.data(withJSONObject: body)
@@ -217,6 +221,14 @@ import UIKit
           try Task.checkCancellation()
           guard source.owner == owner else { throw APIError.signedOut }
           text = source.text
+          if let length = t.briefLength {
+            guard source.seconds == length.rawValue else { throw APIError.invalidResponse }
+            if let bytes = source.mp3 { audio = try? AVAudioPlayer(data: bytes) }
+            if audio == nil {
+              notice = (source.voiceNotice ?? "AI narration unavailable.") + " Using device voice."
+              current?.key = "local-" + t.key
+            }
+          }
           if daily {
             guard let path = source.audio, path.hasPrefix("/api/listen/daily?") else {
               throw APIError.invalidResponse

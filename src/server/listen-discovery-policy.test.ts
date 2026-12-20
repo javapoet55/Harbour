@@ -33,6 +33,21 @@ function production(){
   vi.stubEnv('NEXDO_LISTEN_DISCOVERY_ENABLED','true');
   vi.stubEnv('RAILWAY_ENVIRONMENT_ID','ae671585-c210-4f49-b8f8-9047e9f38182');
 }
+it('allows only public RSS on Develop, even with an AI key',async()=>{
+  production();
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID','87ef667d-83c1-4e44-b999-da36996d4cfd');
+  fixtures.findMany.mockResolvedValue([]);
+  fixtures.create.mockResolvedValue({id:'claim'});
+  expect(await refreshDiscovery('ai')).toMatchObject({status:'EMPTY'});
+  expect(fetch).toHaveBeenCalled();
+  expect(fixtures.fetch).not.toHaveBeenCalled();
+  expect(await refreshDiscovery('custom:cycling','member')).toEqual({status:'paused'});
+  fixtures.findMany.mockResolvedValue(topics.map(t=>({category:t.id,status:'FAILED'})));
+  expect(await scheduledDiscovery()).toEqual({status:'done'});
+  expect(fixtures.preferences).not.toHaveBeenCalled();
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID','preview');
+  expect(await refreshDiscovery('ai')).toEqual({status:'paused'});
+});
 it('skips paid work on a duplicate claim',async()=>{
   production();
   fixtures.findMany.mockResolvedValue([]);

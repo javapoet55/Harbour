@@ -581,6 +581,13 @@ struct ProfileSettingsView: View {
             }
             Text("Suggestions respect your working hours, quiet hours, and active focus.").font(.caption).foregroundStyle(Color.nexdoSecondary)
             Toggle("Push notifications", isOn: pref(\.pushEnabled))
+            if preferences?.pushEnabled == true {
+                if model.profile?.preference?.pushEnabled == true {
+                    ApplePushControls()
+                } else {
+                    Text("Save your settings to enable notifications on this iPhone.").font(.caption)
+                }
+            }
             Toggle("Email notifications", isOn: pref(\.emailEnabled))
             Toggle("Daily morning email · 6:00 a.m.", isOn: pref(\.morningSummary))
             Text(morningEmailExplanation).font(.caption).foregroundStyle(Color.nexdoSecondary)

@@ -1,0 +1,37 @@
+import { EventEmitter } from 'node:events';
+import { generateKeyPairSync } from 'node:crypto';
+import { afterEach, expect, it, vi } from 'vitest';
+import { sendApplePush } from './apple-push';
+
+const connect = vi.hoisted(() => vi.fn());
+vi.mock('node:http2', () => ({ connect }));
+afterEach(() => { vi.unstubAllEnvs(); connect.mockReset(); });
+
+it.each([
+  ['87ef667d-83c1-4e44-b999-da36996d4cfd', 'apns-sandbox', 'https://api.sandbox.push.apple.com', 200],
+  ['ae671585-c210-4f49-b8f8-9047e9f38182', 'apns-production', 'https://api.push.apple.com', 410],
+] as const)('sends only to the correct APNs environment %s', async (env, platform, host, status) => {
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID', env);
+  vi.stubEnv('APNS_KEY_ID', 'TESTKEY');
+  vi.stubEnv('APNS_TEAM_ID', 'TESTTEAM');
+  vi.stubEnv('APNS_PRIVATE_KEY', generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey
+    .export({ type: 'pkcs8', format: 'pem' }).toString());
+  const token = 'af'.repeat(32);
+  const end = vi.fn(() => stream.emit('response', { ':status': status }));
+  const stream: EventEmitter = Object.assign(new EventEmitter(), { end });
+  const request = vi.fn((_headers: Record<string,string>) => stream);
+  connect.mockReturnValue(Object.assign(new EventEmitter(), { request, destroy: vi.fn() }));
+  await sendApplePush('other', token, false);
+  expect(connect).not.toHaveBeenCalled();
+  const result = await sendApplePush(platform, token, false);
+  expect(connect).toHaveBeenCalledWith(host);
+  expect(request.mock.calls[0][0]).toMatchObject({
+    ':method': 'POST', ':path': '/3/device/' + token, 'apns-topic': 'com.pinslots.nexdo',
+    'apns-push-type': 'alert', authorization: expect.stringMatching(/^bearer /),
+  });
+  expect(end).toHaveBeenCalledWith(JSON.stringify({
+    aps: { alert: { title: 'NexDo', body: 'You have a new notification. Open NexDo to review it.' }, sound: 'default' },
+    nexdoRemote: 'notification',
+  }));
+  expect(result).toEqual(status === 200 ? { accepted: expect.stringMatching(/^apns:/) } : { status });
+});

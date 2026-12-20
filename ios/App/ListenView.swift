@@ -94,8 +94,17 @@ struct ListenPicks: View {
         Spacer()
         Button("Update topic", systemImage: "arrow.triangle.2.circlepath") {
           store.run("Updating picks") {
-            try await store.send("/discovery", ["action": "refresh", "category": store.topic])
+            struct Refresh: Decodable { let status: String }
+            let result: Refresh = try await store.post(
+              "/discovery", ["action": "refresh", "category": store.topic])
             try await store.discovery()
+            switch result.status {
+            case "paused": store.message = "Topic updates are paused on this server."
+            case "claimed", "RUNNING": store.message = "This topic is updating. Refresh again shortly."
+            case "EMPTY": store.message = "No fresh stories found for this topic yet."
+            case "FAILED", "UNCERTAIN": store.message = "Couldn’t update this topic. Try again later."
+            default: break
+            }
           }
         }.font(.caption).disabled(store.busy != nil)
       }

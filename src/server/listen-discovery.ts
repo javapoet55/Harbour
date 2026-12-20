@@ -42,6 +42,9 @@ export function dailyFeed(category:string,runs:{day:string;category:string;items
     }};
 }
 
+const production = 'ae671585-c210-4f49-b8f8-9047e9f38182';
+const develop = '87ef667d-83c1-4e44-b999-da36996d4cfd';
+
 export async function discoveryData(userId:string,includeStats=false):Promise<DiscoveryData> {
   const now=Date.now();
   const consent=await prisma.userPreference.findUnique({where:{userId},select:{personalizationEnabled:true,personalizationConsentAt:true}});
@@ -49,6 +52,12 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
   const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId}});
   const interests:string[]=prefs?JSON.parse(prefs.interests).filter(validInterest):['ai','india','business','tech'];
   const choices=[...topics.map(t=>({id:t.id,category:t.id})),...interests.filter(isCustom).map(id=>({id,category:customTopic(userId,id).id}))];
+  // Bootstrap the first public topic on Develop even if the worker hasn't ticked yet.
+  // The existing per-topic DB claim deduplicates concurrent opens across instances.
+  if(includeStats && process.env.RAILWAY_ENVIRONMENT_ID===develop){
+    const first=interests.find(id=>!isCustom(id));
+    if(first)await refreshDiscovery(first);
+  }
   const [saved,runs,opens,config,played,personalOpens]=await Promise.all([
     prisma.listenDiscoverySaved.findMany({where:{userId},orderBy:{createdAt:'desc'}}),
     prisma.listenDiscoveryRun.findMany({where:{category:{in:choices.map(t=>t.category)},day:{gte:previousDay(3)},status:'SUCCESS'},orderBy:[{day:'desc'},{windowHour:'desc'}],select:{day:true,windowHour:true,completedAt:true,category:true,items:true}}),
@@ -86,8 +95,12 @@ export async function refreshDiscovery(category?:string,userId?:string){
   const custom=category && isCustom(category) && userId ? customTopic(userId,category) : undefined;
   const candidates=custom?[custom]:topics;
   if(custom)category=custom.id;
-  const key=process.env.OPENAI_API_KEY;
-  if(process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false'||process.env.RAILWAY_ENVIRONMENT_ID!=='ae671585-c210-4f49-b8f8-9047e9f38182')return {status:'paused'};
+  const environment=process.env.RAILWAY_ENVIRONMENT_ID;
+  if(process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false' ||
+    (environment!==production && environment!==develop) ||
+    (environment===develop && custom))return {status:'paused'};
+  // Develop uses only the public RSS allowlist, even if a key is present for playback.
+  const key=environment===production ? process.env.OPENAI_API_KEY : undefined;
   const now=new Date(),slot=discoveryWindow(now),db=prisma.listenDiscoveryRun;
   const done=await db.findMany({where:{...slot,category:{in:candidates.map(t=>t.id)}},select:{category:true,id:true,status:true,completedAt:true}});
   // Sweep abandoned claims across window boundaries without retrying uncertain paid work.
@@ -176,7 +189,7 @@ export async function refreshDiscovery(category?:string,userId?:string){
 // editions first, then take one outstanding private search per tick.
 export async function scheduledDiscovery(){
   const result=await refreshDiscovery();
-  if(result.status!=='done')return result;
+  if(result.status!=='done'||process.env.RAILWAY_ENVIRONMENT_ID!==production)return result;
   const slot=discoveryWindow(new Date());
   const prefs=await prisma.listenDiscoveryPreference.findMany({
     where:{interests:{contains:'"custom:'}},select:{userId:true,interests:true}
