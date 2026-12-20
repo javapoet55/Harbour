@@ -20,6 +20,11 @@ public struct CalendarDates {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
+    /// Always anchor Today to the live account day, even while an old agenda is cached.
+    public func todayWindow(at now: Date, count: Int) -> Set<String> {
+        Set((0..<max(0, count)).map { key(addingDays($0, to: now)) })
+    }
+
     public func addingDays(_ count: Int, to date: Date) -> Date {
         calendar.date(byAdding: .day, value: count, to: date)!
     }
@@ -46,5 +51,20 @@ public enum CalendarEventFilter {
         guard ServerDate.occurs(event, on: day, timeZone: timeZone) else { return false }
         guard completedOnly else { return true }
         return event.completedAt != nil
+    }
+}
+
+extension NexdoTask {
+    /// The agenda selects both timestamps in the account zone. Keep one row per task,
+    /// preferring its planned time only if that time is inside the displayed range.
+    public func todayPlacement(days: Set<String>, accountZone: String) -> (timestamp: String, deadlineOnly: Bool)? {
+        guard !isDone, status != "CANCELLED" else { return nil }
+        if let startAt, let day = ServerDate.day(startAt, timeZone: accountZone), days.contains(day) {
+            return (startAt, false)
+        }
+        if let dueAt, let day = ServerDate.day(dueAt, timeZone: accountZone), days.contains(day) {
+            return (dueAt, true)
+        }
+        return nil
     }
 }

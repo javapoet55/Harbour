@@ -260,7 +260,6 @@ async function executeIntent(userId: string, timeZone: string, intent: ParsedInt
     const when = resolveWhen(intent.whenText, timeZone, today);
     if (match && when) {
       await scheduleTask(userId, match.id, when, match.durationMin);
-      await scheduleDefaultReminders(userId, match.id, when, match.critical);
     }
     const spoken = match && when
       ? `Moved ${match.title} to ${formatDay(when, timeZone)} at ${formatTime(when, timeZone)}.`

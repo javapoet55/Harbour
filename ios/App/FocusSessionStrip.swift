@@ -24,19 +24,24 @@ enum TaskEditError: LocalizedError {
 /// A single native presentation of the existing server focus session, shared across tabs.
 struct FocusSessionStrip: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var error: String?
     var body: some View {
         if let session = model.focusSession {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = FocusClock.remainingSeconds(until: session.endsAt, now: context.date)
-                HStack {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout())
+                layout {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(remaining == 0 ? "Focus finished" : session.title).font(.subheadline.weight(.semibold))
+                        Text(remaining == 0 ? "Focus finished" : session.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         Text(FocusClock.label(seconds: remaining)).monospacedDigit()
                             .accessibilityLabel("\(remaining / 60) minutes, \(remaining % 60) seconds remaining")
                     }
-                    Spacer()
+                    if !typeSize.isAccessibilitySize { Spacer() }
                     Button(remaining == 0 ? "Finish" : "End focus") { finish() }
+                        .tint(.nexdoActionForeground)
                         .frame(minHeight: 44).disabled(model.busy)
                 }
             }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))

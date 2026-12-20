@@ -1,0 +1,261 @@
+import SwiftUI
+
+struct ListenView: View {
+  @ObservedObject var store: ListenStore
+  @EnvironmentObject private var model: AppModel
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 0) {
+        ListenChips(
+          items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab)
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 16) {
+            ListenNotice(store: store)
+            switch store.tab {
+            case "Stations": ListenStations(store: store)
+            case "My AI Radio": ListenRadio(store: store)
+            case "Library": ListenLibrary(store: store)
+            case "Create": ListenCreate(store: store)
+            default: ListenPicks(store: store)
+            }
+          }.padding()
+        }.background(Color(uiColor: .systemGroupedBackground))
+          .id(store.tab).refreshable { await store.refresh() }
+      }.navigationTitle("NexDo Listen").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .topBarLeading) {
+            Button("Interests", systemImage: "slider.horizontal.3") { store.showTopics = true }
+              .disabled(store.catalog == nil)
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
+              .disabled(store.busy != nil)
+          }
+        }
+    }
+    .task(id: store.tab) { await store.refresh() }
+    .onChange(of: store.revision) { _, _ in Task { await model.refreshTasks() } }
+    .sheet(isPresented: $store.showTopics) { ListenTopics(store: store) }
+    .sheet(isPresented: $store.showProfile) { ListenSettings(store: store) }
+    .sheet(item: $store.selected) { a in ListenStoryTools(store: store, item: a) }
+    .sheet(isPresented: $store.showPlayer) { ListenNow(player: store.player) }
+  }
+}
+struct ListenNotice: View {
+  @ObservedObject var store: ListenStore
+  var body: some View {
+    if let busy = store.busy {
+      HStack {
+        ProgressView()
+        Text(busy).font(.subheadline)
+      }
+    }
+    if let message = store.message {
+      HStack {
+        Text(message).font(.subheadline)
+        Spacer()
+        Button("Dismiss") { store.message = nil }
+      }
+    }
+  }
+}
+extension View {
+  func listenPanel() -> some View {
+    padding(16).frame(maxWidth: .infinity, alignment: .leading).background(
+      Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+  }
+}
+struct ListenChips: View {
+  let items: [String]
+  @Binding var value: String
+  var body: some View {
+    ScrollViewReader { reader in
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          ForEach(items, id: \.self) { id in
+            Button(ListenCatalog.label(id)) { value = id }
+              .font(.subheadline.weight(.semibold)).padding(.horizontal, 13).frame(minHeight: 40)
+              .foregroundStyle(value == id ? Color.white : Color.primary)
+              .background(value == id ? Color.indigo : Color.secondary.opacity(0.1), in: Capsule())
+              .accessibilityAddTraits(value == id ? .isSelected : []).id(id)
+          }
+        }.padding(.horizontal, 4)
+      }.onChange(of: value, initial: true) { _, v in reader.scrollTo(v, anchor: .center) }
+    }.padding(.vertical, 5)
+  }
+}
+struct ListenPicks: View {
+  @ObservedObject var store: ListenStore
+  var body: some View {
+    if let c = store.catalog {
+      ListenHero(store: store)
+      HStack {
+        Text("Daily Picks").font(.title2.bold())
+        Spacer()
+        Button("Update topic", systemImage: "arrow.triangle.2.circlepath") {
+          store.run("Updating picks") {
+            try await store.send("/discovery", ["action": "refresh", "category": store.topic])
+            try await store.discovery()
+          }
+        }.font(.caption).disabled(store.busy != nil)
+      }
+      if store.filter != "Saved" { ListenChips(items: c.interests, value: $store.topic) }
+      ListenChips(
+        items: ["For You", "Trending", "Latest", "Listen Only", "Saved"], value: $store.filter)
+      if let day = c.feeds.first(where: { $0.category == store.topic })?.day,
+        store.filter != "Saved"
+      {
+        Text("Edition · " + day + " · " + c.language).font(.caption).foregroundStyle(.secondary)
+      }
+      let rows = c.picks(store.topic, store.filter)
+      if rows.isEmpty {
+        ContentUnavailableView(
+          "No picks here yet", systemImage: "newspaper",
+          description: Text("Try another topic, language or filter."))
+      }
+      ForEach(rows) { a in ListenCard(store: store, item: a) }
+      if store.filter != "Saved" {
+        HStack {
+          ForEach(["Spotify", "YouTube"], id: \.self) { site in
+            let query =
+              (ListenCatalog.label(store.topic) + " news podcast").addingPercentEncoding(
+                withAllowedCharacters: .alphanumerics) ?? ""
+            if let url = URL(
+              string: (site == "Spotify"
+                ? "https://open.spotify.com/search/"
+                : "https://www.youtube.com/results?search_query=") + query)
+            {
+              Link("Search " + site, destination: url)
+            }
+          }
+        }.font(.footnote)
+      }
+    } else if store.busy == nil {
+      ContentUnavailableView(
+        "Picks unavailable", systemImage: "wifi.exclamationmark",
+        description: Text("Pull down to retry or open Library for downloads."))
+    }
+  }
+}
+struct ListenCard: View {
+  @ObservedObject var store: ListenStore
+  let item: ListenStory
+  var station = false
+  @Environment(\.openURL) var openURL
+  var saved: Bool { store.catalog?.saved.contains { $0.id == item.id } == true }
+  var labels: [String] {
+    var list = [String]()
+    if item.official == true { list.append("Official") }
+    if item.editorPick == true { list.append("Editor’s pick") }
+    if store.catalog?.trending?.contains(item.id) == true { list.append("Trending") }
+    if let n = item.durationMinutes { list.append("\(n) min") }
+    if let n = item.youtubeViews { list.append(n + " views") }
+    return list
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .top) {
+        Image(
+          systemName: item.kind == "article"
+            ? "newspaper.fill" : item.kind == "audio" ? "headphones" : "play.rectangle.fill"
+        ).foregroundStyle(.indigo).padding(10).background(
+          .indigo.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        VStack(alignment: .leading) {
+          Text(item.publisher).font(.subheadline.bold())
+          Text(item.publishedAt + " · " + item.language).foregroundStyle(.secondary).font(.caption)
+        }
+        Spacer()
+        if !station {
+          Button(
+            saved ? "Remove bookmark" : "Save story",
+            systemImage: saved ? "bookmark.fill" : "bookmark"
+          ) { store.bookmark(item) }.labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36)
+        }
+      }
+      Text(item.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+      if !labels.isEmpty {
+        Text(labels.joined(separator: " · ")).font(.caption.bold()).foregroundStyle(.indigo)
+      }
+      HStack {
+        if item.kind == "article" {
+          Button("Listen", systemImage: "play.fill") {
+            store.player.play([store.track(item, mode: "article", station: station)])
+          }.buttonStyle(.borderedProminent)
+          Menu {
+            Button("Add to queue") {
+              let t = store.track(item, mode: "article", station: station)
+              if store.player.current == nil {
+                store.player.play([t])
+              } else {
+                store.player.upcoming.append(t)
+                store.message = "Added to your queue."
+              }
+            }
+            if item.eligible {
+              Button("AI audio · uses voice minutes") {
+                store.player.play([store.track(item, mode: "pick", station: station)])
+              }
+            }
+            if !station { Button("Notes, tasks & insights") { store.selected = item } }
+            if let url = item.link { ShareLink(item: url) }
+          } label: {
+            Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 40)
+          }.accessibilityLabel("Story actions")
+        }
+        Spacer()
+        if let link = item.link {
+          Button(item.kind == "article" ? "Read article ↗" : "Open " + item.kind + " ↗") {
+            openURL(link)
+            if !station {
+              Task { try? await store.send("/discovery", ["action": "launch", "id": item.id]) }
+            }
+          }
+        }
+      }.font(.subheadline.weight(.semibold))
+    }.listenPanel()
+  }
+}
+struct ListenStations: View {
+  @ObservedObject var store: ListenStore
+  var body: some View {
+    Text("Stations").font(.title2.bold())
+    if let s = store.stations {
+      ForEach(ListenStationData.names, id: \.0) { pair in
+        let id = pair.0
+        let saved = s.saved.contains(id)
+        let rows = s.groups[id] ?? []
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Button {
+              store.station = store.station == id ? nil : id
+            } label: {
+              VStack(alignment: .leading) {
+                Text(pair.1).font(.headline)
+                Text("\(rows.count) picks").font(.caption)
+              }
+              Spacer()
+              Image(systemName: store.station == id ? "chevron.up" : "chevron.down")
+            }.foregroundStyle(.primary)
+            Button(
+              saved ? "Unsave station" : "Save station", systemImage: saved ? "star.fill" : "star"
+            ) {
+              store.run("Updating station") {
+                try await store.send("/stations?id=" + id + "&saved=" + String(!saved), [:])
+                try await store.loadStations()
+              }
+            }.labelStyle(.iconOnly).frame(width: 40, height: 44)
+          }
+          let articles = rows.filter { $0.kind == "article" }
+          if !articles.isEmpty {
+            Button("Play all articles", systemImage: "play.fill") {
+              store.player.play(articles.map { store.track($0, mode: "article", station: true) })
+            }.buttonStyle(.bordered)
+          }
+        }.listenPanel()
+        if store.station == id {
+          ForEach(rows) { a in ListenCard(store: store, item: a, station: true) }
+        }
+      }
+    }
+  }
+}

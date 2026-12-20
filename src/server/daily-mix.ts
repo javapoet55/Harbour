@@ -4,6 +4,7 @@ import type { acquireRecording } from './listen-shared';
 import { blockedInput } from '@/lib/prompt-policy';
 import { z } from 'zod';
 import { observedFetch } from './health/telemetry';
+import { isArticleListing } from './listen-supplement';
 import { dailySource } from './daily-source';
 import type { DiscoveryItem } from '@/lib/listen-discovery';
 import type { Lens } from '@/lib/radio-plan';
@@ -64,6 +65,7 @@ export async function produce(
   standalone = false,
   reuse?: typeof acquireRecording,
 ) {
+  if (isArticleListing(item)) throw Error('Listing page');
   const article = await dailySource(item).catch(() => null);
   if (
     item.aiRestricted ||

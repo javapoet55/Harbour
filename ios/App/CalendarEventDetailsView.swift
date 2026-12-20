@@ -149,7 +149,10 @@ struct CalendarEventDetailsView: View {
         return formatter.string(from: date) + (event.allDay == true ? " · All day" : "")
     }
     private func update(_ body: Data) async throws {
+        let owner = model.profile?.id
         let result: EventResponse = try await model.momentAPI.request(path, method: "PATCH", body: body)
+        guard owner == model.profile?.id else { return }
+        model.calendarDidChange(eventID: event.id, replacement: result.event)
         event = result.event
         if let warnings = result.warnings, !warnings.isEmpty { message = warnings.joined(separator: "\n") }
         await onChange()
@@ -169,7 +172,10 @@ struct CalendarEventDetailsView: View {
     private func deleteEvent() async {
         busy = true; defer { busy = false }
         do {
+            let owner = model.profile?.id
             let result: MutationResponse = try await model.momentAPI.request(path, method: "DELETE")
+            guard owner == model.profile?.id else { return }
+            model.calendarDidChange(eventID: event.id)
             deleted = true
             await onChange()
             if let warnings = result.warnings, !warnings.isEmpty { message = warnings.joined(separator: "\n") }

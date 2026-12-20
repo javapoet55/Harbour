@@ -274,3 +274,24 @@ describe('dateLabel', () => {
     expect(dateLabel(ZONE, NOW)).toBe('Wed, Sep 16, 2026');
   });
 });
+
+describe('Today schedule continuity', () => {
+  it.each([1, 3, 5] as const)('keeps deadlines inside the %i-day range when work began yesterday', (range) => {
+    const dueAt = atLocal('2026-09-16', '17:00');
+    const rows = buildSchedule({
+      agenda: agenda({tasks: [task({ id: 'draft', startAt: atLocal('2026-09-15'), dueAt })]}),
+      tasks: [], intelligence: null, range, now: NOW,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({dateValue: dueAt, timeLabel: 'Due 5:00 PM', detail: 'Task deadline'});
+  });
+
+  it('keeps the valid Today timeline while the agenda endpoint is unavailable', () => {
+    const t = task({id: 'test', startAt: atLocal('2026-09-16')});
+    const intelligence = {today: {day: '2026-09-16', timeZone: ZONE, timeline: [
+      {id: 'task:test', sourceId: 'test', title: t.title, kind: 'task', startAt: t.startAt, deadlineOnly: false},
+    ]}} as unknown as ScheduleIntelligenceResponse;
+    const rows = buildSchedule({agenda: null, tasks: [t], intelligence, range: 1, now: NOW});
+    expect(rows.map(row => row.task?.id)).toEqual(['test']);
+  });
+});

@@ -39,7 +39,7 @@ public actor APIClient {
         config.httpShouldSetCookies = true
         self.session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
-    public func request<T: Decodable & Sendable>(_ path: String, method: String = "GET", body: Data? = nil, treatUnauthorizedAsSignedOut: Bool = true, timeout: TimeInterval = 60, contentType: String = "application/json") async throws -> T {
+    public func request<T: Decodable & Sendable>(_ path: String, method: String = "GET", body: Data? = nil, treatUnauthorizedAsSignedOut: Bool = true, timeout: TimeInterval = 60, contentType: String = "application/json", recover: (@Sendable (Int, Data) -> T?)? = nil) async throws -> T {
         guard path.hasPrefix("/api/"), let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
               url.host == baseURL.host, url.scheme == "https" else { throw APIError.insecureURL }
         var request = URLRequest(url: url)
@@ -63,6 +63,7 @@ public actor APIClient {
             }
         }
         guard (200..<300).contains(response.statusCode) else {
+            if let recovered = recover?(response.statusCode, data) { return recovered }
             if let payload = try? JSONDecoder().decode(ServerError.self, from: data), !payload.error.isEmpty {
                 if payload.code == "SCHEDULE_WARNING", let warnings = payload.warnings { throw APIError.scheduleWarning(warnings) }
                 if payload.code == "EMAIL_NOT_VERIFIED" { throw APIError.emailNotVerified(payload.error, verificationProof: payload.verificationProof) }
