@@ -214,6 +214,33 @@ import UIKit
     return try await task.value
   }
 
+  private nonisolated static func activateSession() throws {
+    let session = AVAudioSession.sharedInstance()
+    if session.category != .playback || session.mode != .spokenAudio {
+      try session.setCategory(.playback, mode: .spokenAudio)
+    }
+    try session.setActive(true)
+  }
+
+  // AVAudioPlayer.play() otherwise initializes the hardware on the UI thread.
+  // Transfer the prepared player to the main actor only after setup is complete.
+  private func prepareArticle(_ bytes: Data) async throws -> AVAudioPlayer {
+    requestedSession = true
+    return try await withCheckedThrowingContinuation { completion in
+      Self.sessionQueue.async {
+        do {
+          try Self.activateSession()
+          let audio = try AVAudioPlayer(data: bytes)
+          audio.enableRate = true
+          guard audio.duration > 0, audio.prepareToPlay() else { throw APIError.invalidResponse }
+          completion.resume(returning: audio)
+        } catch {
+          completion.resume(throwing: error)
+        }
+      }
+    }
+  }
+
   private func articleAudio(_ item: ListenStory) async throws -> AVAudioPlayer {
     guard item.eligible else {
       throw APIError.server(403, "OpenAI narration is unavailable for this story.")
@@ -233,7 +260,7 @@ import UIKit
     current?.key = articleKey + "-\(part)"
     transcript = articleText
     notice = passages.count > 1 ? "OpenAI narration · Part \(part + 1) of \(passages.count)" : "OpenAI narration"
-    if let cached = recordings[part] { return try AVAudioPlayer(data: cached) }
+    if let cached = recordings[part] { return try await prepareArticle(cached) }
     guard canNarrate, model.profile?.id == owner else { throw APIError.signedOut }
     let background = UIApplication.shared.beginBackgroundTask(withName: "Article narration")
     defer {
@@ -242,8 +269,8 @@ import UIKit
     let bytes = try await ListenArticle.narration(api: api, text: passages[part])
     try Task.checkCancellation()
     guard canNarrate, model.profile?.id == owner else { throw APIError.signedOut }
-    let audio = try AVAudioPlayer(data: bytes)
-    guard audio.duration > 0 else { throw APIError.invalidResponse }
+    let audio = try await prepareArticle(bytes)
+    try Task.checkCancellation()
     recordings[part] = bytes
     let seconds = ceil(audio.duration)
     Task { [weak model, owner] in
@@ -323,7 +350,7 @@ import UIKit
         transcript = text
         player = audio
         if let audio {
-          audio.enableRate = true
+          if !audio.enableRate { audio.enableRate = true }
           timing = ListenTiming(recording: audio.duration, target: t.briefLength)
           duration = timing.duration
           if let length = t.briefLength, abs(duration - Double(length.rawValue)) >= 1 {
@@ -351,7 +378,7 @@ import UIKit
         player?.currentTime = timing.playerTime(position)
         lastSaved = Int(position)
         loading = false
-        resume()
+        if t.mode == "article" { beginPlayback() } else { resume() }
       } catch {
         if !Task.isCancelled {
           if t.mode == "daily", ListenPlayback.transient(error), !upcoming.isEmpty {
@@ -385,11 +412,7 @@ import UIKit
     requestedSession = true
     Self.sessionQueue.async { [weak self] in
       let result = Result {
-        let session = AVAudioSession.sharedInstance()
-        if session.category != .playback || session.mode != .spokenAudio {
-          try session.setCategory(.playback, mode: .spokenAudio)
-        }
-        try session.setActive(true)
+        try Self.activateSession()
       }
       Task { @MainActor [weak self] in
         guard let self, self.activation == id else { return }
