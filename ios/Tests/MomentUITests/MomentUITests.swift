@@ -2,9 +2,12 @@ import XCTest
 
 @MainActor final class MomentUITests: XCTestCase {
     var app: XCUIApplication!
-    override func setUp() {
-        super.setUp(); continueAfterFailure = false
-        app = XCUIApplication(); app.launchArguments = ["-moments-design-preview"]; app.launch()
+    @MainActor override func setUp() async throws {
+        try await super.setUp()
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-moments-design-preview"]
+        app.launch()
         XCTAssertTrue(app.navigationBars["Important Moments"].waitForExistence(timeout: 15))
     }
     func testDarkMomentsCreateScreen() {
