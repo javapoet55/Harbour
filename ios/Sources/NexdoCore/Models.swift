@@ -110,6 +110,12 @@ public struct Agenda: Decodable, Sendable {
     public let tasks: [NexdoTask]
     public let events: [CalendarEvent]
     public let overdue: [NexdoTask]
+
+    func replacingEvent(id: String, with replacement: CalendarEvent?) -> Agenda {
+        var updated = events.filter { $0.id != id }
+        if let replacement { updated.append(replacement) }
+        return Agenda(timeZone: timeZone, range: range, tasks: tasks, events: updated, overdue: overdue)
+    }
 }
 public struct WeatherResponse: Decodable, Sendable {
     public struct Current: Decodable, Sendable {

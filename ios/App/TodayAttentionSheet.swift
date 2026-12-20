@@ -118,24 +118,14 @@ struct TodayAttentionSheet: View {
         guard !saving, start > Date() else { return }
         saving = true; failure = nil
         defer { saving = false }
-        var next = start
-        // Use the existing scheduling API, including its conflict validation.
-        // Stop at the first failure; completed changes remain visible and are not retried.
-        for task in tasks {
-            let original = TaskDraft(task: task)
-            var draft = original
-            draft.schedule = next
-            do {
-                try await model.saveTaskDetails(task: task, draft: draft, original: original)
-                next = next.addingTimeInterval(Double(max(1, task.durationMin)) * 60)
-            } catch {
-                failure = "Couldn’t reschedule \(task.title): \(error.localizedDescription). Earlier changes were saved."
-                await model.refreshTasks()
-                return
-            }
-        }
-        rescheduling = false
-        await model.refreshTasks()
-        await model.refreshScheduleIntelligence()
+        do {
+            try await model.rescheduleOverdue(tasks, startingAt: start)
+            rescheduling = false
+        } catch let problem as AppModel.BatchScheduleFailure {
+            start = problem.retryAt
+            failure = "Couldn’t reschedule \(problem.task). \(problem.reason) Any earlier changes were saved."
+        } catch is CancellationError { return }
+        catch { failure = error.localizedDescription }
+        await model.refreshToday()
     }
 }

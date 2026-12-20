@@ -143,5 +143,60 @@ struct TaskRefreshChecks {
         expect(MockProtocol.state.count("/login") == 0, "Redirect was followed")
         await fifth.reset()
         print("PASS: external redirect is never followed")
+
+        let refreshing = try model()
+        let emptyDay = #"{"timeZone":"America/Los_Angeles","range":{"days":["2026-12-19"]},"tasks":[],"events":[],"overdue":[]}"#
+        let preDelete = emptyDay.replacingOccurrences(of: #""events":[]"#, with: #""events":[{"id":"old","title":"Old","startAt":"2026-12-19T20:00:00Z","endAt":"2026-12-19T21:00:00Z"}]"#)
+        refreshing.agenda = try JSONDecoder().decode(Agenda.self, from: Data(preDelete.utf8))
+        MockProtocol.state.configure { request in
+            if request.url?.path == "/api/agenda" { return Reply(body: preDelete, delay: 0.3) }
+            if request.url?.path == "/api/tasks" { return Reply(body: #"{"tasks":[]}"#) }
+            return Reply(status: 503)
+        }
+        try await refreshing.load()
+        try await Task.sleep(for: .milliseconds(50))
+        expect(MockProtocol.state.count("/api/agenda") == 1, "Missing pre-delete request")
+        MockProtocol.state.configure { request in
+            if request.url?.path == "/api/agenda" { return Reply(body: emptyDay, delay: 0.08) }
+            if request.url?.path == "/api/tasks" { return Reply(body: #"{"tasks":[]}"#) }
+            return Reply(status: 503)
+        }
+        refreshing.calendarDidChange(eventID: "old")
+        expect(refreshing.agenda?.events.isEmpty == true, "Deleted event still visible")
+        try await Task.sleep(for: .milliseconds(400))
+        expect(refreshing.agenda?.events.isEmpty == true, "Late agenda resurrected an event")
+        await refreshing.reset()
+        print("PASS: calendar deletion supersedes a stale in-flight agenda")
+
+        let batch = try model()
+        batch.tasks = ["one", "two"].map { id in
+            NexdoTask(id: id, title: id, status: "PLANNED", priority: "NORMAL", durationMin: 30,
+                      notes: nil, startAt: "2020-01-01T12:00:00Z", dueAt: nil)
+        }
+        let slot = Date(timeIntervalSince1970: 4_100_000_000)
+        MockProtocol.state.configure { _ in
+            Reply(status: 409, body: #"{"error":"Conflict","code":"SCHEDULE_WARNING","warnings":["Busy slot"]}"#)
+        }
+        do {
+            try await batch.rescheduleOverdue(batch.tasks, startingAt: slot)
+            preconditionFailure("Batch approved a conflict")
+        } catch let failure as AppModel.BatchScheduleFailure {
+            expect(failure.reason.contains("Busy slot") && failure.retryAt == slot, "Conflict or slot lost")
+            expect(MockProtocol.state.count("/api/tasks/one") == 1, "Silently retried a conflict")
+            expect(MockProtocol.state.count("/api/tasks/two") == 0, "Batch continued after conflict")
+        }
+        MockProtocol.state.configure { request in
+            guard request.url?.path == "/api/tasks/one" else { return Reply(status: 503) }
+            return Reply(body: #"{"task":{"id":"one","title":"one","status":"PLANNED","priority":"NORMAL","durationMin":30,"startAt":"2099-12-03T16:53:20Z"}}"#)
+        }
+        do {
+            try await batch.rescheduleOverdue(batch.tasks, startingAt: slot)
+            preconditionFailure("Second write failed but batch reported success")
+        } catch let failure as AppModel.BatchScheduleFailure {
+            expect(failure.retryAt == slot.addingTimeInterval(1800), "Retry would overlap prior save")
+            expect(OverdueTasks.results(batch.tasks).map(\.id) == ["two"], "First saved task would be replayed")
+        }
+        await batch.reset()
+        print("PASS: bulk conflicts and recovery from partial failure")
     }
 }
