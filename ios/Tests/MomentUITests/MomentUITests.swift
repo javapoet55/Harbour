@@ -175,6 +175,32 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Speak your task"].waitForExistence(timeout: 5))
     }
 
+    func testTodayCompletionRetriesAndRemovesOnlySelectedTask() {
+        app.terminate()
+        app.launchArguments = ["-today-design-preview", "-today-fail-first-completion"]
+        app.launch()
+        let summary = app.buttons["today-attention-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        summary.tap()
+        let pickup = app.buttons["Complete CALLED: GROCERY PICK UP"]
+        XCTAssertTrue(pickup.waitForExistence(timeout: 5))
+        pickup.tap()
+        let alert = app.alerts["Couldn’t complete task"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(pickup.isEnabled)
+        pickup.tap()
+        XCTAssertTrue(pickup.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Needs attention"].exists)
+        XCTAssertTrue(app.buttons["Complete Gym"].exists)
+        let hair = app.buttons["Complete Hair Cuttery"]
+        XCTAssertTrue(hair.isEnabled)
+        hair.tap()
+        XCTAssertTrue(hair.waitForNonExistence(timeout: 5))
+        app.buttons["Complete Gym"].tap()
+        XCTAssertTrue(app.staticTexts["All caught up"].waitForExistence(timeout: 5))
+    }
+
     func testTodayQuickAccessAndExecuteInSettings() {
         app.terminate()
         app.launchArguments = ["-today-design-preview"]

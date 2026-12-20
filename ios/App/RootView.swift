@@ -335,7 +335,7 @@ private struct CalendarDesignPreview: View {
 }
 
 private struct TodayDesignPreview: View {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = ProjectsPreviewProtocol.model()
     @State private var loaded = false
 
     var body: some View {
@@ -350,6 +350,7 @@ private struct TodayDesignPreview: View {
                     NexdoTask(id: "gym", title: "Gym", status: "PLANNED", priority: "HIGH", durationMin: 45, notes: nil, startAt: "2026-09-07T16:00:00Z", dueAt: nil)
                 ]
                 model.profile = Profile(id: "preview", name: "Rohit Kumar", email: "preview@example.com", timeZone: "America/Los_Angeles")
+                ProjectsPreviewProtocol.seedTasks(tasks)
                 model.tasks = tasks
                 if ProcessInfo.processInfo.arguments.contains("-ask-response-preview") {
                     model.lastAssistantPrompt = "Nexdo, brief me for the next 5 days."

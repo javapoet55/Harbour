@@ -56,6 +56,11 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 tasks.append(value); return (201, ["task": value])
             }
             if path.hasPrefix("/api/tasks/"), method == "PATCH", let index = tasks.firstIndex(where: { $0["id"] as? String == request.url!.lastPathComponent }) {
+                if ProcessInfo.processInfo.arguments.contains("-today-fail-first-completion"),
+                   body["status"] as? String == "COMPLETED", !failed {
+                    failed = true
+                    return (400, ["error": "Sample save failed. Try again."])
+                }
                 tasks[index].merge(body) { _, new in new }; return (200, ["task": tasks[index]])
             }
             if path == "/api/agenda" { return (200, ["timeZone": "America/Los_Angeles", "range": ["days": []], "tasks": tasks, "events": [], "overdue": []]) }
@@ -72,6 +77,18 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+    static func seedTasks(_ tasks: [NexdoTask]) {
+        store.lock.withLock {
+            store.tasks = tasks.map { task in
+                var row: [String: Any] = ["id": task.id, "title": task.title, "status": task.status,
+                                          "priority": task.priority, "durationMin": task.durationMin]
+                row["startAt"] = task.startAt
+                row["dueAt"] = task.dueAt
+                return row
+            }
+        }
+    }
+
     @MainActor static func model() -> AppModel {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ProjectsPreviewProtocol.self]
