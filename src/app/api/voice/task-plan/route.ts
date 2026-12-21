@@ -5,6 +5,7 @@ import { requireUser } from '@/server/auth';
 import { healthRoute, observedFetch } from '@/server/health/telemetry';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
+import { realtimeDraft } from '@/server/voice/task-realtime';
 import { voiceClock } from '@/server/voice/time-context';
 
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -13,6 +14,7 @@ const timestamp = z.string().datetime({ offset: true });
 const duration = z.number().int().min(1).max(1440);
 const request = z.object({
   consent: z.literal(true),
+  realtime: z.literal(true).optional(),
   transcript: phrase,
   pending: phrase.optional(),
   last: z.object({ title: phrase, scheduledAt: timestamp.nullable().optional(), durationMin: duration }).strict().optional(),
@@ -48,6 +50,24 @@ const instructions = [
   'Use empty strings for unused title and question fields, null for unused scheduledAt, 30 for unused durationMin.',
 ].join(' ');
 
+const schema = { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
+
+// Older iOS builds use the original structured Responses protocol.
+async function legacyDraft(key: string, input: string, signal: AbortSignal) {
+  const res = await observedFetch('https://api.openai.com/v1/responses', {
+    method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'gpt-5.4-mini', store: false, max_output_tokens: 1000, reasoning: { effort: 'low' },
+      instructions, input,
+      text: { format: { type: 'json_schema', name: 'task_plan', strict: true, schema } },
+    }),
+  });
+  if (!res.ok) throw Error('Task plan unavailable');
+  const { output } = response.parse(await res.json());
+  return output.find(o => o.type === 'message')?.content?.find(c => c.type === 'output_text')?.text;
+}
+
 // Only draft a task. The phone binds corrections to its last saved task and
 // submits through the existing authenticated, conflict-aware task tools.
 async function plan(req: Request) {
@@ -63,20 +83,10 @@ async function plan(req: Request) {
     if (allowance) return allowance;
     await takeAiQuota(user, 'voice_tasks');
     try {
-      const res = await observedFetch('https://api.openai.com/v1/responses', {
-        method: 'POST', signal: AbortSignal.any([req.signal, AbortSignal.timeout(25000)]),
-        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'gpt-5.4-mini', store: false, max_output_tokens: 1000, reasoning: { effort: 'low' },
-          instructions, input: JSON.stringify({ clock: voiceClock(user.timeZone), transcript, pending, last }),
-          text: { format: { type: 'json_schema', name: 'task_plan', strict: true, schema: {
-            type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
-          } } },
-        }),
-      });
-      if (!res.ok) throw Error('Task plan unavailable');
-      const { output } = response.parse(await res.json());
-      const text = output.find(o => o.type === 'message')?.content?.find(c => c.type === 'output_text')?.text;
+      const input = JSON.stringify({ clock: voiceClock(user.timeZone), transcript, pending, last });
+      const text = parsed.data.realtime
+        ? await realtimeDraft({ key, userId: user.id, signal: req.signal }, input, instructions, schema)
+        : await legacyDraft(key, input, req.signal);
       const result = draft.parse(JSON.parse(text || 'null'));
       if (blockedInput(result)) return blockedResponse();
       if (result.action === 'correct' && !last || result.action === 'clarify' && !result.question ||

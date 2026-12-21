@@ -629,10 +629,10 @@ final class AppModel: ObservableObject {
 
     func spokenTaskPlan(_ text: String, pending: String?, last: NexdoTask?) async throws -> SpokenTaskPlan {
         struct Last: Encodable { let title: String; let scheduledAt: String?; let durationMin: Int }
-        struct Input: Encodable { let consent = true; let transcript: String; let pending: String?; let last: Last? }
+        struct Input: Encodable { let consent = true; let realtime = true; let transcript: String; let pending: String?; let last: Last? }
         guard aiConsent, voiceConsent, let owner = profile?.id else { throw APIError.signedOut }
         try await synchronizeDeviceTimeZone()
-        guard profile?.id == owner, voiceConsent else { throw CancellationError() }
+        guard profile?.id == owner, aiConsent, voiceConsent, !Task.isCancelled else { throw CancellationError() }
         let input = Input(transcript: text, pending: pending, last: last.map {
             Last(title: $0.title, scheduledAt: $0.startAt, durationMin: $0.durationMin)
         })
@@ -975,6 +975,21 @@ final class AppModel: ObservableObject {
             await reset()
             throw APIError.signedOut
         }
+    }
+
+    func spokenTaskAudio(for text: String) async throws -> Data {
+        struct Input: Encodable { let consent = true; let text: String }
+        guard aiConsent, voiceConsent, let owner = profile?.id, profile?.preference?.voiceEnabled != false
+        else { throw VoiceUploadError.consentRequired }
+        try Task.checkCancellation()
+        let data = try await assistantResponse {
+            try await api.requestData("/api/voice/task-reply", method: "POST",
+                body: JSONEncoder().encode(Input(text: text)), timeout: 20, expectedMimeType: "audio/wav")
+        }
+        try Task.checkCancellation()
+        guard profile?.id == owner, aiConsent, voiceConsent, profile?.preference?.voiceEnabled != false
+        else { throw CancellationError() }
+        return data
     }
 
     func speechAudio(for text: String) async throws -> Data {

@@ -1,5 +1,20 @@
 import Foundation
 
+/// One welcome per presentation, including microphone retries and resumes.
+struct SpokenTaskWelcome {
+    private var greeted = false
+
+    mutating func take(profileName: String) -> String? {
+        guard !greeted else { return nil }
+        greeted = true
+        let first = ProfileName.firstName(from: profileName) ?? ""
+        let usable = first.count <= 40 && first.first?.isLetter == true &&
+            first.allSatisfy { $0.isLetter || "-’'".contains($0) }
+        let name = usable ? first : "there"
+        return "Hi \(name)! What task can I create for you? Please include the due date and time."
+    }
+}
+
 /// The planner cannot supply a tool name, an ID, or approval for a conflict.
 struct SpokenTaskPlan: Decodable, Sendable {
     enum Action: String, Decodable { case create, correct, clarify, finish }
