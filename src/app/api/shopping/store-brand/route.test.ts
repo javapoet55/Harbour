@@ -23,3 +23,13 @@ it('requires a bounded list identifier',async()=>{
  expect((await GET(new Request('https://example.test/api/shopping/store-brand'))).status).toBe(400);
  expect(prisma.shoppingList.findFirst).not.toHaveBeenCalled();
 });
+
+it('limits task logos to canonical retailer identities without reading lists', async () => {
+  const get = (name: string) => GET(new Request('https://example.test/api/shopping/store-brand?retailer=' + encodeURIComponent(name)));
+  expect((await get('Costco milk')).status).toBe(400);
+  expect((await get('example.org')).status).toBe(400);
+  expect(storeBrandService.resolve).not.toHaveBeenCalled();
+  expect((await get('Walmart')).status).toBe(200);
+  expect(storeBrandService.resolve).toHaveBeenCalledWith('Walmart', 'walmart.com');
+  expect(prisma.shoppingList.findFirst).not.toHaveBeenCalled();
+});

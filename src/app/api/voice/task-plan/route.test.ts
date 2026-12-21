@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { POST } from './route';
+import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
+import { voiceAllowanceResponse } from '@/server/voice/usage';
+vi.mock('@/server/auth', () => ({ requireUser: async () => ({ id: 'owner', timeZone: 'America/Los_Angeles' }) }));
+vi.mock('@/server/ai-quota', () => ({ takeAiQuota: vi.fn(), refundAiQuota: vi.fn() }));
+vi.mock('@/server/voice/usage', () => ({ voiceAllowanceResponse: vi.fn() }));
+const upstream = vi.fn();
+const task = { action: 'create', title: 'Costco milk', durationMin: 30, scheduledAt: null, question: '' };
+const send = (extra = {}) => POST(new Request('https://example.test/api/voice/task-plan', {
+  method: 'POST', body: JSON.stringify({ consent: true, transcript: 'Add Costco milk', ...extra }),
+}));
+function answer(value: unknown) {
+  upstream.mockResolvedValueOnce(Response.json({ status: 'completed', output: [
+    { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(value) }] },
+  ] }));
+}
+beforeEach(() => { vi.stubEnv('OPENAI_API_KEY', 'fixture'); vi.stubGlobal('fetch', upstream); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
+it('passes the actual model preflight and returns a text-only draft with the local clock', async () => {
+  answer(task);
+  const res = await send();
+  expect(await res.json()).toEqual(task);
+  expect(res.headers.get('cache-control')).toContain('no-store');
+  const body = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(JSON.parse(body.input)).toMatchObject({ transcript: 'Add Costco milk', clock: { timeZone: 'America/Los_Angeles' } });
+  expect(body.store).toBe(false);
+  expect(body.tools).toBeUndefined();
+});
+it('rejects raw audio, missing consent, restricted context, or an exhausted account before billing', async () => {
+  for (const data of [{ consent: false }, { audio: 'bytes' }, { transcript: ' ' }]) expect((await send(data)).status).toBe(400);
+  for (const data of [{ transcript: 'political debate' }, { pending: 'election' }]) expect((await send(data)).status).toBe(422);
+  vi.mocked(voiceAllowanceResponse).mockResolvedValueOnce(new Response('', { status: 429 }));
+  expect((await send()).status).toBe(429);
+  expect(upstream).not.toHaveBeenCalled();
+  expect(takeAiQuota).not.toHaveBeenCalled();
+});
+it('limits corrections to supplied context and refuses past times', async () => {
+  answer({ ...task, action: 'correct' });
+  expect((await send()).status).toBe(502);
+  answer({ ...task, action: 'correct', scheduledAt: '2099-02-12T12:00:00-08:00' });
+  expect((await send({ last: { title: task.title, durationMin: 30 }, transcript: 'Actually make that noon' })).status).toBe(200);
+  answer({ ...task, scheduledAt: '2000-01-01T00:00:00Z' });
+  expect(await (await send()).json()).toMatchObject({ action: 'clarify' });
+});
+it('rejects unsafe replies and refunds unusable plans without returning upstream details', async () => {
+  answer({ ...task, title: 'political debate' });
+  expect((await send()).status).toBe(422);
+  for (const invalid of [{ durationMin: 0 }, { title: '' }, { action: 'delete' }, { taskId: 'foreign' }, { scheduledAt: 'noon' }]) {
+    answer({ ...task, ...invalid });
+    expect((await send()).status).toBe(502);
+  }
+  expect(refundAiQuota).toHaveBeenCalledTimes(5);
+});

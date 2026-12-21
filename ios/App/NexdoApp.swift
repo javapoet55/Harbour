@@ -627,6 +627,20 @@ final class AppModel: ObservableObject {
         if profile?.id == owner { calendarDidChange() }
     }
 
+    func spokenTaskPlan(_ text: String, pending: String?, last: NexdoTask?) async throws -> SpokenTaskPlan {
+        struct Last: Encodable { let title: String; let scheduledAt: String?; let durationMin: Int }
+        struct Input: Encodable { let consent = true; let transcript: String; let pending: String?; let last: Last? }
+        guard aiConsent, voiceConsent, let owner = profile?.id else { throw APIError.signedOut }
+        try await synchronizeDeviceTimeZone()
+        guard profile?.id == owner, voiceConsent else { throw CancellationError() }
+        let input = Input(transcript: text, pending: pending, last: last.map {
+            Last(title: $0.title, scheduledAt: $0.startAt, durationMin: $0.durationMin)
+        })
+        return try await assistantResponse {
+            try await api.request("/api/voice/task-plan", method: "POST", body: JSONEncoder().encode(input), timeout: 30)
+        }
+    }
+
     func voiceTaskSession(calendarOnly: Bool = false, foodContext: FoodVoiceContext? = nil) async throws -> VoiceTaskSession {
         guard aiConsent && voiceConsent else { throw APIError.response(403) }
         try await synchronizeDeviceTimeZone()

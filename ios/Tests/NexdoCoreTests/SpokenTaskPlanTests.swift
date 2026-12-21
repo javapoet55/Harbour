@@ -1,0 +1,30 @@
+import Foundation
+import Testing
+@testable import NexdoCore
+
+@Test func spokenCreationKeepsStoreAndNeverAcceptsAnIDOrConflictOverride() throws {
+    let json = #"{"action":"create","title":"Costco milk","durationMin":30,"taskId":"other","allowScheduleConflict":true}"#
+    let plan = try JSONDecoder().decode(SpokenTaskPlan.self, from: Data(json.utf8))
+    let now = Date(timeIntervalSince1970: 500)
+    let input = try plan.mutation(lastID: "previous", now: now)
+    #expect(input.title == "Costco milk")
+    #expect(input.taskId == nil && input.allowScheduleConflict == nil)
+    #expect(input.tool == "create_task")
+    #expect(input.scheduledAt.flatMap(ServerDate.parse) == now.addingTimeInterval(60))
+}
+@Test func spokenCorrectionOnlyTargetsThisSessionAndPreservesTheScheduleByDefault() throws {
+    let edit = SpokenTaskPlan(action: .correct, title: "Walmart eggs", durationMin: 30, scheduledAt: nil, question: nil)
+    #expect(throws: VoiceTaskValidationError.self) { try edit.mutation(lastID: nil) }
+    let input = try edit.mutation(lastID: "saved")
+    #expect(input.taskId == "saved" && input.tool == "update_task" && input.scheduledAt == nil)
+}
+@Test func invalidOrNonMutatingVoicePlansNeverSave() {
+    for action in [SpokenTaskPlan.Action.finish, .clarify] {
+        let plan = SpokenTaskPlan(action: action, title: "Task", durationMin: 30, scheduledAt: nil, question: nil)
+        #expect(throws: VoiceTaskValidationError.self) { try plan.mutation(lastID: "saved") }
+    }
+    for date in ["yesterday", "2001-03-01T11:00:00Z"] {
+        let plan = SpokenTaskPlan(action: .create, title: "Task", durationMin: 30, scheduledAt: date, question: nil)
+        #expect(throws: VoiceTaskValidationError.self) { try plan.mutation(lastID: nil) }
+    }
+}

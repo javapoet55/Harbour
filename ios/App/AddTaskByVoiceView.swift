@@ -93,6 +93,7 @@ private struct VoiceConversationView: View {
     @State private var recoveryTask: Task<Void, Never>?
     @State private var recoveryAttempt = 0
     @State private var recovering = false
+    @State private var usageOwner: String?
     @State private var usageSessionID=UUID()
     @State private var activeVoiceSeconds:Double=0
     @State private var lastReportedVoiceSeconds=0
@@ -110,6 +111,15 @@ private struct VoiceConversationView: View {
     }
     private var needsConsent: Bool { !model.aiConsent || !model.voiceConsent }
 
+    @StateObject private var spoken = SpokenTaskSession()
+    private var taskMode: Bool { !askMode && !calendarOnly && foodContext == nil }
+    private var phase: VoicePhase { taskMode ? spoken.phase : voice.phase }
+    private var muted: Bool { taskMode ? spoken.phase == .paused : voice.muted }
+    private var transcript: String { taskMode ? spoken.transcript : voice.transcript }
+    private var reply: String { taskMode ? spoken.reply : voice.reply }
+    private var added: [NexdoTask] { taskMode ? spoken.tasks : voice.sessionCreatedTasks }
+    private var voiceError: String? { taskMode ? spoken.error : voice.error }
+
     var body: some View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
@@ -119,50 +129,59 @@ private struct VoiceConversationView: View {
             }.ignoresSafeArea().accessibilityHidden(true)
             VStack(spacing: 0) {
                 HStack {
-                    Button { voice.close(); dismiss() } label: { Label("Close", systemImage: "xmark") }
+                    Button { endSession(); dismiss() } label: { Label("Close", systemImage: "xmark") }
                     Spacer(); Text(foodContext != nil ? "Ask AI about this item" : askMode ? "Ask by Voice" : "Add by Voice").font(.headline); Spacer()
                     Text("Close").hidden().accessibilityHidden(true)
                 }.padding(20)
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : "Tell me what you want to do. Keep talking to add more or make changes.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : "Say one task, then pause. You can add another or change the last one after my reply.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
-                        Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && voice.phase == .toolExecution ? "Looking up food information…" : voice.status).font(.title2.bold()).foregroundStyle(Color.nexdoIndigo)
+                        if taskMode && !needsConsent {
+                            Text("Replies use an AI-generated OpenAI voice.").font(.footnote).foregroundStyle(Color.nexdoSecondary)
+                        }
+                        Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && phase == .toolExecution ? "Looking up food information…" : taskMode ? spoken.status : voice.status).font(.title2.bold()).foregroundStyle(Color.nexdoIndigo)
                             .accessibilityAddTraits(.updatesFrequently)
-                        if let error = startupError ?? voice.error { Text(error).foregroundStyle(.red).multilineTextAlignment(.center) }
-                        if microphoneDenied {
+                        if let error = startupError ?? voiceError { Text(error).foregroundStyle(.red).multilineTextAlignment(.center) }
+                        if microphoneDenied || spoken.needsSettings {
                             Button("Open Settings") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) {
                                     UIApplication.shared.open(url)
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .voicePrimary()
                         }
-                        if needsConsent && isVisible {
+                        if let warning = spoken.conflict {
+                            Text(warning).multilineTextAlignment(.center)
+                            Button("Save anyway") { spoken.confirmConflict() }.voicePrimary()
+                            Button("Cancel") { spoken.stop() }
+                        } else if needsConsent && isVisible {
                             consentCard
-                        } else if voice.phase == .idle && !starting && !microphoneDenied && startupError == nil {
+                        } else if phase == .idle && !starting && !microphoneDenied && startupError == nil && voiceError == nil {
                             Button("Start listening") { startupRequest = UUID() }
-                            .buttonStyle(.borderedProminent)
+                            .voicePrimary()
                             .accessibilityIdentifier("voice-start-listening")
                         }
-                        if voice.phase == .paused {
+                        if taskMode && phase == .userSpeaking {
+                            Button("Send now") { spoken.submit() }.voicePrimary()
+                        } else if !taskMode && phase == .paused {
                             Button("Resume") { Task { await voice.resumeAfterAudioInterruption() } }
-                                .buttonStyle(.borderedProminent)
-                        } else if (startupError != nil || voice.phase == .connectionLost) && !recovering {
+                                .voicePrimary()
+                        } else if (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering {
                             Button("Try again") {
-                                if voice.phase == .idle { startupRequest = UUID() }
+                                if phase == .idle { startupRequest = UUID() }
                                 else { beginAutomaticRecovery(resetAttempts: true) }
                             }
-                                .buttonStyle(.borderedProminent).disabled(starting)
+                                .voicePrimary().disabled(starting)
                         }
-                        if !voice.transcript.isEmpty { Text(voice.transcript).frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)) }
-                        if !voice.reply.isEmpty { Text(voice.reply).multilineTextAlignment(.center).foregroundStyle(Color.nexdoSecondary) }
-                        if !voice.sessionCreatedTasks.isEmpty {
+                        if !transcript.isEmpty { Text(transcript).frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)) }
+                        if !reply.isEmpty { Text(reply).multilineTextAlignment(.center).foregroundStyle(Color.nexdoSecondary) }
+                        if !added.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Added this session").font(.headline)
-                                ForEach(voice.sessionCreatedTasks) { task in
+                                ForEach(added) { task in
                                     HStack(spacing: 12) {
                                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                                         VStack(alignment: .leading, spacing: 3) {
@@ -175,7 +194,7 @@ private struct VoiceConversationView: View {
                                     }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                                 }
                             }
-                        } else if voice.transcript.isEmpty {
+                        } else if transcript.isEmpty {
                             VStack(spacing: 12) {
                                 Text("Try saying something like:").foregroundStyle(Color.nexdoSecondary)
                                 Text(foodContext != nil ? "“Which item has more protein?”" : calendarOnly ? "“Dentist appointment tomorrow at 11 AM for 30 minutes”" : askMode ? "“What birthdays are coming up?”" : "“Call Damien tomorrow at 11 AM”")
@@ -186,17 +205,21 @@ private struct VoiceConversationView: View {
                     }.padding(24)
                 }
                 HStack {
-                    Button { voice.toggleMute() } label: { Label(voice.muted ? "Unmute" : "Mute", systemImage: voice.muted ? "mic.slash.fill" : "mic.fill") }
-                        .disabled(starting || recovering || [.idle, .connecting, .reconnecting, .paused, .closing, .disconnected, .connectionLost].contains(voice.phase))
+                    Button {
+                        if !taskMode { voice.toggleMute() }
+                        else if muted { spoken.resume { dismiss() } }
+                        else { spoken.pause() }
+                    } label: { Label(muted ? "Unmute" : "Mute", systemImage: muted ? "mic.slash.fill" : "mic.fill") }
+                        .disabled(taskMode ? !(spoken.capturing || muted) : starting || recovering || [.idle, .connecting, .reconnecting, .paused, .closing, .disconnected, .connectionLost].contains(phase))
                     Spacer()
-                    Button { updateAudioOutput(); showingSpeaker = true; activateDeviceSpeaker() } label: {
+                    Button { updateAudioOutput(); showingSpeaker = true; if !taskMode { activateDeviceSpeaker() } } label: {
                         Label("Speaker", systemImage: "speaker.wave.2.fill")
                     }.accessibilityIdentifier("voice-speaker").disabled(needsConsent)
                     Spacer()
-                    Button { voice.finish(); if voice.phase == .idle { dismiss() } } label: { Text("Done").foregroundStyle(.white) }
-                        .buttonStyle(.borderedProminent).disabled(voice.phase == .closing)
+                    Button { if taskMode { spoken.stop(); dismiss() } else { voice.finish(); if phase == .idle { dismiss() } } } label: { Text("Done").foregroundStyle(.white) }
+                        .voicePrimary().disabled(phase == .closing)
                 }.padding(24)
-            }.foregroundStyle(Color.nexdoInk)
+            }
         }.tint(.nexdoIndigo)
         .sheet(isPresented: $showingSpeaker) {
             VStack(alignment: .leading, spacing: 20) {
@@ -206,9 +229,11 @@ private struct VoiceConversationView: View {
                     Button("Done") { showingSpeaker = false }
                 }
                 Label(audioOutput, systemImage: "speaker.wave.2.fill")
-                Button("Use device speaker", action: activateDeviceSpeaker)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canRouteSpeaker)
+                if !taskMode {
+                    Button("Use device speaker", action: activateDeviceSpeaker)
+                        .voicePrimary()
+                        .disabled(!canRouteSpeaker)
+                }
                 HStack {
                     Text("Nexdo voice level").font(.headline)
                     Spacer()
@@ -219,7 +244,7 @@ private struct VoiceConversationView: View {
                     .onChange(of: voiceLevel) { _, _ in AppVoice.notifyVolumeChanged() }
                 Text("Device volume").font(.headline)
                 VoiceDeviceVolumeControl().frame(height: 44)
-                Text("Adjust the slider or use your phone’s volume buttons. Switching to speaker uses the built-in microphone too.")
+                Text(taskMode ? "OpenAI uses your iPhone’s selected audio output." : "Adjust the slider or use your phone’s volume buttons. Switching to speaker uses the built-in microphone too.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if let speakerError { Text(speakerError).foregroundStyle(.red) }
             }.padding(24).presentationDetents([.medium, .large])
@@ -232,11 +257,11 @@ private struct VoiceConversationView: View {
             voice.onClose = { dismiss() }
             voice.onTokenUsage = { receipt in Task { await model.recordVoiceTokens(receipt) } }
             voice.onTelemetry = { _ in Task{await model.recordVoiceUsage(sessionID:usageSessionID,duration:activeVoiceSeconds)} }
-            if !needsConsent { await start() }
+            if !needsConsent && scenePhase != .background { await start() }
         }
         .onReceive(clock) { _ in
             voice.tick()
-            if [.listening,.userSpeaking,.processing,.toolExecution,.assistantSpeaking].contains(voice.phase) {
+            if [.listening,.userSpeaking,.processing,.toolExecution,.assistantSpeaking].contains(phase) {
                 activeVoiceSeconds += 1
                 let completed=Int(activeVoiceSeconds)
                 if completed-lastReportedVoiceSeconds>=15 {
@@ -262,6 +287,10 @@ private struct VoiceConversationView: View {
         }
         .onDisappear {
             isVisible = false
+            spoken.stop()
+            if taskMode, activeVoiceSeconds > 0, model.profile?.id == usageOwner {
+                Task { await model.recordVoiceUsage(sessionID: usageSessionID, duration: activeVoiceSeconds) }
+            }
             recoveryTask?.cancel()
             readyBell?.stop()
             voice.onClose = nil
@@ -270,6 +299,11 @@ private struct VoiceConversationView: View {
             endBackgroundTask()
         }
         .onChange(of: scenePhase) { _, phase in
+            if taskMode {
+                if phase == .background { spoken.stop(); startupRequest = nil }
+                if phase == .active && (microphoneDenied || spoken.needsSettings) { startupRequest = UUID() }
+                return
+            }
             // Permission setup has no live session to suspend (including trips to Settings).
             guard voice.phase != .idle else { return }
             if phase == .background {
@@ -283,6 +317,10 @@ private struct VoiceConversationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { event in
             guard let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if taskMode {
+                if type == .began && spoken.phase != .connecting { spoken.stop() }
+                return
+            }
             if type == .began { voice.pauseForAudioInterruption() }
             else if type == .ended {
                 let rawOptions = event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
@@ -294,19 +332,25 @@ private struct VoiceConversationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { event in
             updateAudioOutput()
             if (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                Task { await voice.recoverAudioRoute() }
+                if taskMode { spoken.stop() }
+                else { Task { await voice.recoverAudioRoute() } }
             }
         }
-        .onChange(of: model.profile?.id) { _, _ in voice.close() }
-        .onChange(of: model.aiConsent) { _, allowed in if !allowed { voice.close() } }
-        .onChange(of: model.voiceConsent) { _, allowed in if !allowed { voice.close() } }
+        .onChange(of: model.profile?.id) { _, _ in endSession(); dismiss() }
+        .onChange(of: model.aiConsent) { _, allowed in if !allowed { endSession(); dismiss() } }
+        .onChange(of: model.voiceConsent) { _, allowed in if !allowed { endSession(); dismiss() } }
     }
+    private func endSession() {
+        if taskMode { spoken.stop() } else { voice.close() }
+    }
+
     private var consentCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(foodContext != nil ? "Ask about food by voice?" : calendarOnly ? "Use voice to add calendar events?" : "Use voice to manage tasks?")
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
+                 : taskMode ? "Your iPhone transcribes your voice. OpenAI uses the text and last task in this session to understand you and speak back. Clear tasks save automatically. No calls or emails are sent."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
                 .font(.subheadline)
                 .foregroundStyle(Color.nexdoSecondary)
@@ -315,7 +359,7 @@ private struct VoiceConversationView: View {
                 model.voiceConsent = true
                 startupRequest = UUID()
             }
-            .buttonStyle(.borderedProminent)
+            .voicePrimary()
             Button("Not now") { dismiss() }.buttonStyle(.borderless)
         }
         .padding(16)
@@ -352,6 +396,12 @@ private struct VoiceConversationView: View {
             try await VoicePermissionGate.authorize { await AVAudioApplication.requestRecordPermission() }
             try Task.checkCancellation()
             guard isVisible, !needsConsent, model.profile?.id == owner else { return }
+            if taskMode {
+                guard scenePhase != .background else { return }
+                usageOwner = owner
+                await spoken.start(model: model, executor: executor) { dismiss() }
+                return
+            }
             let credential = try await model.voiceTaskSession(calendarOnly: calendarOnly, foodContext: foodContext)
             try Task.checkCancellation()
             guard isVisible, !needsConsent, model.profile?.id == owner else { return }
@@ -405,9 +455,9 @@ private struct VoiceConversationView: View {
         let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter.date(from: raw)
     }
     private var orb: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion || voice.muted || ![.listening, .userSpeaking, .assistantSpeaking, .processing, .toolExecution].contains(voice.phase))) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion || muted || ![.listening, .userSpeaking, .assistantSpeaking, .processing, .toolExecution].contains(phase))) { timeline in
             let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-            let active = voice.phase == .userSpeaking || voice.phase == .assistantSpeaking
+            let active = phase == .userSpeaking || phase == .assistantSpeaking
             ZStack {
                 ForEach(0..<3) { index in
                     Circle().stroke(Color.nexdoIndigo.opacity(0.08), lineWidth: 2)
@@ -420,7 +470,7 @@ private struct VoiceConversationView: View {
                             .frame(width: 5, height: reduceMotion ? 18 : 8 + (active ? 38 : 12) * abs(sin(time * (active ? 7 : 2) + Double(index) * 0.8)))
                     }
                 }
-                Image(systemName: voice.muted ? "mic.slash" : "mic")
+                Image(systemName: muted ? "mic.slash" : "mic")
                     .font(.system(size: 58, weight: .medium)).foregroundStyle(.white)
                     .frame(width: 146, height: 146).background(gradient, in: Circle())
                     .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 2))
@@ -438,4 +488,13 @@ private struct VoiceDeviceVolumeControl: UIViewRepresentable {
         return view
     }
     func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+private extension View {
+    func voicePrimary() -> some View {
+        buttonStyle(.borderedProminent)
+            .tint(Color(red: 0.23, green: 0.14, blue: 0.82))
+            .foregroundStyle(.white)
+            .fontWeight(.semibold)
+    }
 }
