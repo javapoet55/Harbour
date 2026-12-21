@@ -43,6 +43,29 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() { lock.withLock { stopped = true } }
 }
 
+private final class SpeechFixture: TaskSpeechInput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var callback: (@MainActor @Sendable (TaskSpeechEvent) -> Void)?
+    private var flushes = 0
+    var endCount: Int { lock.withLock { flushes } }
+    func authorize() async -> Bool { true }
+    func begin(_ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
+        lock.withLock { callback = receive }
+        Task { @MainActor in receive(.ready) }
+    }
+    @MainActor func emit(_ event: TaskSpeechEvent) { lock.withLock { callback }?(event) }
+    func endAudio() { lock.withLock { flushes += 1 } }
+    func cancel() {} // Deliberately keep callbacks to simulate late results.
+}
+
+@MainActor private final class SpeechExecutor: VoiceToolExecuting {
+    let account: AppModel
+    init(_ account: AppModel) { self.account = account }
+    func execute(name: String, arguments: Data, sessionID: UUID, callID: String) async throws -> Data {
+        try await account.executeVoiceTool(name: name, arguments: arguments, sessionID: sessionID, callID: callID)
+    }
+}
+
 @main
 struct TaskRefreshChecks {
     @MainActor static func model() throws -> AppModel {
@@ -201,6 +224,87 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
+        for scenario in ["done", "pause", "duringSave", "silent", "cancel", "latePartial", "conflict"] {
+            try await checkVoiceTurn(scenario)
+        }
+    }
+
+    @MainActor static func checkVoiceTurn(_ scenario: String) async throws {
+        let account = try model()
+        account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: TimeZone.autoupdatingCurrent.identifier)
+        account.aiConsent = true
+        account.voiceConsent = true
+        let planning = "/api/voice/task-plan", saving = "/api/realtime/tool", audio = "/api/voice/task-reply"
+        MockProtocol.state.configure { request in
+            switch request.url?.path {
+            case audio:
+                return Reply(body: "fixture", headers: ["Content-Type": "audio/wav"])
+            case planning:
+                let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(data["transcript"] as? String == "Costco milk", "Expected latest transcript")
+                return Reply(body: #"{"action":"create","title":"Costco milk","durationMin":30}"#)
+            case saving:
+                if scenario == "conflict" {
+                    return Reply(body: #"{"success":false,"requiresConfirmation":true,"warnings":["Schedule overlap"]}"#)
+                }
+                return Reply(body: #"{"success":true,"task":{"id":"qa1","title":"Costco milk","status":"PLANNED","priority":"NORMAL","durationMin":30}}"#, delay: 0.12)
+            default: return Reply(status: 500)
+            }
+        }
+        let mic = SpeechFixture()
+        let session = SpokenTaskSession(input: mic)
+        var dismissed = false
+        func wait(_ until: () -> Bool) async throws {
+            for _ in 0..<500 {
+                if until() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            preconditionFailure("Timed out in \(scenario) at \(session.status)")
+        }
+        await session.start(model: account, executor: SpeechExecutor(account)) { dismissed = true }
+        try await wait { session.phase == .listening }
+        expect(MockProtocol.state.count(audio) == 1, "Missing greeting")
+        switch scenario {
+        case "cancel":
+            mic.emit(.words("Costco", final: false))
+            session.stop()
+            mic.emit(.words("Costco milk", final: true))
+        case "silent":
+            session.done()
+            try await wait { session.error != nil }
+            expect(!dismissed && session.phase == .idle, "Expected a visible retry")
+        case "pause":
+            mic.emit(.activity)
+            try await wait { mic.endCount == 1 }
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { session.phase == .listening && session.tasks.count == 1 }
+            expect(MockProtocol.state.count(audio) == 2, "Missing confirmation")
+        case "duringSave":
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { MockProtocol.state.count(saving) == 1 }
+            session.done()
+            try await wait { dismissed }
+        case "latePartial":
+            mic.emit(.words("Costco milk", final: false))
+            try await wait { mic.endCount == 1 }
+            mic.emit(.failed("Final unavailable"))
+            try await wait { session.tasks.count == 1 }
+        default:
+            session.done()
+            session.done()
+            expect(!dismissed && mic.endCount == 1, "Done must wait and flush once")
+            mic.emit(.words("Costco", final: false))
+            mic.emit(.words("Costco milk", final: true))
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { dismissed || session.conflict != nil }
+            if scenario == "conflict" { expect(!dismissed && session.conflict != nil, "Conflict must await approval") }
+        }
+        let sends = scenario == "silent" || scenario == "cancel" ? 0 : 1
+        expect(MockProtocol.state.count(planning) == sends && MockProtocol.state.count(saving) == sends, "Missing or duplicate submission")
+        expect(account.tasks.count == (scenario == "conflict" ? 0 : sends), "Unexpected save")
+        session.stop()
+        await account.reset()
+        print("PASS: voice turn \(scenario)")
     }
 
     @MainActor static func checkSpokenTask() async throws {
