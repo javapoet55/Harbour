@@ -26,4 +26,27 @@ import Testing
         #expect(output.count % 2 == 0)
     }
 }
+
+@Test func spokenTaskCapturesQuietPCMAndPassesItIntactToDictation() throws {
+    var signal = TaskVoiceSignal()
+    let silence = Data(repeating: 0, count: 4800)
+    for _ in 0..<14 { #expect(signal.consumePCM(silence) == .none) }
+    #expect(signal.consumePCM(silence) == .restart)
+    signal = TaskVoiceSignal(retry: true)
+    let quiet = [Int16](repeating: 1, count: 2400).withUnsafeBytes { Data($0) }
+    #expect(signal.consumePCM(quiet) == .ready)
+    let speech = [Int16](repeating: -2048, count: 2400).withUnsafeBytes { Data($0) }
+    #expect(signal.consumePCM(speech) == .none)
+    #expect(signal.consumePCM(speech) == .speech)
+    let audio = quiet + speech + speech
+    let buffer = try #require(TaskPCMConverter.dictationBuffer(audio))
+    #expect(buffer.frameLength == 7200)
+    #expect(buffer.format.sampleRate == 24000)
+    #expect(buffer.format.channelCount == 1)
+    let bytes = try #require(buffer.int16ChannelData?[0])
+    #expect(Data(bytes: bytes, count: audio.count) == audio)
+    #expect(TaskPCMConverter.dictationBuffer(Data()) == nil)
+    #expect(TaskPCMConverter.dictationBuffer(Data([0])) == nil)
+    #expect(TaskPCMConverter.dictationBuffer(Data(count: 40 * 48000 + 2)) == nil)
+}
 #endif

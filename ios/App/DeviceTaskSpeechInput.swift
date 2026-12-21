@@ -2,18 +2,20 @@ import AVFoundation
 import Speech
 import OSLog
 
-/// Record a single bounded local turn, then transcribe the completed file on device.
-/// Recorder, meter, temporary file and session lifecycle are confined to queue.
+/// Keep a bounded turn in memory. The tap only converts samples. All audio
+/// session, recognition and buffer ownership changes run on the serial queue.
 final class DeviceTaskSpeechInput: TaskSpeechInput, @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.nexdo.task.dictation", qos: .userInitiated)
-    private var recorder: AVAudioRecorder?
-    private var file: URL?
-    private var meter: DispatchSourceTimer?
+    private var engine: AVAudioEngine?
+    private var captureID = UUID()
+    private var samples = Data()
     private var active = false
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
     private var send: (@Sendable (TaskSpeechEvent) -> Void)?
     private var signal = TaskVoiceSignal()
+    private var previousOrientation: AVAudioSession.Orientation?
+    private var changedMic: AVAudioSessionPortDescription?
     private static let log = Logger(subsystem: "com.nexdo.voice", category: "dictation")
 
     func authorize() async -> Bool {
@@ -35,77 +37,97 @@ final class DeviceTaskSpeechInput: TaskSpeechInput, @unchecked Sendable {
             }
             self.recognizer = recognizer
             self.send = send
-            let session = AVAudioSession.sharedInstance()
-            do {
-                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-                try session.setActive(true)
-                active = true
-                guard !AVAudioApplication.shared.isInputMuted else {
-                    send(.failed("The microphone is muted. Unmute it and tap Try again."))
-                    reset()
-                    return
-                }
-                // Keep an explicitly connected headset. Otherwise prefer the phone over a USB input.
-                let external: Set<AVAudioSession.Port> = [.bluetoothHFP, .headsetMic, .carAudio, .bluetoothLE]
-                if !session.currentRoute.inputs.contains(where: { external.contains($0.portType) }),
-                   let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
-                    try session.setPreferredInput(mic)
-                }
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent("task-\(UUID()).caf")
-                file = url
-                let recorder = try AVAudioRecorder(url: url, settings: [
-                    AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000,
-                    AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
-                    AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
-                ])
-                self.recorder = recorder
-                recorder.isMeteringEnabled = true
-                guard recorder.prepareToRecord(), recorder.record(forDuration: 40) else { throw APIError.invalidResponse }
-                let port = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
-                Self.log.info("Task microphone route: \(port, privacy: .public)")
-                signal = TaskVoiceSignal()
-                let timer = DispatchSource.makeTimerSource(queue: queue)
-                timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
-                timer.setEventHandler { [weak self, weak recorder] in
-                    guard let self, let recorder, recorder === self.recorder else { return }
-                    guard recorder.isRecording else {
-                        self.stopRecording()
-                        send(.failed("Recording stopped. Tap Try again."))
-                        return
-                    }
-                    recorder.updateMeters()
-                    let event = self.signal.sample(time: recorder.currentTime,
-                                                   average: recorder.averagePower(forChannel: 0),
-                                                   peak: recorder.peakPower(forChannel: 0))
-                    switch event {
-                    case .ready: send(.ready)
-                    case .speech: send(.activity)
-                    case .silent:
-                        Self.log.info("Task microphone returned silence")
-                        self.stopRecording()
-                        send(.failed("No audio reached NexDo. Check your iPhone microphone and disconnect any audio accessories, then tap Try again."))
-                    case .none: break
-                    }
-                }
-                meter = timer
-                timer.resume()
-            } catch {
-                Self.log.error("Task recorder setup error \((error as NSError).code, privacy: .public)")
-                reset()
-                send(.failed("The microphone is unavailable. Close any active call and tap Try again."))
+            startCapture(retry: false)
+        }
+    }
+
+    private func startCapture(retry: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // The greeting player has released the session. No speaker or
+            // duplex processing is needed while we're recording a turn.
+            try session.setCategory(.record, mode: retry ? .videoRecording : .measurement,
+                                    options: [.allowBluetoothHFP])
+            try session.setActive(true)
+            active = true
+            guard !AVAudioApplication.shared.isInputMuted else {
+                fail("The microphone is muted. Unmute it and tap Try again.")
+                return
             }
+            guard session.isInputAvailable else { throw APIError.invalidResponse }
+            if let mic = session.currentRoute.inputs.first, mic.portType == .builtInMic {
+                if retry {
+                    let alternate = mic.dataSources?.first {
+                        $0.orientation != previousOrientation && ($0.orientation == .front || $0.orientation == .bottom)
+                    }
+                    if let alternate, (try? mic.setPreferredDataSource(alternate)) != nil { changedMic = mic }
+                }
+                previousOrientation = mic.selectedDataSource?.orientation
+            }
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0,
+                  let converter = TaskPCMConverter(input: format) else { throw APIError.invalidResponse }
+            let id = UUID()
+            captureID = id
+            signal = TaskVoiceSignal(retry: retry)
+            self.engine = engine
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+                let data = converter.convert(buffer)
+                self?.queue.async { [weak self] in
+                    guard let self, self.captureID == id else { return }
+                    guard let data else { self.fail("Couldn’t read the microphone. Tap Try again."); return }
+                    self.consume(data)
+                }
+            }
+            engine.prepare()
+            try engine.start()
+            let port = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
+            Self.log.info("Task microphone route: \(port, privacy: .public), retry: \(retry, privacy: .public)")
+        } catch {
+            Self.log.error("Task recorder setup error \((error as NSError).code, privacy: .public)")
+            fail("The microphone is unavailable. Close any active call and tap Try again.")
+        }
+    }
+
+    private func consume(_ data: Data) {
+        guard !data.isEmpty else { return }
+        guard samples.count + data.count <= 40 * 48000 else {
+            fail("Recording timed out. Try a shorter task.")
+            return
+        }
+        if AVAudioApplication.shared.isInputMuted {
+            fail("The microphone is muted. Unmute it and tap Try again.")
+            return
+        }
+        let event = signal.consumePCM(data)
+        switch event {
+        case .restart:
+            Self.log.info("Task microphone returned zero samples. Restarting capture once.")
+            stopRecording()
+            samples.removeAll()
+            startCapture(retry: true)
+        case .silent:
+            Self.log.info("Task microphone still silent after restart")
+            fail("The microphone is still silent. Tap Try again or use the keyboard microphone in Add Manually.")
+        case .ready, .speech, .none:
+            samples.append(data)
+            if event == .ready { send?(.ready) }
+            if event == .speech { send?(.activity) }
         }
     }
 
     func endAudio() {
         queue.async { [self] in
-            guard let send, let file, let recognizer, recorder != nil else { return }
+            guard let send, let recognizer, engine != nil else { return }
             stopRecording()
-            guard signal.hasSignal else {
-                send(.failed("The recording was silent. Check your microphone and tap Try again."))
+            guard let buffer = TaskPCMConverter.dictationBuffer(samples) else {
+                fail("I didn’t catch a task. Please try again.")
                 return
             }
-            let request = SFSpeechURLRecognitionRequest(url: file)
+            samples.removeAll()
+            let request = SFSpeechAudioBufferRecognitionRequest()
             request.requiresOnDeviceRecognition = true
             request.shouldReportPartialResults = true
             request.taskHint = .dictation
@@ -120,16 +142,25 @@ final class DeviceTaskSpeechInput: TaskSpeechInput, @unchecked Sendable {
                     send(.failed("I heard audio but couldn’t recognize a task. Tap Try again."))
                 }
             }
+            request.append(buffer)
+            request.endAudio()
         }
     }
 
     func cancel() { queue.async { [self] in reset() } }
 
+    private func fail(_ message: String) {
+        send?(.failed(message))
+        reset()
+    }
+
     private func stopRecording() {
-        meter?.cancel()
-        meter = nil
-        recorder?.stop()
-        recorder = nil
+        captureID = UUID()
+        engine?.stop()
+        engine?.inputNode.removeTap(onBus: 0)
+        engine = nil
+        try? changedMic?.setPreferredDataSource(nil)
+        changedMic = nil
         if active {
             active = false
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -142,7 +173,7 @@ final class DeviceTaskSpeechInput: TaskSpeechInput, @unchecked Sendable {
         recognition = nil
         recognizer = nil
         send = nil
-        if let file { try? FileManager.default.removeItem(at: file) }
-        file = nil
+        samples.removeAll()
+        previousOrientation = nil
     }
 }

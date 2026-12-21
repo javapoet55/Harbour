@@ -224,7 +224,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "cancel", "latePartial", "conflict"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "cancel", "latePartial", "conflict"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -269,6 +269,19 @@ struct TaskRefreshChecks {
             mic.emit(.words("Costco", final: false))
             session.stop()
             mic.emit(.words("Costco milk", final: true))
+        case "micRetry":
+            mic.emit(.failed("The microphone is still silent."))
+            try await wait { session.phase == .idle }
+            expect(MockProtocol.state.count(planning) == 0, "Silent input must not be planned")
+            await session.start(model: account, executor: SpeechExecutor(account)) { dismissed = true }
+            try await wait { session.phase == .listening }
+            expect(MockProtocol.state.count(audio) == 1, "Retry must not repeat the greeting")
+            mic.emit(.activity)
+            session.done()
+            session.done()
+            expect(mic.endCount == 1, "The recovered turn should finish only once")
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { dismissed }
         case "silent":
             session.done()
             mic.emit(.failed("The recording was silent."))

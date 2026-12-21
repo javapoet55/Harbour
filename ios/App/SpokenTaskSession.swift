@@ -151,7 +151,7 @@ final class SpokenTaskSession: ObservableObject {
         if model?.profile?.preference?.voiceEnabled == false {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
-        armDeadline(token, seconds: 8)
+        armDeadline(token, seconds: 12)
         input.begin { [weak self] event in
             guard let self, self.valid(token) else { return }
             self.receive(event, token: token)
@@ -326,6 +326,7 @@ final class SpokenTaskSession: ObservableObject {
             }
             tasks.removeAll { $0.id == task.id }
             tasks.append(task)
+            Self.log.info("Voice task save confirmed")
             let date = task.startAt.flatMap(ServerDate.parse)
             model.taskQuery.revealCreatedTask(scheduledAt: date, timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
             if finishAfterSave { finishSession(); return }
