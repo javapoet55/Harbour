@@ -24,6 +24,7 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var reply = ""
     @Published private(set) var error: String?
     @Published private(set) var limitReached = false
+    @Published private(set) var canUseKeyboard = false
     @Published private(set) var needsSettings = false
     @Published private(set) var tasks: [NexdoTask] = []
     @Published private(set) var conflict: String?
@@ -73,6 +74,7 @@ final class SpokenTaskSession: ObservableObject {
         self.executor = executor
         self.onFinish = onFinish
         error = nil
+        canUseKeyboard = false
         needsSettings = false
         phase = .connecting
         let token = generation
@@ -104,6 +106,7 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     func stop() {
+        canUseKeyboard = false
         generation = UUID()
         work?.cancel()
         work = nil
@@ -151,7 +154,7 @@ final class SpokenTaskSession: ObservableObject {
         if model?.profile?.preference?.voiceEnabled == false {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
-        armDeadline(token, seconds: 8)
+        armDeadline(token, seconds: 12)
         input.begin { [weak self] event in
             guard let self, self.valid(token) else { return }
             self.receive(event, token: token)
@@ -188,8 +191,24 @@ final class SpokenTaskSession: ObservableObject {
             guard capturing || waitingForFinal || phase == .connecting else { return }
             // A late recognizer error must not discard already displayed words.
             if waitingForFinal && (!transcript.isEmpty || (finishAfterSave && !tasks.isEmpty)) { planTranscript() }
-            else { reply = ""; fail(message) }
+            else {
+                reply = ""
+                fail(message)
+                canUseKeyboard = true
+            }
         }
+    }
+
+    /// Only explicit submission after a failed capture may replace a spoken turn.
+    func submitKeyboard(_ text: String, onFinish: @escaping () -> Void) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .idle, canUseKeyboard, !limitReached, valid(generation),
+              !trimmed.isEmpty else { return }
+        canUseKeyboard = false
+        self.onFinish = onFinish
+        transcript = trimmed
+        waitingForFinal = true
+        planTranscript()
     }
 
     private func waitForPause(_ token: UUID) {
@@ -326,6 +345,7 @@ final class SpokenTaskSession: ObservableObject {
             }
             tasks.removeAll { $0.id == task.id }
             tasks.append(task)
+            Self.log.info("Voice task save confirmed")
             let date = task.startAt.flatMap(ServerDate.parse)
             model.taskQuery.revealCreatedTask(scheduledAt: date, timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
             if finishAfterSave { finishSession(); return }

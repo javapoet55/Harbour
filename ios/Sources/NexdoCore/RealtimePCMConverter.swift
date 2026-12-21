@@ -11,6 +11,16 @@ final class TaskPCMConverter: @unchecked Sendable {
               let converter = AVAudioConverter(from: input, to: format) else { return nil }
         output = format; self.converter = converter
     }
+    static func dictationBuffer(_ samples: Data) -> AVAudioPCMBuffer? {
+        guard !samples.isEmpty, samples.count.isMultiple(of: 2), samples.count <= 40 * 48000,
+              let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count / 2)),
+              let output = buffer.int16ChannelData?[0] else { return nil }
+        buffer.frameLength = buffer.frameCapacity
+        samples.copyBytes(to: UnsafeMutableRawBufferPointer(start: output, count: samples.count))
+        return buffer
+    }
+
     private final class Input: @unchecked Sendable {
         let buffer: AVAudioPCMBuffer
         var supplied = false
@@ -34,4 +44,20 @@ final class TaskPCMConverter: @unchecked Sendable {
     }
 }
 
+extension TaskVoiceSignal {
+    mutating func consumePCM(_ data: Data) -> Event {
+        guard !data.isEmpty, data.count.isMultiple(of: 2) else { return .none }
+        var sum: Double = 0
+        var peak: Float = 0
+        data.withUnsafeBytes { raw in
+            for i in stride(from: 0, to: raw.count, by: 2) {
+                let value = Float(raw.loadUnaligned(fromByteOffset: i, as: Int16.self)) / 32768
+                sum += Double(value * value)
+                peak = max(peak, abs(value))
+            }
+        }
+        let count = Double(data.count / 2)
+        return sample(seconds: count / 24000, rms: Float(sqrt(sum / count)), peak: peak)
+    }
+}
 #endif

@@ -49,7 +49,7 @@ beforeEach(() => {
   mock.user.name = 'John Smith';
   mock.user.preference.voiceEnabled = true;
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 it('uses the Realtime voice on the server and plays only complete 24 kHz audio', async () => {
   mock.events = [delta, delta, done([message])];
@@ -114,6 +114,32 @@ it('forces a draft only and validates the same task schema, timezone, and correc
     mock.events = [done(output)];
     expect((await draft()).status).toBe(502);
   }
+});
+
+it('accepts one completed draft with reasoning metadata and rejects incomplete calls', async () => {
+  mock.events = [done([{ type: 'reasoning' }, { ...call, status: 'completed' }])];
+  expect(await (await draft()).json()).toEqual(task);
+  mock.events = [done([{ ...call, status: 'incomplete' }])];
+  expect((await draft()).status).toBe(502);
+});
+
+it('uses one screened structured fallback on a transport error, never on duplicate calls', async () => {
+  const responses = vi.fn().mockResolvedValueOnce(Response.json({ status: 'completed', output: [
+    { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(task) }] },
+  ] }));
+  vi.stubGlobal('fetch', responses);
+  mock.events = [{ type: 'error' }];
+  expect(await (await draft()).json()).toEqual(task);
+  expect(takeAiQuota).toHaveBeenCalledOnce();
+  expect(refundAiQuota).not.toHaveBeenCalled();
+  expect(responses.mock.calls[0][0]).toBe('https://api.openai.com/v1/responses');
+  mock.events = [done([call, call])];
+  expect((await draft()).status).toBe(502);
+  mock.events = [{ type: 'error', error: { code: 'content_policy_violation' } }];
+  expect((await draft()).status).toBe(502);
+  mock.events = [done([call], 'incomplete')];
+  expect((await draft()).status).toBe(502);
+  expect(responses).toHaveBeenCalledOnce();
 });
 
 it('allows more than ten task replies without debiting the daily speech quota or caching task text', async () => {

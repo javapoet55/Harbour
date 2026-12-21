@@ -1,27 +1,40 @@
 import Foundation
 
-/// Meter samples arrive at 100 ms intervals. Ignore isolated taps and distinguish
-/// a zeroed input from quiet speech. The first sample only confirms recorder progress.
+/// Decide readiness from captured PCM, not elapsed recorder time or a decibel meter.
+/// A dead input gets one fresh session before we prompt the user to speak.
 struct TaskVoiceSignal {
-    enum Event { case ready, speech, silent, none }
-    private(set) var hasSignal = false
+    enum Event { case ready, speech, restart, silent, none }
+    private var elapsed = 0.0
     private var ready = false
-    private var loudSamples = 0
+    private var voiced = 0.0
     private var floor: Float = -60
+    private let retry: Bool
 
-    mutating func sample(time: Double, average: Float, peak: Float) -> Event {
-        guard time > 0 else { return .none }
-        hasSignal = hasSignal || peak > -90
-        if !ready { ready = true; return .ready }
-        if !hasSignal && time >= 4 { return .silent }
+    init(retry: Bool = false) { self.retry = retry }
+
+    mutating func sample(seconds: Double, rms: Float, peak: Float) -> Event {
+        guard seconds > 0, rms.isFinite, peak.isFinite else { return .none }
+        elapsed += seconds
+        if !ready {
+            // Even quiet room noise is enough to open the gate. Never reject
+            // a completed utterance on the basis of a speech threshold.
+            if peak > 0 {
+                ready = true
+                return .ready
+            }
+            if elapsed >= 1.5 && !retry { return .restart }
+            if elapsed >= 6 { return .silent }
+            return .none
+        }
+        let average = 20 * log10(max(rms, 0.0000001))
         let threshold = min(-32, max(-55, floor + 10))
         floor = min(average, floor * 0.93 + average * 0.07)
-        if average > threshold || peak > threshold + 8 {
-            loudSamples += 1
+        if average > threshold {
+            voiced += seconds
         } else {
-            loudSamples = 0
+            voiced = 0
         }
-        return loudSamples >= 2 ? .speech : .none
+        return voiced >= 0.12 ? .speech : .none
     }
 }
 

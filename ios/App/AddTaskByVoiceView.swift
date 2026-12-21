@@ -80,6 +80,7 @@ private struct VoiceConversationView: View {
     @AppStorage(AppVoice.volumeStorageKey) private var voiceLevel = AppVoice.defaultVolume
     @State private var showingSpeaker = false
     @State private var routingSpeaker = false
+    @State private var taskDraft = ""
     @State private var speakerError: String?
     @State private var audioOutput = "Device audio"
     @State private var startupRequest: UUID?
@@ -171,10 +172,24 @@ private struct VoiceConversationView: View {
                                 .voicePrimary()
                         } else if (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering && !spoken.limitReached {
                             Button("Try again") {
-                                if phase == .idle { startupRequest = UUID() }
+                                if phase == .idle { taskDraft = ""; startupRequest = UUID() }
                                 else { beginAutomaticRecovery(resetAttempts: true) }
                             }
                                 .voicePrimary().disabled(starting)
+                        }
+                        if taskMode && !needsConsent && spoken.canUseKeyboard && !starting {
+                            VStack(spacing: 12) {
+                                TextField("Dictate or type your task", text: $taskDraft, axis: .vertical)
+                                    .textFieldStyle(.roundedBorder)
+                                    .lineLimit(1...5)
+                                    .accessibilityIdentifier("voice-task-draft")
+                                Button("Send task") {
+                                    spoken.submitKeyboard(taskDraft) { dismiss() }
+                                    taskDraft = ""
+                                }
+                                .voicePrimary()
+                                .disabled(taskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
                         }
                         if !transcript.isEmpty { Text(transcript).frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)) }
                         if !reply.isEmpty { Text(reply).multilineTextAlignment(.center).foregroundStyle(Color.nexdoSecondary) }

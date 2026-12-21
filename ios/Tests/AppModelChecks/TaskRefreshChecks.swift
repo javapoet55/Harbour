@@ -224,7 +224,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "cancel", "latePartial", "conflict"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -269,6 +269,31 @@ struct TaskRefreshChecks {
             mic.emit(.words("Costco", final: false))
             session.stop()
             mic.emit(.words("Costco milk", final: true))
+        case "keyboard":
+            session.submitKeyboard("Too early") { dismissed = true }
+            expect(session.capturing, "Keyboard cannot submit over a live microphone")
+            mic.emit(.failed("No sound was captured."))
+            try await wait { session.canUseKeyboard }
+            session.submitKeyboard("  ") { dismissed = true }
+            expect(session.canUseKeyboard && !dismissed, "An empty draft cannot submit")
+            session.submitKeyboard("Costco milk") { dismissed = true }
+            session.submitKeyboard("Costco milk") { dismissed = true }
+            mic.emit(.words("Old turn", final: true))
+            try await wait { session.tasks.count == 1 && session.capturing }
+            expect(!session.canUseKeyboard && MockProtocol.state.count(audio) == 2, "Expected one spoken confirmation")
+        case "micRetry":
+            mic.emit(.failed("The microphone is still silent."))
+            try await wait { session.phase == .idle }
+            expect(MockProtocol.state.count(planning) == 0, "Silent input must not be planned")
+            await session.start(model: account, executor: SpeechExecutor(account)) { dismissed = true }
+            try await wait { session.phase == .listening }
+            expect(MockProtocol.state.count(audio) == 1, "Retry must not repeat the greeting")
+            mic.emit(.activity)
+            session.done()
+            session.done()
+            expect(mic.endCount == 1, "The recovered turn should finish only once")
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { dismissed }
         case "silent":
             session.done()
             mic.emit(.failed("The recording was silent."))

@@ -16,7 +16,7 @@ function answer(value: unknown) {
   ] }));
 }
 beforeEach(() => { vi.stubEnv('OPENAI_API_KEY', 'fixture'); vi.stubGlobal('fetch', upstream); });
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 it('passes the actual model preflight and returns a text-only draft with the local clock', async () => {
   answer(task);
   const res = await send();
@@ -35,6 +35,18 @@ it('rejects raw audio, missing consent, restricted context, or an exhausted acco
   expect(upstream).not.toHaveBeenCalled();
   expect(takeAiQuota).not.toHaveBeenCalled();
 });
+it('resolves the iPhone transcript across the UTC date boundary without a provider call', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-21T05:24:00Z'));
+  const res = await send({ realtime: true, transcript: 'Buy milk tomorrow at 11 AM' });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ...task, title: 'Buy milk', scheduledAt: '2026-12-21T19:00:00.000Z' });
+  expect(takeAiQuota).toHaveBeenCalledOnce();
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await (await send({ realtime: true, transcript: 'Buy milk today at 11 AM' })).json()).toMatchObject({ action: 'clarify' });
+  expect((await send({ realtime: true, transcript: 'Buy weapons tomorrow at 11 AM' })).status).toBe(422);
+});
+
 it('limits corrections to supplied context and refuses past times', async () => {
   answer({ ...task, action: 'correct' });
   expect((await send()).status).toBe(502);

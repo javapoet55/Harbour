@@ -2,17 +2,24 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
-@Test func spokenTaskMeterDistinguishesSilenceTapsAndSpeech() {
-    var meter = TaskVoiceSignal()
-    #expect(meter.sample(time: 0, average: -160, peak: -160) == .none)
-    #expect(meter.sample(time: 0.1, average: -160, peak: -160) == .ready)
-    #expect(meter.sample(time: 4, average: -160, peak: -160) == .silent)
-    #expect(!meter.hasSignal)
-    #expect(meter.sample(time: 4.1, average: -30, peak: -10) == .none)
-    #expect(meter.sample(time: 4.2, average: -80, peak: -70) == .none)
-    #expect(meter.sample(time: 4.3, average: -48, peak: -35) == .none)
-    #expect(meter.sample(time: 4.4, average: -45, peak: -35) == .speech)
-    #expect(meter.hasSignal)
+@Test func spokenTaskChecksRealSamplesBeforeListeningAndRetriesSilenceOnce() {
+    var mic = TaskVoiceSignal()
+    #expect(mic.sample(seconds: 0, rms: 1, peak: 1) == .none)
+    #expect(mic.sample(seconds: 1, rms: 0, peak: 0) == .none)
+    #expect(mic.sample(seconds: 0.5, rms: 0, peak: 0) == .restart)
+    var retry = TaskVoiceSignal(retry: true)
+    #expect(retry.sample(seconds: 4, rms: 0, peak: 0) == .none)
+    #expect(retry.sample(seconds: 2, rms: 0, peak: 0) == .silent)
+}
+
+@Test func spokenTaskAcceptsQuietAudioAfterRestartAndIgnoresIsolatedTaps() {
+    var mic = TaskVoiceSignal(retry: true)
+    #expect(mic.sample(seconds: 4, rms: 0, peak: 0) == .none)
+    #expect(mic.sample(seconds: 0.05, rms: 0.00001, peak: 0.00002) == .ready)
+    #expect(mic.sample(seconds: 0.05, rms: 0.1, peak: 0.4) == .none)
+    #expect(mic.sample(seconds: 5, rms: 0, peak: 0) == .none)
+    #expect(mic.sample(seconds: 0.08, rms: 0.005, peak: 0.02) == .none)
+    #expect(mic.sample(seconds: 0.08, rms: 0.005, peak: 0.02) == .speech)
 }
 
 @Test func spokenTaskLimitsPreserveServerExplanationsAndSeparatePlaybackFailures() {
