@@ -270,9 +270,12 @@ struct ProfileSettingsView: View {
         ScrollViewReader { scrollProxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                    appearanceSettingsCard
-                    appVoiceSettingsCard
-                    profilePictureSettingsCard
+                appearanceSettingsCard
+                ExecutionCenterPanel(compact: true)
+                    .id(model.profile?.id)
+                    .profileCard()
+                appVoiceSettingsCard
+                profilePictureSettingsCard
                 if loading { ProgressView("Loading settings…").frame(maxWidth: .infinity) }
                 else if preferences != nil {
                     profileTimeSettingsCard

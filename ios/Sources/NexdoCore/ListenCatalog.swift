@@ -105,6 +105,7 @@ struct ListenCatalog: Decodable, Sendable {
   }
   struct Vote: Decodable, Sendable { let key, direction, publisher, category: String }
   let owner: String, feeds: [Feed], interests: [String], language: String
+  var interestSources: [ListenInterest]?
   var saved: [ListenStory], dailyMix: [ListenStory]?, radioProfile: ListenProfile?, votes: [Vote]?,
     trending: [String]?
   func picks(_ topic: String, _ filter: String) -> [ListenStory] {
@@ -139,7 +140,7 @@ struct ListenCatalog: Decodable, Sendable {
         let a = list[i]
         guard a.kind == "article", a.isStoryPage,
           p.language == "Any language" || a.language == p.language,
-          !(daily || p.format == "brief") || a.eligible
+          !(daily || p.format == "brief" || p.format == "article") || a.eligible
         else { continue }
         let publisher = (a.publisher + " " + (a.link?.host ?? "")).lowercased()
         let text = a.title.lowercased() + " " + publisher

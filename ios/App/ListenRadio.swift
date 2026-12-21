@@ -34,7 +34,7 @@ struct ListenHero: View {
           Button("See lineup") { store.tab = "My AI Radio" }.buttonStyle(.bordered).tint(.white)
         }
       }
-      if daily || store.profile.format == "brief" {
+      if daily || store.profile.format == "brief" || store.profile.format == "article" {
         Text(
           "AI playback shares story text and preferences with OpenAI. New recordings use voice minutes."
         ).font(.caption).opacity(0.9)
@@ -171,51 +171,6 @@ struct ListenRadio: View {
         }
       }.textFieldStyle(.roundedBorder).padding(.top)
     }.listenPanel()
-  }
-}
-struct ListenTopics: View {
-  @ObservedObject var store: ListenStore
-  @State private var topics = [String]()
-  @State private var language = "Any language"
-  @State private var custom = ""
-  var body: some View {
-    NavigationStack {
-      Form {
-        ListenNotice(store: store)
-        Picker("Original language", selection: $language) {
-          ForEach(ListenCatalog.languages, id: \.self) { Text($0) }
-        }
-        Section("Follow topics") {
-          ListenTopicList(
-            selected: $topics,
-            options: ListenCatalog.topics + topics.filter { $0.hasPrefix("custom:") })
-        }
-        Section("Custom interests · up to five") {
-          TextField("e.g. Solar energy", text: $custom)
-          Button("Add interest") {
-            let label =
-              "custom:" + custom.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-            guard !topics.contains(where: { $0.lowercased() == label.lowercased() }) else { return }
-            topics.append(label)
-            custom = ""
-          }.disabled(
-            !(2...60).contains(custom.trimmingCharacters(in: .whitespaces).count)
-              || topics.filter { $0.hasPrefix("custom:") }.count >= 5)
-        }
-      }.navigationTitle("Your interests").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { store.showTopics = false }
-          }
-          ToolbarItem(placement: .confirmationAction) {
-            Button("Save") { store.saveTopics(topics, language) }.disabled(
-              topics.isEmpty || store.busy != nil)
-          }
-        }.onAppear {
-          topics = store.catalog?.interests ?? []
-          language = store.catalog?.language ?? "Any language"
-        }
-    }
   }
 }
 struct ListenTopicList: View {

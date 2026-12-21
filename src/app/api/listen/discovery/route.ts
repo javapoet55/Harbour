@@ -1,3 +1,4 @@
+import { readSources, sourceRules } from '@/server/interest-sources';
 import { customLimit, isCustom, validInterest } from '@/lib/custom-interests';
 import { quotaDay } from '@/server/ai-quota';
 import { z } from 'zod';
@@ -19,14 +20,14 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
 });
 const action=z.union([
   z.object({action:z.literal('refresh'),category:z.string().refine(validInterest)}),
-  z.object({action:z.literal('preferences'),interests:z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit),customEditor:z.boolean().optional(),language:z.enum(discoveryLanguages)}),
+  z.object({action:z.enum(['preferences','interestSettings']),interests:z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit),customEditor:z.boolean().optional(),interestSources:sourceRules.optional(),language:z.enum(discoveryLanguages)}),
   z.object({action:z.enum(['save','remove','launch']),id:z.string().regex(/^[a-f0-9]{64}$/)})
 ]);
 export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
   try {
     const {id:userId}=await requireUser();
     if(!req.headers.get('content-type')?.startsWith('application/json'))return reply({error:'JSON required'},415);
-    const limit=2048, length = Number(req.headers.get('content-length'));
+    const limit=24*1024, length = Number(req.headers.get('content-length'));
     if (length > limit) return reply({error:'Too large'},413);
     if (!req.body) return reply({error:'Missing request'},400);
     const reader = req.body.getReader();
@@ -47,30 +48,36 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
     });
 
     const a=action.safeParse(await body.json().catch(()=>null)).data;
-    if(!a)return reply({error:'Invalid selection'},400);
+    if(!a)return reply({error:'Check your topics, public website addresses and keywords. Remove duplicates or restricted phrases.'},400);
     if(a.action==='refresh'){
-      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
+      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});
       const followed:string[]=prefs?JSON.parse(prefs.interests):['ai','india','business','tech'];
       if(!followed.includes(a.category))return reply({error:'Choose a followed topic.'},400);
       // Same atomic six-hour topic claim as the worker. Repeated refreshes never repeat a paid search.
-      const result=await refreshDiscovery(a.category,userId);
+      const filters=readSources(prefs?.interestSources).find(r=>r.id===a.category);
+      const result=await refreshDiscovery(a.category,userId,filters);
       if(result.status==='limit')return reply({error:'Five custom searches already ran this window. New topics will refresh next window.'},429);
       if(isCustom(a.category)&&['UNCERTAIN','FAILED','paused'].includes(result.status))
         return reply({error:'Search is temporarily unavailable. Your topic is saved.'},503);
       return reply(result);
     }
-    if(a.action==='preferences'){
+    if(a.action==='preferences' || a.action==='interestSettings'){
+      const prior=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});
       const interests=[...a.interests];
       // Older app versions only submit built-in categories.
-      if(!a.customEditor&&!interests.some(isCustom)){
-        const prior=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
+      if(a.action==='preferences'&&!a.customEditor&&!interests.some(isCustom)){
         if(prior)interests.push(...(JSON.parse(prior.interests) as string[]).filter(i=>isCustom(i)&&validInterest(i)));
       }
       if(interests.filter(isCustom).length>customLimit || new Set(interests.map(i=>i.toLowerCase())).size!==interests.length)
         return reply({error:'Choose unique topics and up to five custom interests.'},400);
-      const data={interests:JSON.stringify(interests),language:a.language};
+      if(a.action==='interestSettings' && !a.interestSources)
+        return reply({error:'Include the source settings for your interests.'},400);
+      const rules=a.interestSources ?? readSources(prior?.interestSources).filter(r=>interests.includes(r.id));
+      if(rules.some(r=>!interests.includes(r.id)))return reply({error:'Sources must belong to a followed custom interest.'},400);
+      const data={interests:JSON.stringify(interests),language:a.language,
+        interestSources:rules.length ? JSON.stringify(rules) : null};
       await prisma.listenDiscoveryPreference.upsert({where:{userId},create:{userId,...data},update:data});
-    }else{
+    }else if ('id' in a){
       const itemId=a.id;
       if(a.action==='remove')await prisma.listenDiscoverySaved.deleteMany({where:{userId,itemId}});
       else {

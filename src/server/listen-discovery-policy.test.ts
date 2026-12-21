@@ -477,6 +477,24 @@ it('refreshes saved custom interests after public categories using the same sour
   expect(fixtures.create).toHaveBeenCalledWith({data:expect.objectContaining({category:topic.id})});
   expect(fixtures.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({inputTokens:100,searchCalls:1})}));
 });
+it('uses saved websites and keywords during the six-hour scheduled refresh',async()=>{
+  production();
+  const id='custom:Robotics', rule={id,urls:['https://nasa.gov/news'],keywords:['Rovers']};
+  const topic=customTopic('member',id,rule);
+  fixtures.findMany.mockResolvedValueOnce(topics.map(t=>({category:t.id,status:'SUCCESS',itemCount:10}))).mockResolvedValue([]);
+  fixtures.preferences.mockResolvedValue([
+    {userId:'obsolete',interests:JSON.stringify([id]),interestSources:'invalid'},
+    {userId:'member',interests:JSON.stringify([id]),interestSources:JSON.stringify([rule])},
+  ]);
+  fixtures.count.mockResolvedValue(0);
+  fixtures.create.mockResolvedValue({id:'worker'});
+  fixtures.fetch.mockResolvedValue(Response.json({output:[{type:'message',content:[{text:'{"items":[]}'}]}]}));
+  expect(await scheduledDiscovery()).toMatchObject({status:'EMPTY'});
+  expect(fixtures.create).toHaveBeenCalledWith({data:expect.objectContaining({category:topic.id})});
+  const request=JSON.parse(fixtures.fetch.mock.calls[0][1].body);
+  expect(request.tools[0].filters.allowed_domains).toEqual(['nasa.gov']);
+  expect(request.input).toContain('Rovers');
+});
 it('limits topic rotation to five paid custom searches per account and window',async()=>{
   production();
   fixtures.findMany.mockResolvedValue([]);

@@ -270,7 +270,10 @@ private struct NexdoTabShell: View {
         .ignoresSafeArea(.keyboard, edges: selection == .tasks ? .bottom : [])
         .onChange(of: model.profile?.id, initial: true) { _, owner in
             listen?.end()
-            listen = owner.map { ListenStore(api: model.momentAPI, owner: $0) }
+            listen = owner.map { ListenStore(model: model, owner: $0) }
+        }
+        .onChange(of: model.aiConsent) { _, allowed in
+            if !allowed { listen?.player.withdrawArticlePermission() }
         }
         .onDisappear { listen?.end() }
         .onAppear { openPomodoroNotification() }
@@ -335,7 +338,7 @@ private struct CalendarDesignPreview: View {
 }
 
 private struct TodayDesignPreview: View {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = ProjectsPreviewProtocol.model()
     @State private var loaded = false
 
     var body: some View {
@@ -350,6 +353,7 @@ private struct TodayDesignPreview: View {
                     NexdoTask(id: "gym", title: "Gym", status: "PLANNED", priority: "HIGH", durationMin: 45, notes: nil, startAt: "2026-09-07T16:00:00Z", dueAt: nil)
                 ]
                 model.profile = Profile(id: "preview", name: "Rohit Kumar", email: "preview@example.com", timeZone: "America/Los_Angeles")
+                ProjectsPreviewProtocol.seedTasks(tasks)
                 model.tasks = tasks
                 if ProcessInfo.processInfo.arguments.contains("-ask-response-preview") {
                     model.lastAssistantPrompt = "Nexdo, brief me for the next 5 days."
@@ -1364,7 +1368,6 @@ private struct TodayView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.nexdoIndigo.opacity(0.12)))
 
-                        ExecutionCenterPanel(compact: true).id(model.profile?.id)
                         TodayQuickAccess(onPlanWeek: onPlanWeek) { showingWeeklySummary = true }
 
                         TodayIntelligenceCard(
@@ -1662,6 +1665,7 @@ private struct TodayIntelligenceCard: View {
         }
     }
 
+    @ScaledMetric(relativeTo: .title) private var commitmentTitleSize: CGFloat = 28 * 0.8
     private var commitmentCount: Int { appointments + taskCount + momentCount }
     var body: some View {
         VStack(spacing: 12) {
@@ -1669,7 +1673,8 @@ private struct TodayIntelligenceCard: View {
                 Label(range == .today ? "Your day, in focus" : "Your next \(range.rawValue) days", systemImage: "sparkles")
                     .font(.subheadline.bold()).foregroundStyle(Color.nexdoReadableIndigo)
                 Text("\(commitmentCount) commitment\(commitmentCount == 1 ? "" : "s") \(range == .today ? "today" : "ahead")")
-                    .font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(Color.nexdoInk)
+                    .font(.system(size: commitmentTitleSize, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.nexdoInk)
                     .accessibilityHeading(.h2)
                 Text("\(taskCount) Task\(taskCount == 1 ? "" : "s") · \(appointments) Appointment\(appointments == 1 ? "" : "s") · \(momentCount) Moment\(momentCount == 1 ? "" : "s")")
                     .font(.subheadline).foregroundStyle(Color.nexdoSecondary)
