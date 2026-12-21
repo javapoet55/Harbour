@@ -224,7 +224,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "cancel", "latePartial", "conflict"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -269,6 +269,18 @@ struct TaskRefreshChecks {
             mic.emit(.words("Costco", final: false))
             session.stop()
             mic.emit(.words("Costco milk", final: true))
+        case "keyboard":
+            session.submitKeyboard("Too early") { dismissed = true }
+            expect(session.capturing, "Keyboard cannot submit over a live microphone")
+            mic.emit(.failed("No sound was captured."))
+            try await wait { session.canUseKeyboard }
+            session.submitKeyboard("  ") { dismissed = true }
+            expect(session.canUseKeyboard && !dismissed, "An empty draft cannot submit")
+            session.submitKeyboard("Costco milk") { dismissed = true }
+            session.submitKeyboard("Costco milk") { dismissed = true }
+            mic.emit(.words("Old turn", final: true))
+            try await wait { session.tasks.count == 1 && session.capturing }
+            expect(!session.canUseKeyboard && MockProtocol.state.count(audio) == 2, "Expected one spoken confirmation")
         case "micRetry":
             mic.emit(.failed("The microphone is still silent."))
             try await wait { session.phase == .idle }

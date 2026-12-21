@@ -1,10 +1,10 @@
 # Add by Voice on iPhone
 
-Build 39 uses a turn-based flow for Tasks and the task editor, including folder creation shortcuts. The iPhone must support on-device speech recognition for the current locale. The user grants AI and voice consent, microphone access and Speech Recognition access. The microphone stops when the user leaves, mutes or backgrounds the app.
+Build 40 uses a turn-based flow for Tasks and the task editor, including folder creation shortcuts. The iPhone must support on-device speech recognition for the current locale. The user grants AI and voice consent, microphone access and Speech Recognition access. The microphone stops when the user leaves, mutes or backgrounds the app.
 
 When Tasks opens Add by Voice, the app greets the user by first name once per presentation and asks for the task, due date and time. It uses “Hi there” if no usable name is available. The app listens only after playback finishes. With spoken replies disabled, the greeting appears as text. Ask AI and Calendar do not use this greeting.
 
-1. Wait for **Listening…**, which appears after the phone supplies nonzero microphone samples. If it supplies only zeros for 1.5 seconds, NexDo reopens capture once and tries an alternate built-in microphone when available. Six seconds of zeros on that second attempt produce a retry prompt. Speak one task and pause for 1.25 seconds or tap **Send now**. The app detects pauses using the level of captured audio samples. It holds at most 40 seconds of mono audio in memory, transcribes the completed utterance on device and waits up to eight seconds for final words. No recording is written to disk or uploaded.
+1. Wait for **Listening…**, which appears after the phone supplies nonzero microphone samples. If it supplies only zeros for 1.5 seconds, NexDo releases the engine and switches once to an audio-only AVCaptureSession. Six seconds of zeros on that second attempt produce a retry prompt. After capture fails, tap the text field to dictate with the keyboard microphone or type, review the text, then tap **Send task**. This uses the same screened task planner and spoken confirmation. Speak one task and pause for 1.25 seconds or tap **Send now**. The app detects pauses using the level of captured audio samples. It holds at most 40 seconds of mono audio in memory, transcribes the completed utterance on device and waits up to eight seconds for final words. No recording is written to disk or uploaded.
    - **Done** finishes dictation and waits for the task to save before closing. A clarification or schedule conflict keeps the screen open. **Close** cancels unfinished dictation.
    - If the microphone never starts or dictation produces no text on the first turn, NexDo offers a retry without sending an empty task.
 2. The authenticated **/api/voice/task-plan** route screens the transcript, clarification and last task context before requesting a single draft_task function call over a server-side OpenAI Realtime WebSocket. Earlier clients retain the Responses protocol. It checks the monthly voice allowance and charges each plan to the daily voice task request quota.
@@ -19,7 +19,7 @@ Use a Develop test account. Verify both hands-free submission and tapping **Done
 
 ## Legacy realtime transport
 
-The description below documents the older transport. The server refuses unscreened live sessions. This transport is separate from Build 39 task dictation.
+The description below documents the older transport. The server refuses unscreened live sessions. This transport is separate from Build 40 task dictation.
 
 The older client started one WebRTC Realtime session after consent and microphone permission. `gpt-realtime-2.1` handles conversation, tools and spoken replies (Marin); `gpt-live-transcribe` supplies the displayed input text.
 
