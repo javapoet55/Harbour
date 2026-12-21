@@ -18,14 +18,14 @@ function website(raw: string) {
     return 'https://' + host + u.pathname.replace(/\/+$/, '');
   } catch { return; }
 }
-const keyword = z.string().max(100).transform(normalizeLabel).refine(k =>
+export const keyword = z.string().max(100).transform(normalizeLabel).refine(k =>
   /^[\p{L}\p{N}][\p{L}\p{N}\p{M} &+.#’'()-]{1,59}$/u.test(k) && /\p{L}/u.test(k) &&
   !/www\.|\.[a-z]{2,}\b/i.test(k) && !blockedInput(k));
-const source = z.string().max(256).transform(website).pipe(z.string().max(256));
+export const source = z.string().max(256).transform(website).pipe(z.string().max(256));
 const unique = (rows: string[]) => new Set(rows).size === rows.length;
 export const sourceRule = z.object({
   id: z.string().max(80).refine(id => isCustom(id) && validInterest(id)),
-  urls: z.array(source).max(5).refine(unique),
+  urls: z.array(source).max(10).refine(unique),
   keywords: z.array(keyword).max(10).refine(rows => unique(rows.map(k => k.toLowerCase()))),
 }).strict().refine(r => r.urls.length + r.keywords.length > 0 && !blockedInput([r.id, ...r.keywords].join(' ')));
 export const sourceRules = z.array(sourceRule).max(customLimit).refine(rows => unique(rows.map(r => r.id)));

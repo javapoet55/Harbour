@@ -104,7 +104,7 @@ struct ListenTopics: View {
         }
       }
       .sheet(item: $editing) { item in
-        InterestEditor(item: item, others: interests.filter { $0.id != item.id }.map(\.id)) { updated in
+        InterestEditor(store: store, item: item, others: interests.filter { $0.id != item.id }.map(\.id)) { updated in
           if let index = interests.firstIndex(where: { $0.id == item.id }) {
             interests[index] = updated
           } else { interests.append(updated) }
@@ -126,6 +126,8 @@ struct ListenTopics: View {
 }
 
 private struct InterestEditor: View {
+  let store: ListenStore
+  @State private var request: SuggestionRequest?
   let item: ListenInterest
   let others: [String]
   let apply: (ListenInterest) -> Void
@@ -138,8 +140,9 @@ private struct InterestEditor: View {
   @State private var confirm = false
   @FocusState private var focused: Bool
 
-  init(item: ListenInterest, others: [String], apply: @escaping (ListenInterest) -> Void,
+  init(store: ListenStore, item: ListenInterest, others: [String], apply: @escaping (ListenInterest) -> Void,
        remove: @escaping () -> Void) {
+    self.store = store
     self.item = item
     self.others = others
     self.apply = apply
@@ -152,26 +155,30 @@ private struct InterestEditor: View {
   var body: some View {
     NavigationStack {
       Form {
-        Section("Interest name") {
+        Section {
           TextField("e.g. Space exploration", text: $name)
             .accessibilityIdentifier("interest.name")
+        } header: {
+          Text("Interest name")
+        } footer: {
+          Text("Tap AI to share just the interest name with OpenAI for suggestions.")
         }
         Section {
           TextField("nasa.gov\nspace.com", text: $websites, axis: .vertical)
             .lineLimit(2...6).keyboardType(.URL).textInputAutocapitalization(.never)
             .autocorrectionDisabled().accessibilityLabel("Website URLs").accessibilityIdentifier("interest.urls")
         } header: {
-          Label("Websites", systemImage: "link")
+          suggestionHeader(.websites)
         } footer: {
-          Text("Up to 5 public sites or sections, one per line. Leave blank to search across trusted sources. Include youtube.com for YouTube videos when limiting sites.")
+          Text("Up to 10 public sites or sections, one per line. Leave blank for trusted sources. Include youtube.com for videos.")
         }
         Section {
           TextField("Lunar lander, Artemis", text: $terms, axis: .vertical).lineLimit(2...5)
             .accessibilityLabel("Keywords").accessibilityIdentifier("interest.keywords")
         } header: {
-          Label("Keywords", systemImage: "number")
+          suggestionHeader(.keywords)
         } footer: {
-          Text("Up to 10 phrases, separated by commas. Headlines must match at least one.")
+          Text("Up to 10 phrases, separated by commas. A headline must contain all words in at least one phrase.")
         }
         if !item.id.isEmpty {
           Button("Remove interest", role: .destructive) { confirm = true }
@@ -200,9 +207,142 @@ private struct InterestEditor: View {
           Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { focused = false }
         }
       }
+      .sheet(item: $request) { choice in
+        InterestSuggestions(request: choice, store: store) { entries in
+          if choice.field == .websites { websites = entries.joined(separator: "\n") }
+          else { terms = entries.joined(separator: ", ") }
+        }
+      }
       .alert("Check your interest", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
         Button("OK") { error = nil }
       } message: { Text(error ?? "") }
     }
+  }
+
+  private func suggestionHeader(_ field: ListenInterest.Field) -> some View {
+    HStack {
+      Label(field == .websites ? "Websites" : "Keywords",
+        systemImage: field == .websites ? "link" : "number")
+      Spacer()
+      Button {
+        focused = false
+        do {
+          let draft = try ListenInterest.make(name: name, websites: field == .websites ? websites : "",
+            terms: field == .keywords ? terms : "", others: others)
+          guard draft.existing(field).count < ListenInterest.fieldLimit else {
+            error = "Remove an entry to make room for more \(field.rawValue)."
+            return
+          }
+          request = SuggestionRequest(field: field, draft: draft)
+        } catch { self.error = error.localizedDescription }
+      } label: {
+        Label("AI", systemImage: "sparkles").font(.subheadline.bold())
+          .padding(.horizontal, 12).padding(.vertical, 6)
+          .foregroundStyle(.white).background(Color.indigo.gradient, in: Capsule())
+          .frame(minWidth: 44, minHeight: 44)
+      }
+      .buttonStyle(.plain).disabled(ListenInterest.clean(name).isEmpty)
+      .accessibilityIdentifier("interest.suggest." + field.rawValue)
+      .accessibilityLabel("Suggest \(field.rawValue) with OpenAI")
+      .accessibilityHint("Shares only the interest name. Review suggestions before adding them.")
+    }.textCase(nil)
+  }
+}
+
+private struct SuggestionRequest: Identifiable {
+  let id = UUID()
+  let field: ListenInterest.Field
+  let draft: ListenInterest
+}
+
+private struct InterestSuggestions: View {
+  let request: SuggestionRequest
+  let store: ListenStore
+  let add: ([String]) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var results = [String]()
+  @State private var selected = Set<String>()
+  @State private var failure: String?
+  @State private var attempt = 0
+
+  private var field: ListenInterest.Field { request.field }
+  private var remaining: Int { ListenInterest.fieldLimit - request.draft.existing(field).count }
+  private var name: String { ListenCatalog.label(request.draft.id) }
+
+  var body: some View {
+    NavigationStack {
+      Group {
+        if let failure {
+          ContentUnavailableView {
+            Label("Suggestions unavailable", systemImage: "sparkles")
+          } description: { Text(failure) } actions: {
+            Button("Try again") { self.failure = nil; attempt += 1 }.buttonStyle(.bordered)
+          }
+        } else if results.isEmpty {
+          ProgressView("Finding \(field.rawValue) for \(name)…")
+        } else {
+          List {
+            Section {
+              ForEach(results, id: \.self) { value in
+                let checked = selected.contains(value)
+                Button {
+                  if checked { selected.remove(value) } else { selected.insert(value) }
+                } label: {
+                  HStack {
+                    Text(verbatim: value).foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                      .font(.title2).foregroundStyle(checked ? Color.indigo : Color.secondary)
+                  }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(!checked && selected.count >= remaining)
+                .accessibilityAddTraits(checked ? .isSelected : [])
+              }
+            } header: {
+              VStack(alignment: .leading, spacing: 6) {
+                Text(name).font(.headline).foregroundStyle(.primary)
+                HStack {
+                  Text("\(selected.count) selected · \(remaining) available")
+                  Spacer()
+                  Button(selected.isEmpty ? "Select top \(min(remaining, results.count))" : "Clear") {
+                    selected = selected.isEmpty ? Set(results.prefix(remaining)) : []
+                  }.buttonStyle(.borderless)
+                }
+              }.textCase(nil)
+            } footer: {
+              Text("Your existing entries stay in place. Review OpenAI’s suggestions before saving.")
+            }
+          }
+        }
+      }
+      .navigationTitle(field == .websites ? "Suggested websites" : "Suggested keywords")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Add \(selected.count)") {
+            add(request.draft.existing(field) + results.filter { selected.contains($0) })
+            dismiss()
+          }.disabled(selected.isEmpty).accessibilityIdentifier("interest.applySuggestions")
+        }
+      }
+      .task(id: attempt) {
+        struct Reply: Decodable, Sendable { let suggestions: [String] }
+        do {
+          let reply: Reply = try await store.post("/profile",
+            ["action": "suggest", "field": field.rawValue, "name": name])
+          try Task.checkCancellation()
+          let values = request.draft.choices(reply.suggestions, for: field)
+          if values.isEmpty {
+            failure = "There are no new suggestions for this interest."
+          } else {
+            selected = Set(values.prefix(remaining))
+            results = values
+          }
+        } catch {
+          if !Task.isCancelled { failure = error.localizedDescription }
+        }
+      }
+    }.tint(.indigo)
   }
 }

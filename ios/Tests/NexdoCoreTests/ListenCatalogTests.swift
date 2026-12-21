@@ -135,7 +135,7 @@ private actor Attempts {
     }
     #expect(throws: APIError.self) { try ListenInterest.make(name:"Tools",websites:"",terms:"",others:existing) }
     for site in ["localhost","https://user:pass@site.com","127.0.0.1","http://test.com?token=a","file:///test",
-                 "site.com\nhttps://www.site.com", "a.com\nb.com\nc.com\nd.com\ne.com\nf.com"] {
+                 "site.com\nhttps://www.site.com", (1...11).map { "site\($0).com" }.joined(separator: "\n")] {
         #expect(throws: APIError.self) { try ListenInterest.make(name:"Tools",websites:site,terms:"",others:[]) }
     }
     #expect(throws: APIError.self) { try ListenInterest.make(name:"Tools",websites:"",terms:"AI, ai",others:[]) }
@@ -145,4 +145,19 @@ private actor Attempts {
     #expect(try JSONDecoder().decode(ListenCatalog.self, from: Data(legacy.utf8)).interestSources == nil)
     let current = #"{"owner":"a","feeds":[],"saved":[],"interests":["custom:Robotics"],"language":"English","interestSources":[{"id":"custom:Robotics","keywords":["grippers"],"urls":[]}]}"#
     #expect(try JSONDecoder().decode(ListenCatalog.self, from: Data(current.utf8)).interestSources?.first?.keywords == ["grippers"])
+}
+
+@Test func listenInterestSuggestionsRespectExistingDraftAndLimits() throws {
+    let draft = try ListenInterest.make(name: "Pro basketball", websites: "www.espn.com", terms: "Chicago Bulls", others: [])
+    let sites = draft.choices(["https://ESPN.com/", "nba.com", "www.nba.com", "localhost", "test.local"], for: .websites)
+    #expect(sites == ["nba.com"])
+    #expect(draft.choices(["chicago   bulls","NBA","nba","a,b","bad.org"], for: .keywords) == ["NBA"])
+    #expect(draft.existing(.keywords) == ["Chicago Bulls"])
+    #expect(draft.existing(.websites) == ["espn.com"])
+    let hosts = (1...12).map { "news\($0).com" }
+    let selected = draft.choices(hosts, for: .websites)
+    #expect(selected.count == 10)
+    let full = try ListenInterest.make(name:"Space flight", websites:selected.joined(separator:"\n"),
+      terms:(1...10).map { "term\($0)" }.joined(separator:", "), others:[])
+    #expect(full.urls.count == 10 && full.keywords.count == 10 && ListenInterest.limit == 5)
 }

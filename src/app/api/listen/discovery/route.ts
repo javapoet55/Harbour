@@ -27,7 +27,7 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
   try {
     const {id:userId}=await requireUser();
     if(!req.headers.get('content-type')?.startsWith('application/json'))return reply({error:'JSON required'},415);
-    const limit=24*1024, length = Number(req.headers.get('content-length'));
+    const limit=32*1024, length = Number(req.headers.get('content-length'));
     if (length > limit) return reply({error:'Too large'},413);
     if (!req.body) return reply({error:'Missing request'},400);
     const reader = req.body.getReader();

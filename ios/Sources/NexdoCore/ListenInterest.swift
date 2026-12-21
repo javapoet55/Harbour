@@ -6,6 +6,31 @@ struct ListenInterest: Codable, Equatable, Identifiable, Sendable {
   var keywords = [String]()
   var hasFilters: Bool { !urls.isEmpty || !keywords.isEmpty }
   static let limit = 5
+  static let fieldLimit = 10
+
+  enum Field: String, Identifiable, Sendable {
+    case websites, keywords
+    var id: String { rawValue }
+  }
+
+  func existing(_ field: Field) -> [String] {
+    field == .websites ? urls.map { String($0.dropFirst(8)) } : keywords
+  }
+
+  func choices(_ values: [String], for field: Field) -> [String] {
+    var seen = Set(existing(field).map { $0.lowercased() })
+    return values.compactMap { raw -> String? in
+      let value: String
+      if field == .websites {
+        guard let url = try? Self.source(raw) else { return nil }
+        value = String(url.dropFirst(8))
+      } else {
+        guard let word = try? Self.phrase(raw) else { return nil }
+        value = word
+      }
+      return seen.insert(value.lowercased()).inserted ? value : nil
+    }.prefix(Self.fieldLimit).map { $0 }
+  }
 
   static func clean(_ text: String) -> String {
     text.precomposedStringWithCompatibilityMapping.split(whereSeparator: { $0.isWhitespace })
@@ -50,8 +75,8 @@ struct ListenInterest: Codable, Equatable, Identifiable, Sendable {
     let sites = try websites.components(separatedBy: .newlines).filter { !clean($0).isEmpty }.map(source)
     let words = try terms.components(separatedBy: CharacterSet.newlines.union(CharacterSet(charactersIn: ",")))
       .filter { !clean($0).isEmpty }.map(phrase)
-    guard sites.count <= 5, words.count <= 10 else {
-      throw APIError.server(400, "Use up to 5 websites and 10 keywords per interest.")
+    guard sites.count <= fieldLimit, words.count <= fieldLimit else {
+      throw APIError.server(400, "Use up to 10 websites and 10 keywords per interest.")
     }
     guard Set(sites).count == sites.count, Set(words.map { $0.lowercased() }).count == words.count else {
       throw APIError.server(400, "Remove repeated websites or keywords.")
