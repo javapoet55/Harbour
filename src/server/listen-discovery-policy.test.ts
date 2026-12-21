@@ -48,6 +48,15 @@ it('allows only public RSS on Develop, even with an AI key',async()=>{
   vi.stubEnv('RAILWAY_ENVIRONMENT_ID','preview');
   expect(await refreshDiscovery('ai')).toEqual({status:'paused'});
 });
+it('does not schedule or manually refresh the retired category',async()=>{
+  production();
+  expect(topics.map(t=>t.id)).not.toContain('india');
+  expect(validInterest('india')).toBe(false);
+  fixtures.findMany.mockResolvedValue([]);
+  expect(await refreshDiscovery('india')).toEqual({status:'done'});
+  expect(fixtures.create).not.toHaveBeenCalled();
+  expect(fixtures.fetch).not.toHaveBeenCalled();
+});
 it('skips paid work on a duplicate claim',async()=>{
   production();
   fixtures.findMany.mockResolvedValue([]);
@@ -55,7 +64,7 @@ it('skips paid work on a duplicate claim',async()=>{
   expect(await refreshDiscovery()).toEqual({status:'claimed'});
   expect(fixtures.fetch).not.toHaveBeenCalled();
 });
-it('does not issue a request after all 12 topics have been claimed',async()=>{
+it('does not issue a request after all active topics have been claimed',async()=>{
   production();
   fixtures.findMany.mockResolvedValue(topics.map(t=>({category:t.id,status:'FAILED'})));
   expect(await refreshDiscovery()).toEqual({status:'done'});
@@ -216,7 +225,7 @@ it('uses four UTC windows and rolls over at midnight',()=>{
   }
   expect(discoveryWindow(new Date('2026-12-17T00:00:00Z'))).toEqual({day:'2026-12-17',windowHour:0});
 });
-it('schedules all twelve categories once per window even when manual refresh races the worker',async()=>{
+it('schedules all active categories once per window even when manual refresh races the worker',async()=>{
   production();
   vi.useFakeTimers({toFake:['Date']});
   const claims=new Set<string>();
@@ -237,7 +246,7 @@ it('schedules all twelve categories once per window even when manual refresh rac
       expect(await refreshDiscovery('business')).toEqual({status:'done'});
       for(const t of topics)expect(claims.has('2026-12-16:'+hour+':'+t.id)).toBe(true);
     }
-    expect(fixtures.fetch).toHaveBeenCalledTimes(48);
+    expect(fixtures.fetch).toHaveBeenCalledTimes(4 * topics.length);
   }finally{vi.useRealTimers();}
 });
 it('keeps earlier stories from today, preferring updated metadata for repeated URLs',()=>{

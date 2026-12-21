@@ -29,3 +29,15 @@ export function validInterest(id: string) {
     (isCustom(id) && labelOf(id) === normalizeLabel(labelOf(id)) && !interestError(labelOf(id), []))
   );
 }
+
+export const defaultInterests = ['ai', 'business', 'tech'];
+
+// Keep the order and custom topics of existing accounts, including older app submissions.
+export function withoutRetiredTopic(value: unknown) {
+  return Array.isArray(value) ? value.filter(id => id !== 'india') : value;
+}
+
+export function followedInterests(raw?: string) {
+  const ids: string[] = raw ? JSON.parse(raw).filter(validInterest) : [];
+  return ids.length ? ids : [...defaultInterests];
+}

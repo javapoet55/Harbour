@@ -79,8 +79,9 @@ import Foundation
   }
   func studio(_ body: [String: Any]) async throws -> Result { try await post("/studio", body) }
   func discovery() async throws {
-    let d: ListenCatalog = try await api.request("/api/listen/discovery")
+    var d: ListenCatalog = try await api.request("/api/listen/discovery")
     guard d.owner == owner else { throw APIError.signedOut }
+    d.removeRetiredTopics()
     if !loaded {
       profile = d.radioProfile ?? ListenProfile(topics: d.interests, language: d.language)
       loaded = true

@@ -1,5 +1,5 @@
 import { readSources } from './interest-sources';
-import { customLimit, isCustom, validInterest } from '@/lib/custom-interests';
+import { customLimit, isCustom, validInterest, followedInterests } from '@/lib/custom-interests';
 import { customTopic, ownerPrefix } from './custom-discovery';
 import { eligibleSupplement, rssPaused, supplement } from './listen-supplement';
 import { blockedInput } from '@/lib/prompt-policy';
@@ -51,7 +51,7 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
   const consent=await prisma.userPreference.findUnique({where:{userId},select:{personalizationEnabled:true,personalizationConsentAt:true}});
   const since=consent?.personalizationEnabled?consent.personalizationConsentAt:null;
   const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId}});
-  const interests:string[]=prefs?JSON.parse(prefs.interests).filter(validInterest):['ai','india','business','tech'];
+  const interests:string[]=followedInterests(prefs?.interests);
   const interestSources=readSources(prefs?.interestSources).filter(r=>interests.includes(r.id));
   const choices=[...topics.map(t=>({id:t.id,category:t.id})),...interests.filter(isCustom).map(id=>({id,category:customTopic(userId,id,interestSources.find(r=>r.id===id)).id}))];
   // Bootstrap the first public topic on Develop even if the worker hasn't ticked yet.
@@ -188,7 +188,7 @@ export async function refreshDiscovery(category?:string,userId?:string,filters?:
   return {status,count:items.length};
 }
 
-// The existing worker calls this endpoint repeatedly. Keep the twelve public
+// The existing worker calls this endpoint repeatedly. Keep the public
 // editions first, then take one outstanding private search per tick.
 export async function scheduledDiscovery(){
   const result=await refreshDiscovery();

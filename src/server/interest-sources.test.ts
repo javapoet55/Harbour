@@ -159,3 +159,20 @@ it('persists, refreshes, ranks, deduplicates and removes settings with old-clien
   await post({...legacy,customEditor:true});
   expect((await read()).interestSources).toEqual([]);
 });
+
+it('retires India politics for new accounts, legacy accounts and older clients', async () => {
+  mock.user.mockResolvedValue({id:other,timeZone:'UTC'});
+  const defaults = ['ai','business','tech'];
+  expect((await read()).interests).toEqual(defaults);
+  await prisma.listenDiscoveryPreference.create({data:{
+    userId:other,language:'English',interests:JSON.stringify(['india','sports',id]),
+  }});
+  const legacy = await read();
+  expect(legacy.interests).toEqual(['sports',id]);
+  expect(legacy.feeds.map((feed:{category:string})=>feed.category)).not.toContain('india');
+  expect((await post({action:'refresh',category:'india'})).status).toBe(400);
+  await prisma.listenDiscoveryPreference.update({where:{userId:other},data:{interests:'["india"]'}});
+  expect((await read()).interests).toEqual(defaults);
+  expect((await post({action:'preferences',interests:['india','tech'],language:'English'})).status).toBe(200);
+  expect((await read()).interests).toEqual(['tech']);
+});

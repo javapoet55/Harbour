@@ -33,7 +33,8 @@ it('keeps ordinary scheduling and text generation available', () => {
 });
 
 it('allows only the exact server-generated web search templates', () => {
-  expect(topics).toHaveLength(12);
+  expect(topics).toHaveLength(11);
+  expect(topics.map(topic => topic.id)).not.toContain('india');
   for (const topic of topics) {
     const payload = requestFor(topic,'2026-12-16 12:00');
     expect(allowedModelRequest('/v1/responses', JSON.stringify(payload))).toBe(true);

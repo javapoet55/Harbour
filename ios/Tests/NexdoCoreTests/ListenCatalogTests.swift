@@ -161,3 +161,17 @@ private actor Attempts {
       terms:(1...10).map { "term\($0)" }.joined(separator:", "), others:[])
     #expect(full.urls.count == 10 && full.keywords.count == 10 && ListenInterest.limit == 5)
 }
+
+@Test func listenRetiredTopicNeverReturnsToDailyPicksOrRadio() throws {
+    #expect(!ListenCatalog.topics.contains("india"))
+    #expect(ListenCatalog.label("business") == "Business")
+    let data = #"{"owner":"a","feeds":[],"saved":[],"interests":["india","sports","custom:Space"],"language":"English"}"#
+    var catalog = try JSONDecoder().decode(ListenCatalog.self, from: Data(data.utf8))
+    catalog.radioProfile = ListenProfile(topics: ["india", "science"], language: "English")
+    catalog.removeRetiredTopics()
+    #expect(catalog.interests == ["sports", "custom:Space"])
+    #expect(catalog.radioProfile?.topics == ["science"])
+    catalog.interests = ["india"]
+    catalog.removeRetiredTopics()
+    #expect(catalog.interests == ["ai", "business", "tech"])
+}

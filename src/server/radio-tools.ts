@@ -4,7 +4,7 @@ import { sameStory } from './listen-ranking';
 import { dayKey, previousDay } from './listen-discovery-policy';
 import { fetchArticle } from './listen-article';
 import { observedFetch } from './health/telemetry';
-import type { DiscoveryItem } from '@/lib/listen-discovery';
+import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
 import { addDays, tzToday, ymd, zonedDateTime } from '@/lib/time';
 
 export function reminder(routine: string, time: string, zone: string, now = new Date()) {
@@ -74,7 +74,7 @@ export function meetingMatches(events: { title: string }[], items: DiscoveryItem
 }
 export async function history() {
   const rows = await prisma.listenDiscoveryRun.findMany({
-    where: { NOT: {category:{startsWith:'custom:'}}, day: { in: [dayKey(), previousDay(1)] }, status: 'SUCCESS' },
+    where: { category: { in: topics.map(t => t.id) }, day: { in: [dayKey(), previousDay(1)] }, status: 'SUCCESS' },
     orderBy: [{day:'desc'}, {windowHour:'desc'}],
     select: { items: true, day: true },
   });
