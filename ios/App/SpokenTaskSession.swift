@@ -3,14 +3,14 @@ import Combine
 import OSLog
 
 enum TaskSpeechEvent: Sendable {
-    case ready, activity
+    case ready(input: String), activity
     case words(String, final: Bool)
     case failed(String)
 }
 
 protocol TaskSpeechInput: Sendable {
     func authorize() async -> Bool
-    func begin(_ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void)
+    func begin(preferPhone: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void)
     func endAudio()
     func cancel()
 }
@@ -25,6 +25,8 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var limitReached = false
     @Published private(set) var canUseKeyboard = false
+    @Published private(set) var microphone = ""
+    @Published private(set) var preferPhone = true
     @Published private(set) var needsSettings = false
     @Published private(set) var tasks: [NexdoTask] = []
     @Published private(set) var conflict: String?
@@ -150,21 +152,32 @@ final class SpokenTaskSession: ObservableObject {
         generation = UUID()
         let token = generation
         transcript = ""
+        microphone = ""
         phase = .connecting
         if model?.profile?.preference?.voiceEnabled == false {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
         armDeadline(token, seconds: 12)
-        input.begin { [weak self] event in
+        input.begin(preferPhone: preferPhone) { [weak self] event in
             guard let self, self.valid(token) else { return }
             self.receive(event, token: token)
         }
     }
 
+    // Switch only before dictation. Invalidate the old turn before closing its input.
+    func switchMicrophone() {
+        guard capturing, transcript.isEmpty, valid(generation) else { return }
+        releaseMicrophone()
+        reply = ""
+        preferPhone.toggle()
+        listen()
+    }
+
     private func receive(_ event: TaskSpeechEvent, token: UUID) {
         switch event {
-        case .ready:
+        case let .ready(input):
             guard phase == .connecting else { return }
+            microphone = input
             phase = .listening
             Self.log.info("Microphone started")
             armDeadline(token, seconds: 35)
@@ -175,7 +188,8 @@ final class SpokenTaskSession: ObservableObject {
                 phase = .userSpeaking
                 reply = ""
             }
-            waitForPause(token)
+            // Noise can update the meter but must not finish a turn before
+            // the recognizer hears words. Let new words drive the pause timer.
         case let .words(text, final):
             guard capturing || waitingForFinal else { return }
             if !text.isEmpty && transcript != text {
@@ -200,12 +214,13 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     /// Only explicit submission after a failed capture may replace a spoken turn.
-    func submitKeyboard(_ text: String, onFinish: @escaping () -> Void) {
+    func submitKeyboard(_ text: String, closeAfterSave: Bool = false, onFinish: @escaping () -> Void) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard phase == .idle, canUseKeyboard, !limitReached, valid(generation),
               !trimmed.isEmpty else { return }
         canUseKeyboard = false
         self.onFinish = onFinish
+        finishAfterSave = closeAfterSave
         transcript = trimmed
         waitingForFinal = true
         planTranscript()
@@ -268,7 +283,10 @@ final class SpokenTaskSession: ObservableObject {
         guard !transcript.isEmpty else {
             reply = ""
             if finishAfterSave && !tasks.isEmpty { finishSession() }
-            else { fail("I didn’t catch a task. Nothing new was saved. Tap Try again or Close.") }
+            else {
+                fail("I didn’t catch a task. Try again or dictate with the keyboard below.")
+                canUseKeyboard = true
+            }
             return
         }
         phase = .processing

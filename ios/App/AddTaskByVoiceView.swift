@@ -166,6 +166,16 @@ private struct VoiceConversationView: View {
                             .accessibilityIdentifier("voice-start-listening")
                         }
                         if taskMode && spoken.capturing {
+                            if transcript.isEmpty {
+                                Button { spoken.switchMicrophone() } label: {
+                                    Label(spoken.microphone + " · Switch input", systemImage: "mic")
+                                }
+                                .accessibilityHint(spoken.preferPhone ? "Use a connected headset if available" : "Use the iPhone microphone")
+                                .frame(minHeight: 44)
+                            } else {
+                                Text(transcript).frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                            }
                             Button("Send now") { spoken.submit() }.voicePrimary()
                         } else if !taskMode && phase == .paused {
                             Button("Resume") { Task { await voice.resumeAfterAudioInterruption() } }
@@ -191,7 +201,7 @@ private struct VoiceConversationView: View {
                                 .disabled(taskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                         }
-                        if !transcript.isEmpty { Text(transcript).frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)) }
+                        if !transcript.isEmpty && !(taskMode && spoken.capturing) { Text(transcript).frame(maxWidth: .infinity, alignment: .leading).padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18)) }
                         if !reply.isEmpty { Text(reply).multilineTextAlignment(.center).foregroundStyle(Color.nexdoSecondary) }
                         if !added.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
@@ -233,7 +243,10 @@ private struct VoiceConversationView: View {
                     Spacer()
                     Button {
                         if taskMode {
-                            if spoken.capturing || phase == .processing || phase == .toolExecution { spoken.done() }
+                            if spoken.canUseKeyboard && !taskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                spoken.submitKeyboard(taskDraft, closeAfterSave: true) { dismiss() }
+                                taskDraft = ""
+                            } else if spoken.capturing || phase == .processing || phase == .toolExecution { spoken.done() }
                             else { spoken.stop(); dismiss() }
                         } else {
                             voice.finish()
