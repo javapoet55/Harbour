@@ -2,7 +2,7 @@ import { matchesKeywords } from './interest-sources';
 import type { SearchTopic } from './custom-discovery';
 import { createHash } from 'node:crypto';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
-import { canonicalUrl } from './listen-discovery-policy';
+import { canonicalUrl, isPlayerNewsFeed } from './listen-discovery-policy';
 import { defaults, freshness, rank } from './listen-ranking';
 
 type Topic = typeof topics[number];
@@ -47,7 +47,7 @@ export function isArticleListing(item: Pick<DiscoveryItem, 'kind' | 'url' | 'tit
   if (/^(?:(?:research|latest|all|recent|featured|news) (?:articles|stories|posts)|articles|news|archives?|search results|author profile)(?:\s*[|:–—-].*)?$|^(?:stories|articles|posts) by .+/i.test(item.title.trim())) return true;
   try {
     const url = new URL(item.url);
-    return (!url.search && url.pathname === '/') ||
+    return isPlayerNewsFeed(url) || (!url.search && url.pathname === '/') ||
       /\/(?:authors?|contributors?|tags?|categories|category|topics?|archive|search|collections?)(?:\/[^/]+)?\/?$|\/(?:research-articles|articles|news|latest)\/?$/i.test(url.pathname);
   } catch { return true; }
 }

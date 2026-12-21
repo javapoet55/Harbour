@@ -4,7 +4,8 @@ import { prisma } from './db';
 import { sourceRules } from './interest-sources';
 import { customTopic } from './custom-discovery';
 import { allowedModelRequest } from './ai-preflight';
-import { requestFor } from './listen-discovery';
+import { dailyFeed, requestFor } from './listen-discovery';
+import { defaults } from './listen-ranking';
 import { curate } from './listen-discovery-policy';
 import { parseSupplement, supplement } from './listen-supplement';
 import { topics } from '@/lib/listen-discovery';
@@ -68,6 +69,22 @@ it('accepts only recent cited links from the requested section matching a keywor
     {...item,url:'https://nasa.gov.unrelated.com/news/artemis'},
     {...item,url:'https://nasa.gov/news/not-cited'}];
   expect(curate(rows,rows.slice(0,-1).map(i=>i.url),topic,now).map(i=>i.kind)).toEqual(['video','article']);
+});
+it('keeps individual stories and rejects fantasy player-news lists, even in cached editions',()=>{
+  const id='custom:Pro basketball';
+  const sports=customTopic(owner,id,{id,urls:['https://espn.com'],keywords:['Bulls']});
+  const story={...item,publisher:'ESPN',title:'Bulls win in overtime',url:'https://www.espn.com/nba/story/_/id/1234/bulls-win'};
+  const listings=['playernews?leagueId=1','playernews/?leagueId=2'].map(path=>({
+    ...story,url:'https://fantasy.espn.com/basketball/'+path
+  }));
+  const rows=[...listings,story];
+  const result=curate(rows,rows.map(row=>row.url),sports,now);
+  expect(result.map(row=>row.url)).toEqual([story.url]);
+  const cached=rows.map((row,i)=>({...result[0],...row,id:String(i)}));
+  const feed=dailyFeed(sports.id,[{category:sports.id,day:item.publishedAt,items:JSON.stringify(cached)}],
+    'Any language',defaults,+now,[]);
+  expect(feed.items.map(row=>row.url)).toEqual([story.url]);
+  expect(feed.views?.Latest?.map(row=>row.url)).toEqual([story.url]);
 });
 it('applies keyword matching to RSS and keeps the media domains for keywords alone',()=>{
   const t=customTopic(owner,id,{...rule,urls:[]});

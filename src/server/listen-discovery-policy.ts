@@ -15,6 +15,12 @@ export function canonicalUrl(raw:string, domains:readonly string[]) {
     return url.href;
   } catch { return null; }
 }
+// ESPN uses the same rolling player feed for multiple headlines. Its leagueId
+// changes the viewer's league and cannot identify an individual story.
+export function isPlayerNewsFeed(url: URL) {
+  return url.hostname === 'fantasy.espn.com' && /\/playernews\/?$/i.test(url.pathname);
+}
+
 // Missing or malformed enrichment should never discard a valid link.
 const input = z.object({
   subject:z.enum(subjects).optional().catch(undefined),
@@ -49,6 +55,7 @@ export function curate(raw:unknown, sources:string[], topic:SearchTopic, now=new
     else if(u.hostname==='youtube.com'||u.hostname.endsWith('.youtube.com')) {if(u.pathname!=='/watch'||!u.searchParams.get('v')) continue;kind='video';}
     else if(/\/(audio|podcasts?|episodes)\//i.test(u.pathname)) kind='audio';
     else if(u.pathname==='/' || (!topic.filters?.urls.length && u.pathname.split('/').filter(Boolean).length<2)) continue;
+    if (isPlayerNewsFeed(u)) continue;
     const source=aiSource(topic.id,u);
     if((topic.id==='ai'||topic.id==='tech') && !source &&
        aiSources.some(s=>u.hostname===s.domain||u.hostname.endsWith('.'+s.domain)))continue;
