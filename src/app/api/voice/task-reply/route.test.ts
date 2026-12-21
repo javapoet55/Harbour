@@ -51,6 +51,34 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
+it('ends the Build 43 session for “I’m done for now” without planning or modifying another task', async () => {
+  // A failed planner must not prevent a sign-off after a save or a clarification.
+  mock.events = [{ type: 'error', error: { code: 'content_filter' } }];
+  const last = { title: task.title, durationMin: task.durationMin, scheduledAt: task.scheduledAt };
+  for (const transcript of ["I'm done for now", "I’m done for now.", "No, I'm done for now, thanks!",
+    "I am done for now", "That's all for now.", "Nothing else for now, thank you."]) {
+    const res = await draft({ transcript, last });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ action: 'finish' });
+  }
+  const pending = 'Buy bread tomorrow at six';
+  expect(await (await draft({ transcript: "I'm done for now", last, pending })).json()).toEqual({ action: 'finish' });
+  expect(mock.connect).not.toHaveBeenCalled();
+  expect(recordVoiceTokens).not.toHaveBeenCalled();
+});
+
+it('leaves task text, corrections and clarification answers with the planner', async () => {
+  const clarify = { ...task, action: 'clarify', title: '', question: 'What time would you like?' };
+  mock.events = [done([{ ...call, arguments: JSON.stringify(clarify) }])];
+  const transcripts = ["Tell Sam I'm done for now", "I'm done for now, but add milk", 'No, make that noon',
+    'No', 'Finish the report', "I'm not done for now", 'Done', "That's it"];
+  for (const transcript of transcripts) {
+    const res = await draft({ transcript, pending: 'Buy bread at six' });
+    expect(await res.json()).toEqual(clarify);
+  }
+  expect(mock.connect).toHaveBeenCalledTimes(transcripts.length);
+});
+
 it('uses the Realtime voice on the server and plays only complete 24 kHz audio', async () => {
   mock.events = [delta, delta, done([message])];
   const res = await speak();

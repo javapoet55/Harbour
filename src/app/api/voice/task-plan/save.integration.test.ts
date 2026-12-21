@@ -47,6 +47,14 @@ it.each([
     } });
     const replay = await save(request('realtime/tool', payload));
     expect(replay.status).toBe(200);
+    const goodbye = await plan(request('voice/task-plan', {
+      realtime: true, transcript: "I'm done for now", last: { title, durationMin, scheduledAt },
+    }));
+    expect(goodbye.status).toBe(200);
+    expect(await goodbye.json()).toEqual({ action: 'finish' });
+    expect(await prisma.task.findFirst({ where: { userId: user.id } })).toMatchObject({
+      title: expectedTitle, startAt: new Date(expectedAt),
+    });
     expect(await prisma.task.count({ where: { userId: user.id } })).toBe(1);
   } finally {
     vi.useRealTimers();
