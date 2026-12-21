@@ -5,6 +5,7 @@ import SwiftUI
 struct AskAILandingView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .headline) private var voiceTitleSize: CGFloat = 17 * 1.2
     @Binding var prompt: String
     let busy: Bool
     let sendEnabled: Bool
@@ -56,9 +57,12 @@ struct AskAILandingView: View {
                                 .background(NexdoTheme.gradient, in: Circle()).shadow(color: .nexdoIndigo.opacity(0.3), radius: 8)
                             waveform
                         }
-                        Text("Ask by Voice").font(.headline)
-                        Text("Tap to start a voice conversation").font(.caption).foregroundStyle(Color.nexdoSecondary)
-                    }.frame(maxWidth: .infinity, minHeight: 160).contentShape(Rectangle())
+                        Text("Ask by Voice").font(.system(size: voiceTitleSize, weight: .semibold))
+                        Text("Tap mic to start a voice conversation").font(.caption).foregroundStyle(Color.nexdoSecondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 160).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(busy).accessibilityIdentifier("ask-voice")
                 HStack(spacing: 8) {
                     Button { typing = true } label: {
