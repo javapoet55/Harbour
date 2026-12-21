@@ -45,6 +45,7 @@ const instructions = [
   'Create for a clear task, including short titles like Costco milk. Preserve the store, product, amount and names in the title.',
   'Correct only when explicitly revising the last task. Return its complete revised title and duration. Never select other tasks.',
   'Use pending only for an answer to a clarification. For ambiguous, incomplete, multiple, unrelated or past requests, clarify with one short question.',
+  'If a clock hour is ambiguous, ask AM or PM. Keep the task and date when resolving a short answer. Never assume AM or PM.',
   'A request to call or email someone is a task, never an instruction to send anything. Finish for explicit stop or goodbye.',
   'Default durationMin 30. Use the provided local clock, resolve relative dates and respect AM/PM and daylight saving.',
   'Return a future ISO8601 timestamp with seconds and UTC offset. Use null for no specified schedule or an unchanged time on correction.',
@@ -86,7 +87,7 @@ async function plan(req: Request) {
     let stage = 'clock';
     try {
       const input = JSON.stringify({ clock: voiceClock(user.timeZone, now), transcript, pending, last });
-      const direct = parsed.data.realtime && !pending && !last ? explicitTask(transcript, user.timeZone, now) : undefined;
+      const direct = parsed.data.realtime ? explicitTask(transcript, user.timeZone, now, pending) : undefined;
       const signal = AbortSignal.any([req.signal, AbortSignal.timeout(25000)]);
       let raw: unknown = direct;
       if (!direct) {
@@ -118,8 +119,11 @@ async function plan(req: Request) {
         return Response.json({ action: 'clarify', question: 'What future day and time should I use?' }, { headers });
       }
       return Response.json(result, { headers });
-    } catch {
-      log('warn', 'voice.plan.failed', { stage });
+    } catch (error) {
+      // Never log provider payloads, transcripts or validation values.
+      const reason = error instanceof z.ZodError ? 'invalid_shape'
+        : error instanceof SyntaxError ? 'invalid_json' : 'unavailable';
+      log('warn', 'voice.plan.failed', { stage, reason });
       return Response.json({ error: 'Task planning is temporarily unavailable. Nothing was saved. Please try again.' }, { status: 502, headers });
     }
   } catch (error) {

@@ -95,6 +95,9 @@ export async function realtimeDraft(session: Session, text: string, instructions
   // Reasoning metadata is not a tool call. Keep enforcing exactly one
   // authorized draft and reject extra actions, messages and refusals.
   const items = output.filter(item => !z.object({ type: z.literal('reasoning') }).safeParse(item).success);
+  // A completed turn containing only reasoning produced no draft. The
+  // structured planner can try once without retrying a refusal or a tool.
+  if (items.length === 0) throw new RealtimeUnavailable('No draft returned');
   const [call] = z.tuple([z.object({
     type: z.literal('function_call'), name: z.literal('draft_task'), arguments: z.string(),
     status: z.literal('completed').optional(),
