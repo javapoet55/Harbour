@@ -49,4 +49,20 @@ import Testing
     #expect(TaskPCMConverter.dictationBuffer(Data([0])) == nil)
     #expect(TaskPCMConverter.dictationBuffer(Data(count: 40 * 48000 + 2)) == nil)
 }
+
+@Test func taskDictationEndsOnceAfterSpeechEvenWithoutLiveWords() {
+    let quiet = [Int16](repeating: 1, count: 2400).withUnsafeBytes { Data($0) }
+    let voiced = [Int16](repeating: 4800, count: 2400).withUnsafeBytes { Data($0) }
+    var signal = TaskVoiceSignal()
+    #expect(signal.consumePCM(quiet) == .ready)
+    _ = signal.consumePCM(voiced)
+    for _ in 0..<12 { #expect(signal.consumePCM(quiet) != .pause) }
+    for _ in 0..<5 { _ = signal.consumePCM(voiced) }
+    for _ in 0..<6 { #expect(signal.consumePCM(quiet) != .pause) }
+    for _ in 0..<4 { #expect(signal.consumePCM(voiced) != .pause) }
+    let events = (0..<20).map { _ in signal.consumePCM(quiet) }
+    #expect(events.filter { $0 == .pause }.count == 1)
+    #expect(events.prefix(8).allSatisfy { $0 != .pause })
+    #expect(events.prefix(10).contains(.pause))
+}
 #endif
