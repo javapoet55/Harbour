@@ -12,18 +12,29 @@ vi.mock('@/server/calendar-sync', () => ({ pushTaskToExternal: vi.fn() }));
 vi.mock('@/server/replanner', () => ({ generateReplanProposal: vi.fn() }));
 vi.mock('@/server/voice/task-realtime', () => ({ realtimeDraft: vi.fn(() => { throw Error('Unexpected provider request'); }) }));
 
-it('plans and saves the iPhone transcript once in Pacific time, even on replay', async () => {
+it.each([
+  ['Buy milk tomorrow at 11 AM', '', 'Buy milk', '2026-12-21T19:00:00.000Z'],
+  ['Buy groceries tomorrow at six', 'PM', 'Buy groceries', '2026-12-22T02:00:00.000Z'],
+  ['Buy groceries tomorrow at six', '6 a.m.', 'Buy groceries', '2026-12-21T14:00:00.000Z'],
+  ['Buy groceries tomorrow at six PM', '', 'Buy groceries', '2026-12-22T02:00:00.000Z'],
+])('saves %s %s once in Pacific time, even on replay', async (transcript, answer, expectedTitle, expectedAt) => {
   const user = await prisma.user.create({ data: { name: 'Voice QA', email: randomUUID() + '@example.test',
     passwordHash: 'unused', timeZone: 'America/Los_Angeles' } });
   auth.requireUser.mockResolvedValue(user);
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-12-21T05:24:00Z'));
+  vi.setSystemTime(new Date('2026-12-21T07:41:59Z'));
   try {
     const request = (path: string, body: object) => new Request('https://example.test/api/' + path, {
       method: 'POST', body: JSON.stringify({ consent: true, ...body }),
     });
-    const res = await plan(request('voice/task-plan', { realtime: true, transcript: 'Buy milk tomorrow at 11 AM' }));
+    let res = await plan(request('voice/task-plan', { realtime: true, transcript }));
+    if (answer) {
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ action: 'clarify', question: 'Did you mean 6 AM or 6 PM?' });
+      expect(await prisma.task.count({ where: { userId: user.id } })).toBe(0);
+      res = await plan(request('voice/task-plan', { realtime: true, pending: transcript, transcript: answer }));
+    }
     expect(res.status).toBe(200);
     const { title, durationMin, scheduledAt } = await res.json();
     expect(await prisma.task.count({ where: { userId: user.id } })).toBe(0);
@@ -32,7 +43,7 @@ it('plans and saves the iPhone transcript once in Pacific time, even on replay',
     const created = await save(request('realtime/tool', payload));
     expect(created.status).toBe(200);
     expect(await created.json()).toMatchObject({ success: true, task: {
-      title: 'Buy milk', durationMin: 30, startAt: '2026-12-21T19:00:00.000Z', dueAt: '2026-12-21T19:00:00.000Z',
+      title: expectedTitle, durationMin: 30, startAt: expectedAt, dueAt: expectedAt,
     } });
     const replay = await save(request('realtime/tool', payload));
     expect(replay.status).toBe(200);

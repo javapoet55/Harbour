@@ -186,3 +186,33 @@ it('expires greetings after 24 hours and never caches a line for a different nam
   await speak();
   expect(mock.connect).toHaveBeenCalledTimes(4);
 });
+
+it('recovers an empty completed turn but never retries a refusal or a malformed draft', async () => {
+  const responses = vi.fn().mockResolvedValueOnce(Response.json({ status: 'completed', output: [
+    { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(task) }] },
+  ] }));
+  vi.stubGlobal('fetch', responses);
+  mock.events = [done([{ type: 'reasoning' }])];
+  expect(await (await draft()).json()).toEqual(task);
+  for (const output of [[{ type: 'message', content: [{ type: 'refusal' }] }], [{ ...call, arguments: 'bad' }]]) {
+    mock.events = [done(output)];
+    expect((await draft()).status).toBe(502);
+  }
+  expect(responses).toHaveBeenCalledOnce();
+});
+
+it('handles a second independent spoken task and its clarification without losing the prior task', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-21T07:41:59Z'));
+  const last = { title: 'Call Maya', durationMin: 30 };
+  const pending = 'Buy groceries tomorrow at six';
+  expect(await (await draft({ transcript: pending, last })).json()).toMatchObject({ action: 'clarify' });
+  expect(await (await draft({ pending, last, transcript: 'six PM' })).json()).toMatchObject({
+    action: 'create', title: 'Buy groceries', scheduledAt: '2026-12-22T02:00:00.000Z',
+  });
+  expect(mock.connect).not.toHaveBeenCalled();
+  mock.events = [done([{ ...call, arguments: JSON.stringify({ ...task, action: 'correct' }) }])];
+  expect(await (await draft({ last, transcript: 'Actually make that tomorrow at six PM' })).json())
+    .toMatchObject({ action: 'correct' });
+  expect(mock.connect).toHaveBeenCalledOnce();
+});
