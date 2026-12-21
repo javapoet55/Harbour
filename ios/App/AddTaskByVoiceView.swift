@@ -136,13 +136,13 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : "Say one task, then pause. You can add another or change the last one after my reply.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : "Wait for “Listening…”, then say one task at a time. You can change it after my reply.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
                         if taskMode && !needsConsent {
                             Text("Replies use an AI-generated OpenAI voice.").font(.footnote).foregroundStyle(Color.nexdoSecondary)
                         }
-                        Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && phase == .toolExecution ? "Looking up food information…" : taskMode ? spoken.status : voice.status).font(.title2.bold()).foregroundStyle(Color.nexdoIndigo)
+                        Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && phase == .toolExecution ? "Looking up food information…" : taskMode ? spoken.status : voice.status).font(.title2.bold()).foregroundStyle(taskMode ? Color.primary : Color.nexdoIndigo)
                             .accessibilityAddTraits(.updatesFrequently)
                         if let error = startupError ?? voiceError { Text(error).foregroundStyle(.red).multilineTextAlignment(.center) }
                         if microphoneDenied || spoken.needsSettings {
@@ -350,7 +350,7 @@ private struct VoiceConversationView: View {
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
-                 : taskMode ? "Your iPhone transcribes your voice. OpenAI uses the text and last task in this session to understand you and speak back. Clear tasks save automatically. No calls or emails are sent."
+                 : taskMode ? "Your iPhone transcribes your voice. OpenAI uses your first name for the greeting and the transcript and last task in this session for replies. Clear tasks save automatically. No calls or emails are sent."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
                 .font(.subheadline)
                 .foregroundStyle(Color.nexdoSecondary)

@@ -1,3 +1,4 @@
+import { bytesPerSecond, pcmWave } from './voice/pcm';
 import { createHash } from 'node:crypto';
 import { topics } from '@/lib/listen-discovery';
 import type { acquireRecording } from './listen-shared';
@@ -10,8 +11,6 @@ import type { DiscoveryItem } from '@/lib/listen-discovery';
 import type { Lens } from '@/lib/radio-plan';
 
 export const MAX_STORIES = 5;
-const rate = 24000,
-  bytesPerSecond = rate * 2;
 export const MAX_SECONDS = 600 / MAX_STORIES;
 
 // 24 kHz signed little-endian mono PCM. Enforce the cap on decoded samples, including pauses.
@@ -20,20 +19,7 @@ export function makeClip(turns: Uint8Array[]) {
   const silence = Buffer.alloc(9600);
   const pcm = Buffer.concat(turns.flatMap((t, i) => (i ? [silence, t] : [t])));
   const size = Math.min(pcm.length, MAX_SECONDS * bytesPerSecond);
-  const wav = Buffer.alloc(44 + size);
-  wav.write('RIFF');
-  wav.writeUInt32LE(36 + size, 4);
-  wav.write('WAVEfmt ', 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(rate, 24);
-  wav.writeUInt32LE(bytesPerSecond, 28);
-  wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34);
-  wav.write('data', 36);
-  wav.writeUInt32LE(size, 40);
-  pcm.copy(wav, 44, 0, size);
+  const wav = pcmWave(pcm, size);
   if (size < pcm.length)
     for (let i = 1; i <= 2400; i++) {
       const at = wav.length - 2 * i;

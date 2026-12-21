@@ -61,7 +61,13 @@ export function allowedModelRequest(path: string, body: RequestInit['body']): bo
   }
 }
 
-// No local transcription or vision screening is available. Never mint a
+// Only server-built, text-only turns may open a Realtime socket.
+export function allowedRealtimeText(input: string, instructions: string) {
+  return typeof input === 'string' && !!input.trim() && input.length <= 8000 &&
+    !opaque(input) && !blockedInput([input, instructions]);
+}
+
+// No server-side transcription or vision screening is available. Never mint a
 // provider credential that would let a client bypass the server.
 export const allowUnscreenedMedia = false;
 export function mediaRefusal() {

@@ -24,6 +24,7 @@ final class SpokenTaskSession: ObservableObject {
     private var engine: AVAudioEngine?
     private var silence: Task<Void, Never>?
     private var work: Task<Void, Never>?
+    private var welcome = SpokenTaskWelcome()
     private var pending: String?
     private var proposed: SpokenTaskPlan.Mutation?
     private var onFinish: (() -> Void)?
@@ -71,7 +72,12 @@ final class SpokenTaskSession: ObservableObject {
             return
         }
         self.recognizer = recognizer
-        listen()
+        guard let greeting = welcome.take(profileName: model.profile?.name ?? "") else {
+            listen()
+            return
+        }
+        // Use the same playback barrier as confirmations. Never transcribe our own greeting.
+        work = Task { await speak(greeting, token: token) }
     }
 
     private nonisolated static func authorizeSpeech() async -> Bool {
@@ -142,9 +148,10 @@ final class SpokenTaskSession: ObservableObject {
                 guard let self, self.valid(token), self.capturing else { return }
                 if failed { self.fail("I couldn’t hear a complete task. Please try again."); return }
                 if !text.isEmpty && self.transcript != text {
+                    self.reply = ""
                     self.transcript = text
                     self.phase = .userSpeaking
-                    self.waitForPause(token, seconds: 2)
+                    self.waitForPause(token, seconds: 1.25)
                 }
                 if final { self.submit() }
             }
@@ -280,7 +287,7 @@ final class SpokenTaskSession: ObservableObject {
         guard model.profile?.preference?.voiceEnabled != false else { listen(); return }
         phase = .assistantSpeaking
         do {
-            let audio = try await model.speechAudio(for: message)
+            let audio = try await model.spokenTaskAudio(for: message)
             guard valid(token) else { return }
             playback.play(audio) { [weak self] success in
                 guard let self, self.valid(token) else { return }

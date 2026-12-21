@@ -28,3 +28,16 @@ import Testing
         #expect(throws: VoiceTaskValidationError.self) { try plan.mutation(lastID: nil) }
     }
 }
+
+@Test func spokenTaskGreetingUsesOnlyFirstNameOncePerPresentation() throws {
+    for (name, first) in [("  John  Smith ", "John"), ("Anne-Marie Li", "Anne-Marie"), ("José Reyes", "José"),
+                          ("李 明", "李"), ("", "there"), ("someone@example.org", "there"), ("123", "there")] {
+        var welcome = SpokenTaskWelcome()
+        let greeting = welcome.take(profileName: name)
+        let line = try #require(greeting)
+        #expect(line.hasPrefix("Hi \(first)! What task can I create for you?"))
+        #expect(line.contains("date and time"))
+        let retry = welcome.take(profileName: name)
+        #expect(retry == nil)
+    }
+}
