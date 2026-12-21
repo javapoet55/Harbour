@@ -7,7 +7,7 @@ import { voiceAllowanceResponse } from '@/server/voice/usage';
 
 const mock = vi.hoisted(() => ({
   connect: vi.fn(), send: vi.fn(), close: vi.fn(), events: [] as object[],
-  user: { id: 'owner', timeZone: 'America/Los_Angeles', preference: { voiceEnabled: true } },
+  user: { id: 'owner', name: 'John Smith', timeZone: 'America/Los_Angeles', preference: { voiceEnabled: true } },
 }));
 vi.mock('ws', async () => {
   const { EventEmitter } = await import('node:events');
@@ -45,9 +45,11 @@ const call = { type: 'function_call', name: 'draft_task', arguments: JSON.string
 beforeEach(() => {
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
   mock.events = [];
+  mock.user.id = crypto.randomUUID();
+  mock.user.name = 'John Smith';
   mock.user.preference.voiceEnabled = true;
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 it('uses the Realtime voice on the server and plays only complete 24 kHz audio', async () => {
   mock.events = [delta, delta, done([message])];
@@ -65,7 +67,7 @@ it('uses the Realtime voice on the server and plays only complete 24 kHz audio',
     audio: { output: { voice: 'marin', format: { type: 'audio/pcm', rate: 24000 } } },
     input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: JSON.stringify({ line }) }] }],
   }) });
-  expect(recordVoiceTokens).toHaveBeenCalledWith('owner', expect.objectContaining({ totalTokens: 28, breakdown: expect.objectContaining({ audioOutput: 18 }) }));
+  expect(recordVoiceTokens).toHaveBeenCalledWith(mock.user.id, expect.objectContaining({ totalTokens: 28, breakdown: expect.objectContaining({ audioOutput: 18 }) }));
   expect(mock.close).toHaveBeenCalledOnce();
 });
 
@@ -93,7 +95,10 @@ it('discards partial, interrupted, restricted and canceled replies without repea
   expect(mock.close).toHaveBeenCalledTimes(4);
   expect((await reply(request({ text: line }, AbortSignal.abort()))).status).toBe(502);
   expect(mock.connect).toHaveBeenCalledTimes(4);
-  expect(refundAiQuota).toHaveBeenCalledTimes(5);
+  expect(refundAiQuota).not.toHaveBeenCalled();
+  mock.events = [delta, done([message])];
+  expect((await speak()).status).toBe(200);
+  expect(mock.connect).toHaveBeenCalledTimes(5);
 });
 
 it('forces a draft only and validates the same task schema, timezone, and correction scope', async () => {
@@ -109,4 +114,49 @@ it('forces a draft only and validates the same task schema, timezone, and correc
     mock.events = [done(output)];
     expect((await draft()).status).toBe(502);
   }
+});
+
+it('allows more than ten task replies without debiting the daily speech quota or caching task text', async () => {
+  mock.events = [delta, done([message])];
+  for (let i = 0; i < 12; i++) expect((await speak({ text: 'Added milk.' })).status).toBe(200);
+  expect(mock.connect).toHaveBeenCalledTimes(12);
+  expect(voiceAllowanceResponse).toHaveBeenCalledTimes(12);
+  expect(takeAiQuota).not.toHaveBeenCalled();
+});
+
+it('reuses a complete welcome for the same account only and rechecks limits and permissions on hits', async () => {
+  mock.events = [delta, done([message])];
+  const first = await (await speak()).arrayBuffer();
+  expect(await (await speak()).arrayBuffer()).toEqual(first);
+  expect(mock.connect).toHaveBeenCalledOnce();
+  expect(recordVoiceTokens).toHaveBeenCalledOnce();
+  expect(voiceAllowanceResponse).toHaveBeenCalledTimes(2);
+  vi.mocked(voiceAllowanceResponse).mockResolvedValueOnce(Response.json({ code: 'VOICE_MONTHLY_LIMIT_REACHED' }, { status: 429 }));
+  const limited = await speak();
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toEqual({ code: 'VOICE_MONTHLY_LIMIT_REACHED' });
+  expect((await speak({ consent: false })).status).toBe(400);
+  mock.user.preference.voiceEnabled = false;
+  expect((await speak()).status).toBe(403);
+  expect(mock.connect).toHaveBeenCalledOnce();
+  mock.user.preference.voiceEnabled = true;
+  mock.user.id = crypto.randomUUID();
+  expect((await speak()).status).toBe(200);
+  expect(mock.connect).toHaveBeenCalledTimes(2);
+  mock.user.name = 'Jane Smith';
+  expect((await speak({ text: line.replace('John', 'Jane') })).status).toBe(200);
+  expect(mock.connect).toHaveBeenCalledTimes(3);
+  expect(takeAiQuota).not.toHaveBeenCalled();
+});
+
+it('expires greetings after 24 hours and never caches a line for a different name', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  mock.events = [delta, done([message])];
+  for (let i = 0; i < 2; i++) await speak({ text: line.replace('John', 'Someone') });
+  await speak();
+  await speak();
+  expect(mock.connect).toHaveBeenCalledTimes(3);
+  vi.setSystemTime(Date.now() + 86400000);
+  await speak();
+  expect(mock.connect).toHaveBeenCalledTimes(4);
 });

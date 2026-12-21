@@ -1,13 +1,15 @@
 # Add by Voice on iPhone
 
-Build 35 uses a turn-based flow for Tasks and the task editor, including folder creation shortcuts. The iPhone must support on-device speech recognition for the current locale. The user grants AI and voice consent, microphone access and Speech Recognition access. The microphone stops when the user leaves, mutes or backgrounds the app.
+Build 36 uses a turn-based flow for Tasks and the task editor, including folder creation shortcuts. The iPhone must support on-device speech recognition for the current locale. The user grants AI and voice consent, microphone access and Speech Recognition access. The microphone stops when the user leaves, mutes or backgrounds the app.
 
 When Tasks opens Add by Voice, the app greets the user by first name once per presentation and asks for the task, due date and time. It uses “Hi there” if no usable name is available. The app listens only after playback finishes. With spoken replies disabled, the greeting appears as text. Ask AI and Calendar do not use this greeting.
 
 1. Speak a task, pause for 1.25 seconds or tap **Send now**. The raw audio stays on the phone.
-2. The authenticated **/api/voice/task-plan** route screens the transcript, clarification and last task context before requesting a single draft_task function call over a server-side OpenAI Realtime WebSocket. Earlier clients retain the Responses protocol. It checks the monthly voice allowance and charges each plan to the daily voice quota.
+2. The authenticated **/api/voice/task-plan** route screens the transcript, clarification and last task context before requesting a single draft_task function call over a server-side OpenAI Realtime WebSocket. Earlier clients retain the Responses protocol. It checks the monthly voice allowance and charges each plan to the daily voice task request quota.
 3. The client only allows creation and correction of the last task in this session. The existing **/api/realtime/tool** route checks ownership, conflicts and folder assignment. A schedule override requires tapping **Save anyway**.
-4. The authenticated **/api/voice/task-reply** route uses GPT-Realtime-2.1 and Marin for the greeting, clarification or confirmed result when spoken replies are enabled. Each request uses an isolated turn. The server assembles the complete PCM response as a WAV file and screens its transcript before playback. The microphone reopens after playback. Audio failure leaves the result visible and does not repeat the save.
+4. The authenticated **/api/voice/task-reply** route uses GPT-Realtime-2.1 and Marin for the greeting, clarification or confirmed result when spoken replies are enabled. The server checks the 100-minute monthly allowance on every request, including cache hits. Task replies do not consume the daily spoken-reply quota. Each server process caches up to 64 personalized greetings for up to 24 hours, keyed by account and exact greeting. It never caches task content. Each new generation uses an isolated turn. The server assembles the complete PCM response as a WAV file and screens its transcript before playback. The microphone reopens after playback. Audio failure leaves the result visible and does not repeat the save.
+
+A 429 from either voice route ends capture and shows the server’s limit and reset message. Already saved tasks stay visible.
 
 ## Device regression check
 
@@ -15,7 +17,7 @@ Use a Develop test account. Check the first-name welcome, date and time prompt, 
 
 ## Legacy realtime transport
 
-The description below documents the older transport. The server refuses unscreened live sessions. This transport is separate from Build 35 task dictation.
+The description below documents the older transport. The server refuses unscreened live sessions. This transport is separate from Build 36 task dictation.
 
 The older client started one WebRTC Realtime session after consent and microphone permission. `gpt-realtime-2.1` handles conversation, tools and spoken replies (Marin); `gpt-live-transcribe` supplies the displayed input text.
 

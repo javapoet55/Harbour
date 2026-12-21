@@ -242,6 +242,25 @@ struct TaskRefreshChecks {
         expect(account.tasks.count == 1 && TaskThumbnail.resolve(account.tasks[0].title) == .item("🥛"), "Missing milk task")
         let data = try await account.spokenTaskAudio(for: "Added Costco milk.")
         expect(data == Data("fixture".utf8) && MockProtocol.state.count("/api/realtime/tool") == 1, "Expected one save and audio")
+        MockProtocol.state.configure { request in
+            if request.url?.path == "/api/voice/task-reply" {
+                return Reply(status: 429, body: #"{"error":"Monthly minutes used","code":"VOICE_MONTHLY_LIMIT_REACHED"}"#)
+            }
+            return Reply(status: 429, body: #"{"error":"Daily task requests used","code":"AI_DAILY_LIMIT_REACHED"}"#)
+        }
+        do {
+            _ = try await account.spokenTaskAudio(for: "Hello")
+            preconditionFailure("Expected a monthly voice limit")
+        } catch {
+            expect((error as? APIError)?.taskVoiceLimitMessage == "Monthly minutes used", "Lost audio limit")
+        }
+        do {
+            _ = try await account.spokenTaskPlan("Costco milk", pending: nil, last: nil)
+            preconditionFailure("Expected a daily planning limit")
+        } catch {
+            expect((error as? APIError)?.taskVoiceLimitMessage == "Daily task requests used", "Lost plan limit")
+        }
+        print("PASS: spoken task plan and audio requests preserve 429 explanations")
         await account.reset()
         print("PASS: screened voice, task creation, thumbnail and audio response")
     }

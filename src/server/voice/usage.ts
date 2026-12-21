@@ -44,7 +44,7 @@ export async function voiceAllowanceResponse(userId: string, timeZone: string, n
   const usage = await currentVoiceUsage(userId, timeZone, now);
   if (usage.remainingSeconds > 0) return null;
   return Response.json({
-    error: 'You have used your 100 minutes of voice this month. Voice will be available again next month. You can still type your requests.',
+    error: `You’ve used all ${usage.limitMinutes} voice minutes this month. Voice resets on the first of next month. You can still type your requests.`,
     code: 'VOICE_MONTHLY_LIMIT_REACHED',
     ...usage,
   }, { status: 429, headers: { 'Cache-Control': 'private, no-store' } });

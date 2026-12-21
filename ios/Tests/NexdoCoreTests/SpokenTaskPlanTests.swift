@@ -2,6 +2,15 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func spokenTaskLimitsPreserveServerExplanationsAndSeparatePlaybackFailures() {
+    let message = "You’ve used all 100 voice minutes this month."
+    #expect(APIError.server(429, message).taskVoiceLimitMessage == message)
+    #expect(APIError.response(429).taskVoiceLimitMessage?.contains("temporarily limited") == true)
+    #expect(APIError.server(429, " ").taskVoiceLimitMessage == APIError.response(429).taskVoiceLimitMessage)
+    #expect(APIError.server(502, "Unavailable").taskVoiceLimitMessage == nil)
+    #expect(APIError.invalidResponse.taskVoiceLimitMessage == nil)
+}
+
 @Test func spokenCreationKeepsStoreAndNeverAcceptsAnIDOrConflictOverride() throws {
     let json = #"{"action":"create","title":"Costco milk","durationMin":30,"taskId":"other","allowScheduleConflict":true}"#
     let plan = try JSONDecoder().decode(SpokenTaskPlan.self, from: Data(json.utf8))
