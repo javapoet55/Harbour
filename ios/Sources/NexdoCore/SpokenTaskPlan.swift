@@ -1,5 +1,18 @@
 import Foundation
 
+extension APIError {
+    var taskVoiceLimitMessage: String? {
+        switch self {
+        case .server(429, let message) where !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            return message
+        case .server(429, _), .response(429):
+            return "Voice requests are temporarily limited. Please try again later or add your task manually."
+        default:
+            return nil
+        }
+    }
+}
+
 /// One welcome per presentation, including microphone retries and resumes.
 struct SpokenTaskWelcome {
     private var greeted = false

@@ -10,6 +10,7 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var reply = ""
     @Published private(set) var error: String?
+    @Published private(set) var limitReached = false
     @Published private(set) var needsSettings = false
     @Published private(set) var tasks: [NexdoTask] = []
     @Published private(set) var conflict: String?
@@ -31,6 +32,7 @@ final class SpokenTaskSession: ObservableObject {
 
     var capturing: Bool { phase == .listening || phase == .userSpeaking }
     var status: String {
+        if limitReached { return "Voice limit reached" }
         if conflict != nil { return "Schedule conflict" }
         switch phase {
         case .connecting: return "Preparing microphone…"
@@ -44,7 +46,7 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     func start(model: AppModel, executor: VoiceToolExecutor, onFinish: @escaping () -> Void) async {
-        guard phase == .idle, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
+        guard phase == .idle, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
         self.model = model
         self.owner = owner
         self.executor = executor
@@ -117,6 +119,15 @@ final class SpokenTaskSession: ObservableObject {
     private func fail(_ message: String) {
         stop()
         error = message
+    }
+
+    private func stopIfLimited(_ failure: Error) -> Bool {
+        guard let message = (failure as? APIError)?.taskVoiceLimitMessage else { return false }
+        limitReached = true
+        // Saved tasks remain visible in the session list even if confirmation audio was denied.
+        reply = ""
+        fail(message)
+        return true
     }
 
     private func listen() {
@@ -228,7 +239,7 @@ final class SpokenTaskSession: ObservableObject {
                     await save(mutation, token: token)
                 }
             } catch {
-                if valid(token) { fail(error.localizedDescription) }
+                if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
             }
         }
     }
@@ -295,7 +306,7 @@ final class SpokenTaskSession: ObservableObject {
                 self.listen()
             }
         } catch {
-            guard valid(token) else { return }
+            guard valid(token), !stopIfLimited(error) else { return }
             self.error = "OpenAI audio is unavailable. Your reply is shown below."
             listen()
         }

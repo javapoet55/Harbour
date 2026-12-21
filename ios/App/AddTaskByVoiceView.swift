@@ -136,7 +136,7 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : "Wait for “Listening…”, then say one task at a time. You can change it after my reply.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Wait for “Listening…”, then say one task at a time. You can change it after my reply.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
                         if taskMode && !needsConsent {
@@ -169,7 +169,7 @@ private struct VoiceConversationView: View {
                         } else if !taskMode && phase == .paused {
                             Button("Resume") { Task { await voice.resumeAfterAudioInterruption() } }
                                 .voicePrimary()
-                        } else if (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering {
+                        } else if (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering && !spoken.limitReached {
                             Button("Try again") {
                                 if phase == .idle { startupRequest = UUID() }
                                 else { beginAutomaticRecovery(resetAttempts: true) }
@@ -194,7 +194,7 @@ private struct VoiceConversationView: View {
                                     }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                                 }
                             }
-                        } else if transcript.isEmpty {
+                        } else if transcript.isEmpty && !spoken.limitReached {
                             VStack(spacing: 12) {
                                 Text("Try saying something like:").foregroundStyle(Color.nexdoSecondary)
                                 Text(foodContext != nil ? "“Which item has more protein?”" : calendarOnly ? "“Dentist appointment tomorrow at 11 AM for 30 minutes”" : askMode ? "“What birthdays are coming up?”" : "“Call Damien tomorrow at 11 AM”")
