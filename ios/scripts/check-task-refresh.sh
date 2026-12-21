@@ -17,8 +17,12 @@ s=(root/'ios/App/AskNexdoView.swift').read_text()
 (out/'Shopping.swift').write_text('import Foundation\n'+s[s.index('struct ShoppingRecommendationContext:'):s.index('struct AskNexdoView:')])
 (out/'Stub.swift').write_text("""import Foundation
 @MainActor final class VoicePlayback {
-    func play(_ data: Data, onComplete: ((Bool) -> Void)? = nil) { onComplete?(!data.isEmpty) }
-    func stop() {}
+    static var heldFarewell: ((Bool) -> Void)?
+    func play(_ data: Data, onComplete: ((Bool) -> Void)? = nil) {
+        if data == Data("hold-farewell".utf8) { Self.heldFarewell = onComplete }
+        else { onComplete?(!data.isEmpty) }
+    }
+    func stop() { Self.heldFarewell = nil }
 }
 struct ExecuteEmailSnapshot: Decodable, Sendable {}
 enum PomodoroStore { static func cancelAlerts(owner: String) async {} }
