@@ -2,13 +2,15 @@ import AVFoundation
 import Speech
 import OSLog
 
-/// Keep a bounded turn in memory. The tap only converts samples. All audio
-/// session, recognition and buffer ownership changes run on the serial queue.
+/// Stream bounded microphone frames into local speech recognition. Audio
+/// session, request lifecycle and buffer ownership stay on the serial queue.
 final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.nexdo.task.dictation", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private var captureID = UUID()
-    private var samples = Data()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var byteCount = 0
+    private var preferPhone = true
     private var active = false
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
@@ -25,7 +27,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         }
     }
 
-    func begin(_ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
+    func begin(preferPhone: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
         let send: @Sendable (TaskSpeechEvent) -> Void = { event in
             DispatchQueue.main.async { receive(event) }
         }
@@ -36,21 +38,31 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
                 send(.failed("On-device dictation is unavailable. Check your iPhone’s Dictation language and try again."))
                 return
             }
+            self.preferPhone = preferPhone
             self.recognizer = recognizer
             self.send = send
             startCapture()
         }
     }
 
+    private func activateMicrophone() throws {
+        let session = AVAudioSession.sharedInstance()
+        // Do not let a paired car or headset silently take over phone dictation.
+        // The OpenAI reply has a separate playback session.
+        try session.setCategory(.record, mode: .measurement,
+                                options: preferPhone ? [] : [.allowBluetoothHFP])
+        try session.setActive(true)
+        active = true
+        let inputs = session.availableInputs ?? []
+        let preferred = preferPhone ? inputs.first { $0.portType == .builtInMic }
+                                    : inputs.first { $0.portType == .bluetoothHFP }
+        try session.setPreferredInput(preferred)
+    }
+
     private func startCapture() {
         let session = AVAudioSession.sharedInstance()
         do {
-            // The greeting player has released the session. No speaker or
-            // duplex processing is needed while we're recording a turn.
-            try session.setCategory(.record, mode: .measurement,
-                                    options: [.allowBluetoothHFP])
-            try session.setActive(true)
-            active = true
+            try activateMicrophone()
             guard !AVAudioApplication.shared.isInputMuted else {
                 fail("The microphone is muted. Unmute it and tap Try again.")
                 return
@@ -93,7 +105,9 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             return
         }
         do {
+            try activateMicrophone()
             let session = AVCaptureSession()
+            session.automaticallyConfiguresApplicationAudioSession = false
             let input = try AVCaptureDeviceInput(device: device)
             let output = AVCaptureAudioDataOutput()
             guard session.canAddInput(input) else { throw APIError.invalidResponse }
@@ -132,7 +146,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
 
     private func consume(_ data: Data) {
         guard !data.isEmpty else { return }
-        guard samples.count + data.count <= 40 * 48000 else {
+        guard byteCount + data.count <= 40 * 48000 else {
             fail("Recording timed out. Try a shorter task.")
             return
         }
@@ -145,44 +159,65 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         case .restart:
             Self.log.info("Task microphone returned zero samples. Restarting capture once.")
             stopRecording()
-            samples.removeAll()
+            byteCount = 0
             startAlternateCapture()
         case .silent:
             Self.log.info("Task microphone still silent after restart")
             fail("No sound was captured. Try again or use the keyboard microphone below.")
         case .ready, .speech, .none:
-            samples.append(data)
-            if event == .ready { send?(.ready) }
+            if event == .ready { startRecognition() }
+            guard let request else { return } // Ignore initial zero buffers.
+            guard let frame = TaskPCMConverter.dictationBuffer(data) else {
+                fail("Couldn’t read the microphone. Tap Try again.")
+                return
+            }
+            byteCount += data.count
+            request.append(frame)
             if event == .speech { send?(.activity) }
+        }
+    }
+
+    private func startRecognition() {
+        guard let send, let recognizer, request == nil else { return }
+        let port = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType
+        let label: String
+        switch port {
+        case .builtInMic: label = "iPhone mic"
+        case .bluetoothHFP, .bluetoothLE: label = "Bluetooth mic"
+        case .headsetMic: label = "Headset mic"
+        case .carAudio: label = "Car mic"
+        default: label = "Device mic"
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        self.request = request
+        Self.log.info("Starting live local transcription with \(label, privacy: .public)")
+        send(.ready(input: label))
+        recognition = recognizer.recognitionTask(with: request) { result, error in
+            if let result {
+                let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                send(.words(text, final: result.isFinal))
+            }
+            if let error, result?.isFinal != true {
+                let code = (error as NSError).code
+                Self.log.info("Recognition ended with code \(code, privacy: .public)")
+                if code == 1110 {
+                    send(.failed("No words recognized from the \(label). Try again or use keyboard dictation below."))
+                } else {
+                    send(.failed("Dictation stopped. Try again or use keyboard dictation below."))
+                }
+            }
         }
     }
 
     func endAudio() {
         queue.async { [self] in
-            guard let send, let recognizer, engine != nil || capture != nil else { return }
-            stopRecording()
-            guard let buffer = TaskPCMConverter.dictationBuffer(samples) else {
-                fail("I didn’t catch a task. Please try again.")
-                return
-            }
-            samples.removeAll()
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.requiresOnDeviceRecognition = true
-            request.shouldReportPartialResults = true
-            request.taskHint = .dictation
-            Self.log.info("Starting local task transcription")
-            recognition = recognizer.recognitionTask(with: request) { result, error in
-                if let result {
-                    let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                    send(.words(text, final: result.isFinal))
-                }
-                if let error, result?.isFinal != true {
-                    Self.log.debug("Recognition ended with code \((error as NSError).code, privacy: .public)")
-                    send(.failed("I heard audio but couldn’t recognize a task. Tap Try again."))
-                }
-            }
-            request.append(buffer)
+            guard let request else { return }
+            self.request = nil
             request.endAudio()
+            stopRecording()
         }
     }
 
@@ -215,6 +250,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         recognition = nil
         recognizer = nil
         send = nil
-        samples.removeAll()
+        request = nil
+        byteCount = 0
     }
 }

@@ -49,9 +49,11 @@ private final class SpeechFixture: TaskSpeechInput, @unchecked Sendable {
     private var flushes = 0
     var endCount: Int { lock.withLock { flushes } }
     func authorize() async -> Bool { true }
-    func begin(_ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
-        lock.withLock { callback = receive }
-        Task { @MainActor in receive(.ready) }
+    private var phone = false
+    var prefersPhone: Bool { lock.withLock { phone } }
+    func begin(preferPhone: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
+        lock.withLock { callback = receive; phone = preferPhone }
+        Task { @MainActor in receive(.ready(input: preferPhone ? "iPhone mic" : "Bluetooth mic")) }
     }
     @MainActor func emit(_ event: TaskSpeechEvent) { lock.withLock { callback }?(event) }
     func endAudio() { lock.withLock { flushes += 1 } }
@@ -224,7 +226,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -264,7 +266,33 @@ struct TaskRefreshChecks {
         await session.start(model: account, executor: SpeechExecutor(account)) { dismissed = true }
         try await wait { session.phase == .listening }
         expect(MockProtocol.state.count(audio) == 1, "Missing greeting")
+        expect(mic.prefersPhone && session.microphone == "iPhone mic", "Use phone by default")
         switch scenario {
+        case "noise":
+            mic.emit(.activity)
+            try await Task.sleep(for: .milliseconds(1450))
+            expect(session.capturing && mic.endCount == 0, "Noise alone should not end a turn")
+            mic.emit(.failed("No words recognized from the iPhone mic."))
+            expect(session.canUseKeyboard, "No-speech error must allow keyboard dictation")
+        case "emptyFinal":
+            mic.emit(.words("", final: true))
+            expect(session.canUseKeyboard, "Empty final must allow keyboard dictation")
+        case "switchInput":
+            session.switchMicrophone()
+            try await wait { session.phase == .listening }
+            expect(!mic.prefersPhone && session.microphone == "Bluetooth mic", "Switched microphone missing")
+            mic.emit(.words("Costco", final: false))
+            expect(session.transcript == "Costco" && mic.endCount == 0, "Live words must be visible before submission")
+            session.switchMicrophone()
+            expect(!mic.prefersPhone, "Do not discard an active transcript")
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { session.tasks.count == 1 }
+        case "keyboardDone":
+            mic.emit(.failed("No speech"))
+            session.submitKeyboard("Costco milk", closeAfterSave: true) { dismissed = true }
+            session.done()
+            try await wait { dismissed }
+            expect(session.tasks.count == 1, "Done must save a dictated draft once")
         case "cancel":
             mic.emit(.words("Costco", final: false))
             session.stop()
@@ -301,6 +329,7 @@ struct TaskRefreshChecks {
             expect(!dismissed && session.phase == .idle, "Expected a visible retry")
         case "pause":
             mic.emit(.activity)
+            mic.emit(.words("Costco", final: false))
             try await wait { mic.endCount == 1 }
             mic.emit(.words("Costco milk", final: true))
             try await wait { session.phase == .listening && session.tasks.count == 1 }
@@ -325,7 +354,7 @@ struct TaskRefreshChecks {
             try await wait { dismissed || session.conflict != nil }
             if scenario == "conflict" { expect(!dismissed && session.conflict != nil, "Conflict must await approval") }
         }
-        let sends = scenario == "silent" || scenario == "cancel" ? 0 : 1
+        let sends = ["silent", "cancel", "noise", "emptyFinal"].contains(scenario) ? 0 : 1
         expect(MockProtocol.state.count(planning) == sends && MockProtocol.state.count(saving) == sends, "Missing or duplicate submission")
         expect(account.tasks.count == (scenario == "conflict" ? 0 : sends), "Unexpected save")
         session.stop()
