@@ -105,6 +105,7 @@ struct ListenCatalog: Decodable, Sendable {
   }
   struct Vote: Decodable, Sendable { let key, direction, publisher, category: String }
   let owner: String, feeds: [Feed], interests: [String], language: String
+  var interestSources: [ListenInterest]?
   var saved: [ListenStory], dailyMix: [ListenStory]?, radioProfile: ListenProfile?, votes: [Vote]?,
     trending: [String]?
   func picks(_ topic: String, _ filter: String) -> [ListenStory] {

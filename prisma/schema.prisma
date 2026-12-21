@@ -1238,6 +1238,7 @@ model ListenDiscoveryRun {
   @@index([createdAt])
 }
 model ListenDiscoveryPreference {
+  interestSources String?
   radioProfile String?
   userId String @id
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -1,5 +1,6 @@
 import { customTopic, publicLabels } from './custom-discovery';
-import { validInterest } from '@/lib/custom-interests';
+import { sourceRule } from './interest-sources';
+import { isCustom, validInterest } from '@/lib/custom-interests';
 import { topics } from '@/lib/listen-discovery';
 import { blockedInput } from '@/lib/prompt-policy';
 import { requestFor } from './discovery-request';
@@ -28,7 +29,16 @@ function scheduled(body: string, input: unknown) {
   const stamp = /^As of (\d{4}-\d\d-\d\d \d\d:\d\d) UTC,/.exec(input)?.[1];
   if(!stamp)return false;
   if(topics.some(t => body === JSON.stringify(requestFor(t, stamp))))return true;
-  // Reconstruct only fixed public templates, never free-form user input.
+  // A private query is never exempt from screening. Validate the structured
+  // fields and regenerate the entire request, including limits and domain filters.
+  const marker = '\nInterest: ';
+  if (input.includes(marker)) {
+    const raw = JSON.parse(input.slice(input.lastIndexOf(marker) + marker.length));
+    if (!raw || typeof raw.id !== 'string' || !isCustom(raw.id) || !validInterest(raw.id) ||
+        blockedInput(raw) || opaque(raw)) return false;
+    const filters = raw.urls?.length || raw.keywords?.length ? sourceRule.parse(raw) : undefined;
+    return body === JSON.stringify(requestFor(customTopic('check', raw.id, filters), stamp));
+  }
   return publicLabels.some(label=>input.includes(JSON.stringify(label)) && validInterest('custom:'+label) &&
     body===JSON.stringify(requestFor(customTopic('public','custom:'+label),stamp)));
 }

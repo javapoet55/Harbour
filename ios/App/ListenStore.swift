@@ -136,19 +136,55 @@ import Foundation
       }
     }
   }
-  func saveTopics(_ topics: [String], _ language: String) {
-    run("Saving topics") {
-      try await self.send(
-        "/discovery",
-        ["action": "preferences", "interests": topics, "language": language, "customEditor": true])
+  func saveTopics(_ builtIn: [String], _ interests: [ListenInterest], _ language: String) {
+    let topics = builtIn + interests.map(\.id)
+    let rules = interests.filter(\.hasFilters)
+    let changed = interests.filter { interest in
+      guard let catalog, catalog.interests.contains(interest.id) else { return true }
+      let old = catalog.interestSources?.first { $0.id == interest.id } ?? ListenInterest(id: interest.id)
+      return interest != old
+    }
+    run("Saving interests") {
+      let supported = self.catalog?.interestSources != nil
+      guard supported || rules.isEmpty else {
+        throw APIError.server(400, "This server needs an update to save websites and keywords.")
+      }
+      var payload: [String: Any] = ["action": supported ? "interestSettings" : "preferences",
+        "interests": topics, "language": language, "customEditor": true]
+      if supported {
+        payload["interestSources"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(rules))
+      }
+      try await self.send("/discovery", payload)
       self.showTopics = false
       if self.catalog?.radioProfile == nil {
         self.profile.topics = topics
         self.profile.language = language
       }
-      self.topic = topics.last ?? "ai"
+      let current = topics.contains(self.topic) ? self.topic : topics.first ?? "ai"
+      self.topic = changed.first?.id ?? current
       self.filter = "For You"
       try await self.discovery()
+      var notices = [String]()
+      for interest in changed {
+        try Task.checkCancellation()
+        let name = ListenCatalog.label(interest.id)
+        self.busy = "Finding picks for \(name)…"
+        do {
+          struct Refresh: Decodable { let status: String }
+          let result: Refresh = try await self.post("/discovery", ["action": "refresh", "category": interest.id])
+          switch result.status {
+          case "RUNNING", "claimed": notices.append("\(name) is updating. Pull down to refresh.")
+          case "EMPTY": notices.append("No recent matches for \(name). Try fewer filters.")
+          case "SUCCESS", "done": break
+          default: notices.append("Saved \(name). Search is unavailable right now.")
+          }
+          try await self.discovery()
+        } catch {
+          if Task.isCancelled { return }
+          notices.append("\(name) saved. \(error.localizedDescription)")
+        }
+      }
+      if !notices.isEmpty { self.message = notices.joined(separator: "\n") }
     }
   }
   func profileJSON() throws -> Any {

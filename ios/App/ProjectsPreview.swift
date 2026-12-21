@@ -16,6 +16,9 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
             ["id": "t4", "title": "Unassigned task", "status": "PLANNED", "priority": "NORMAL", "durationMin": 30]
         ]
         var failed = false
+        var followed = ["ai"]
+        var sources = [[String: Any]]()
+        var edition: String?
         func projection(_ project: [String: Any]) -> [String: Any] {
             var result = project
             let members = tasks.filter { ($0["projectId"] as? String) == (project["id"] as? String) && ($0["status"] as? String) != "CANCELLED" }
@@ -33,14 +36,37 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
             }
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if path == "/api/listen/discovery", method == "POST" {
+                if body["action"] as? String == "interestSettings",
+                   let ids = body["interests"] as? [String], let settings = body["interestSources"] as? [[String: Any]] {
+                    followed = ids
+                    sources = settings
+                    return (200, ["ok": true])
+                }
+                if body["action"] as? String == "refresh", let id = body["category"] as? String, followed.contains(id) {
+                    edition = id
+                    return (200, ["status": "SUCCESS"])
+                }
+                return (400, ["error": "Invalid settings"])
+            }
             if path == "/api/listen/discovery", method == "GET" {
                 let stories = ["A morning walk in the park", "The city opens a new garden"].enumerated().map { index, title in
                     ["id": String(repeating: String(index), count: 64), "title": title,
                      "publisher": "Sample News", "url": "https://example.org/story/\(index)",
                      "kind": "article", "language": "English", "category": "ai", "publishedAt": "2026-12-20"]
                 }
-                return (200, ["owner": "projects-preview", "feeds": [["category": "ai", "items": stories]],
-                              "interests": ["ai"], "language": "English", "saved": []])
+                var feeds: [[String: Any]] = [["category": "ai", "items": stories]]
+                if let edition, let rule = sources.first(where: { $0["id"] as? String == edition }),
+                   rule["urls"] as? [String] == ["https://nasa.gov"], rule["keywords"] as? [String] == ["Artemis"] {
+                    var story = stories[1]
+                    story["title"] = "Artemis mission update"
+                    story["publisher"] = "NASA"
+                    story["url"] = "https://nasa.gov/news/artemis"
+                    story["category"] = edition
+                    feeds.append(["category": edition, "items": [story]])
+                }
+                return (200, ["owner": "projects-preview", "feeds": feeds,
+                              "interests": followed, "interestSources": sources, "language": "English", "saved": []])
             }
             if path == "/api/listen/reader", method == "POST", body["mode"] as? String == "article" {
                 if body["id"] as? String == String(repeating: "0", count: 64), !failed {

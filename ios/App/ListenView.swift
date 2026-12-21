@@ -25,6 +25,7 @@ struct ListenView: View {
         .toolbar {
           ToolbarItem(placement: .topBarLeading) {
             Button("Interests", systemImage: "slider.horizontal.3") { store.showTopics = true }
+              .accessibilityIdentifier("listen.interests")
               .disabled(store.catalog == nil)
           }
           ToolbarItem(placement: .topBarTrailing) {
@@ -111,19 +112,33 @@ struct ListenPicks: View {
       if store.filter != "Saved" { ListenChips(items: c.interests, value: $store.topic) }
       ListenChips(
         items: ["For You", "Trending", "Latest", "Listen Only", "Saved"], value: $store.filter)
+      if store.filter != "Saved", let rule = c.interestSources?.first(where: { $0.id == store.topic }) {
+        Button { store.showTopics = true } label: {
+          HStack {
+            Image(systemName: "line.3.horizontal.decrease.circle.fill")
+            Text((rule.urls.map { String($0.dropFirst(8)) } + rule.keywords).joined(separator: " · "))
+              .multilineTextAlignment(.leading).lineLimit(2)
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption)
+          }.font(.subheadline).padding(12)
+            .background(Color.indigo.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+        }.accessibilityHint("Edit interest sources")
+      }
       if let day = c.feeds.first(where: { $0.category == store.topic })?.day,
         store.filter != "Saved"
       {
         Text("Edition · " + day + " · " + c.language).font(.caption).foregroundStyle(.secondary)
       }
       let rows = c.picks(store.topic, store.filter)
-      if rows.isEmpty {
+      if rows.isEmpty && store.busy == nil {
         ContentUnavailableView(
           "No picks here yet", systemImage: "newspaper",
-          description: Text("Try another topic, language or filter."))
+          description: Text(c.interestSources?.contains(where: { $0.id == store.topic }) == true && store.filter != "Saved"
+            ? "Try fewer keywords, change the sites or check the language and filter."
+            : "Try another topic, language or filter."))
       }
       ForEach(rows) { a in ListenCard(store: store, item: a) }
-      if store.filter != "Saved" {
+      if store.filter != "Saved", c.interestSources?.contains(where: { $0.id == store.topic }) != true {
         HStack {
           ForEach(["Spotify", "YouTube"], id: \.self) { site in
             let query =

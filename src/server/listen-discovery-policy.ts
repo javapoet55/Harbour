@@ -1,3 +1,4 @@
+import { matchesKeywords, matchesSource } from './interest-sources';
 import { subjects } from '@/lib/pick-art';
 import type { SearchTopic } from './custom-discovery';
 import { aiSource, freshness } from './listen-ranking';
@@ -37,7 +38,9 @@ export function curate(raw:unknown, sources:string[], topic:SearchTopic, now=new
     if(item.publishedTime?.slice(0,10)!==item.publishedAt)delete item.publishedTime;
     if(!freshness(item,now.getTime()))continue;
     const u=new URL(url); let kind:DiscoveryItem['kind']='article';
-    if(u.hostname==='news.google.com'||u.hostname.endsWith('.news.google.com')) {
+    if (topic.filters && (!matchesSource(u, topic.filters.urls) ||
+        !matchesKeywords(item.title, topic.filters.keywords))) continue;
+    if(u.hostname==='news.google.com' ||u.hostname.endsWith('.news.google.com')) {
       // Google News topic and section pages are not individual articles.
       if(u.hostname!=='news.google.com'||!/^\/(?:read|articles|rss\/articles)\/[\w-]+\/?$/.test(u.pathname)) continue;
     }
@@ -45,7 +48,7 @@ export function curate(raw:unknown, sources:string[], topic:SearchTopic, now=new
     else if(u.hostname==='podcasts.apple.com') {if(!u.searchParams.get('i')) continue; kind='audio';}
     else if(u.hostname==='youtube.com'||u.hostname.endsWith('.youtube.com')) {if(u.pathname!=='/watch'||!u.searchParams.get('v')) continue;kind='video';}
     else if(/\/(audio|podcasts?|episodes)\//i.test(u.pathname)) kind='audio';
-    else if(u.pathname==='/' || u.pathname.split('/').filter(Boolean).length<2) continue;
+    else if(u.pathname==='/' || (!topic.filters?.urls.length && u.pathname.split('/').filter(Boolean).length<2)) continue;
     const source=aiSource(topic.id,u);
     if((topic.id==='ai'||topic.id==='tech') && !source &&
        aiSources.some(s=>u.hostname===s.domain||u.hostname.endsWith('.'+s.domain)))continue;

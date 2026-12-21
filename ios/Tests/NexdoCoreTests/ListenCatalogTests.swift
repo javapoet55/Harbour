@@ -118,3 +118,31 @@ private actor Attempts {
     #expect(!ListenPlayback.transient(URLError(.cancelled)))
     #expect(!ListenPlayback.transient(APIError.signedOut))
 }
+
+@Test func listenInterestNormalizesInputs() throws {
+    let item = try ListenInterest.make(name: "  Space   flight ", websites: "www.NASA.gov/news/\nyoutube.com",
+      terms: " Artemis ,  Lunar   lander\nSpaceX", others: [])
+    #expect(item.id == "custom:Space flight")
+    #expect(item.urls == ["https://nasa.gov/news", "https://youtube.com"])
+    #expect(item.keywords == ["Artemis", "Lunar lander", "SpaceX"])
+    #expect(try JSONDecoder().decode(ListenInterest.self, from: JSONEncoder().encode(item)) == item)
+    #expect(try ListenInterest.make(name:"Robotics",websites:"",terms:"",others:[]).hasFilters == false)
+}
+@Test func listenInterestRejectsDuplicatesInvalidSitesAndSixthSlot() throws {
+    let existing = (1...5).map { "custom:Interest \($0)" }
+    for label in ["Business","AI","interest 1","www.site.com","A"] {
+        #expect(throws: APIError.self) { try ListenInterest.make(name:label,websites:"",terms:"",others:[existing[0]]) }
+    }
+    #expect(throws: APIError.self) { try ListenInterest.make(name:"Tools",websites:"",terms:"",others:existing) }
+    for site in ["localhost","https://user:pass@site.com","127.0.0.1","http://test.com?token=a","file:///test",
+                 "site.com\nhttps://www.site.com", "a.com\nb.com\nc.com\nd.com\ne.com\nf.com"] {
+        #expect(throws: APIError.self) { try ListenInterest.make(name:"Tools",websites:site,terms:"",others:[]) }
+    }
+    #expect(throws: APIError.self) { try ListenInterest.make(name:"Tools",websites:"",terms:"AI, ai",others:[]) }
+}
+@Test func listenInterestDecodesNewAndLegacyFeeds() throws {
+    let legacy = #"{"owner":"a","feeds":[],"saved":[],"interests":["ai"],"language":"English"}"#
+    #expect(try JSONDecoder().decode(ListenCatalog.self, from: Data(legacy.utf8)).interestSources == nil)
+    let current = #"{"owner":"a","feeds":[],"saved":[],"interests":["custom:Robotics"],"language":"English","interestSources":[{"id":"custom:Robotics","keywords":["grippers"],"urls":[]}]}"#
+    #expect(try JSONDecoder().decode(ListenCatalog.self, from: Data(current.utf8)).interestSources?.first?.keywords == ["grippers"])
+}

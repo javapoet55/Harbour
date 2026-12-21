@@ -1,3 +1,4 @@
+import { readSources } from './interest-sources';
 import { customLimit, isCustom, validInterest } from '@/lib/custom-interests';
 import { customTopic, ownerPrefix } from './custom-discovery';
 import { eligibleSupplement, rssPaused, supplement } from './listen-supplement';
@@ -8,7 +9,7 @@ import { attachStats } from './listen-youtube';
 import { prisma } from './db';
 import { observedFetch } from './health/telemetry';
 import { numericUsage, estimateApiCost } from './ai-api-costs';
-import { topics, type DiscoveryFeed, type DiscoveryItem, type DiscoveryData } from '@/lib/listen-discovery';
+import { topics, type DiscoveryFeed, type DiscoveryItem, type DiscoveryData, type InterestSources } from '@/lib/listen-discovery';
 import { risingLinks, curate, dayKey, previousDay, isConflict } from './listen-discovery-policy';
 
 // Runs arrive newest first. A sparse edition must not erase still-current coverage.
@@ -51,7 +52,8 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
   const since=consent?.personalizationEnabled?consent.personalizationConsentAt:null;
   const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId}});
   const interests:string[]=prefs?JSON.parse(prefs.interests).filter(validInterest):['ai','india','business','tech'];
-  const choices=[...topics.map(t=>({id:t.id,category:t.id})),...interests.filter(isCustom).map(id=>({id,category:customTopic(userId,id).id}))];
+  const interestSources=readSources(prefs?.interestSources).filter(r=>interests.includes(r.id));
+  const choices=[...topics.map(t=>({id:t.id,category:t.id})),...interests.filter(isCustom).map(id=>({id,category:customTopic(userId,id,interestSources.find(r=>r.id===id)).id}))];
   // Bootstrap the first public topic on Develop even if the worker hasn't ticked yet.
   // The existing per-topic DB claim deduplicates concurrent opens across instances.
   if(includeStats && process.env.RAILWAY_ENVIRONMENT_ID===develop){
@@ -77,7 +79,7 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
     return feed;
   });
   if(includeStats)await attachStats(feeds.flatMap(feed=>[...feed.items,...Object.values(feed.views??{}).flat()]));
-  return {radioProfile:readProfile(prefs?.radioProfile),trending,feeds,interests,
+  return {radioProfile:readProfile(prefs?.radioProfile),trending,feeds,interests,interestSources,
     language:prefs?.language??'Any language',saved:saved.map(s=>JSON.parse(s.item))};
 }
 export { requestFor } from './discovery-request';
@@ -91,16 +93,17 @@ export function discoveryWindow(now:Date){
 // Limit repairs to one per topic per 30 minutes per process. Database writes
 // compare the original snapshot so concurrent workers cannot drop new picks.
 const lastRssCheck=new Map<string,number>();
-export async function refreshDiscovery(category?:string,userId?:string){
-  const custom=category && isCustom(category) && userId ? customTopic(userId,category) : undefined;
+export async function refreshDiscovery(category?:string,userId?:string,filters?:InterestSources){
+  const custom=category && isCustom(category) && userId ? customTopic(userId,category,filters) : undefined;
   const candidates=custom?[custom]:topics;
   if(custom)category=custom.id;
   const environment=process.env.RAILWAY_ENVIRONMENT_ID;
+  const testSearch=environment===develop && !!custom && process.env.NEXDO_LISTEN_CUSTOM_SEARCH_DEV==='true';
   if(process.env.NEXDO_LISTEN_DISCOVERY_ENABLED==='false' ||
     (environment!==production && environment!==develop) ||
-    (environment===develop && custom))return {status:'paused'};
-  // Develop uses only the public RSS allowlist, even if a key is present for playback.
-  const key=environment===production ? process.env.OPENAI_API_KEY : undefined;
+    (environment===develop && custom && !testSearch))return {status:'paused'};
+  // Paid search on Develop is opt-in and limited to manual custom refreshes.
+  const key=environment===production || testSearch ? process.env.OPENAI_API_KEY : undefined;
   const now=new Date(),slot=discoveryWindow(now),db=prisma.listenDiscoveryRun;
   const done=await db.findMany({where:{...slot,category:{in:candidates.map(t=>t.id)}},select:{category:true,id:true,status:true,completedAt:true}});
   // Sweep abandoned claims across window boundaries without retrying uncertain paid work.
@@ -151,7 +154,7 @@ export async function refreshDiscovery(category?:string,userId?:string){
   const enough=new Set(rss.filter(i=>i.kind==='article').map(publisher)).size>=10;
   const free={inputTokens:0,outputTokens:0,searchCalls:0,searchCostUsd:0,tokenCostUsd:0};
   let receipt={};
-  if(enough || !key) {
+  if((enough && !custom) || !key) {
     receipt=free;
     status=rss.length?'SUCCESS':'EMPTY';
   } else try {
@@ -192,7 +195,7 @@ export async function scheduledDiscovery(){
   if(result.status!=='done'||process.env.RAILWAY_ENVIRONMENT_ID!==production)return result;
   const slot=discoveryWindow(new Date());
   const prefs=await prisma.listenDiscoveryPreference.findMany({
-    where:{interests:{contains:'"custom:'}},select:{userId:true,interests:true}
+    where:{interests:{contains:'"custom:'}},select:{userId:true,interests:true,interestSources:true}
   });
   if(!prefs.length)return result;
   const runs=await prisma.listenDiscoveryRun.findMany({where:{...slot,category:{startsWith:'custom:'}},select:{category:true,claimedBy:true}});
@@ -204,10 +207,17 @@ export async function scheduledDiscovery(){
   }
   for(const pref of prefs){
     if((counts.get(ownerPrefix(pref.userId))??0)>=customLimit)continue;
-    const ids:string[]=JSON.parse(pref.interests);
+    // Skip obsolete or malformed settings without widening the search or blocking other accounts.
+    let ids:string[], rules:InterestSources[];
+    try {
+      ids=JSON.parse(pref.interests);
+      if(!Array.isArray(ids)||!ids.every(id=>typeof id==='string'))continue;
+      rules=readSources(pref.interestSources);
+    } catch { continue; }
     for(const id of ids){
-      if(isCustom(id)&&validInterest(id)&&!claimed.has(customTopic(pref.userId,id).id))
-        return refreshDiscovery(id,pref.userId);
+      const filters=rules.find(r=>r.id===id);
+      if(isCustom(id)&&validInterest(id)&&!claimed.has(customTopic(pref.userId,id,filters).id))
+        return refreshDiscovery(id,pref.userId,filters);
     }
   }
   return result;

@@ -175,6 +175,68 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Speak your task"].waitForExistence(timeout: 5))
     }
 
+    func testListenCustomInterestSources() {
+        app.terminate()
+        app.launchArguments = ["-projects-design-preview"]
+        app.launch()
+        let tab = app.buttons["navigation.listen"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let topics = app.buttons["listen.interests"]
+        XCTAssertTrue(topics.waitForExistence(timeout: 6))
+        topics.tap()
+        let add = app.buttons["interest.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        func enter(_ id: String, _ text: String) {
+            let input = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            input.tap()
+            input.typeText(text)
+        }
+        enter("interest.name", "Space travel")
+        enter("interest.urls", "nasa.gov")
+        enter("interest.keywords", "Artemis")
+        let draft = XCTAttachment(screenshot: app.screenshot())
+        draft.name = "Interest editor"
+        draft.lifetime = .keepAlways
+        self.add(draft)
+        app.buttons["interest.done"].tap()
+        let row = app.buttons["interest.edit.custom:Space travel"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let overview = XCTAttachment(screenshot: app.screenshot())
+        overview.name = "Interests overview"
+        overview.lifetime = .keepAlways
+        self.add(overview)
+        app.buttons["interest.save"].tap()
+        let match = app.staticTexts["Artemis mission update"].firstMatch
+        if !match.waitForExistence(timeout: 4) { app.swipeUp() }
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        topics.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.textFields["interest.name"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["interest.name"].value as? String, "Space travel")
+        let keywords = app.textFields["interest.keywords"]
+        XCTAssertEqual(keywords.value as? String, "Artemis")
+        XCTAssertEqual(app.textFields["interest.urls"].value as? String, "https://nasa.gov")
+        keywords.tap()
+        keywords.typeText(", Apollo")
+        app.navigationBars["Edit interest"].buttons["Cancel"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(keywords.waitForExistence(timeout: 5))
+        XCTAssertEqual(keywords.value as? String, "Artemis")
+        app.buttons["interest.remove"].tap()
+        app.sheets.firstMatch.buttons["Remove interest"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        app.buttons["interest.save"].tap()
+        XCTAssertTrue(app.staticTexts["A morning walk in the park"].waitForExistence(timeout: 5))
+        topics.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertFalse(row.exists)
+    }
+
     func testDailyPicksListenOpensPlayerAndReadsAvailableText() {
         app.terminate()
         app.launchArguments = ["-projects-design-preview"]

@@ -1,3 +1,4 @@
+import { matchesKeywords } from './interest-sources';
 import type { SearchTopic } from './custom-discovery';
 import { createHash } from 'node:crypto';
 import { topics, type DiscoveryItem } from '@/lib/listen-discovery';
@@ -94,7 +95,9 @@ export function parseSupplement(xml:string,topic:SearchTopic,now:Date):Discovery
     const name=plain(source[2]);
     const title=plain(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]??'');
     const headline=title.endsWith(' - '+name)?title.slice(0,-name.length-3).trim():title;
-    if(topic.id.startsWith('custom:') && !headline.normalize('NFKC').toLowerCase().includes(topic.label.toLowerCase()))continue;
+    if (topic.filters?.keywords.length) {
+      if (!matchesKeywords(headline, topic.filters.keywords)) continue;
+    } else if(topic.id.startsWith('custom:') && !headline.normalize('NFKC').toLowerCase().includes(topic.label.toLowerCase()))continue;
     if(!headline||headline.length>240||!name||name.length>100)continue;
     const url=canonicalUrl(plain(entry.match(/<link>([^<]+)<\/link>/)?.[1]??''),['news.google.com']);
     if(!url||!/^https:\/\/news\.google\.com\/rss\/articles\/[\w-]+(?:\?|$)/.test(url))continue;
@@ -112,7 +115,9 @@ export function parseSupplement(xml:string,topic:SearchTopic,now:Date):Discovery
 let resumeAt=0;
 async function readFeed(topic:SearchTopic,domains:string[],now:Date,signal:AbortSignal){
   const url=new URL('https://news.google.com/rss/search');
-  const subject=topic.id.startsWith('custom:')?JSON.stringify(topic.label):queries[topic.id as Topic['id']];
+  const subject=topic.filters?.keywords.length ? JSON.stringify(topic.label)+' ('+
+    topic.filters.keywords.map(k=>JSON.stringify(k)).join(' OR ')+')' :
+    topic.id.startsWith('custom:')?JSON.stringify(topic.label):queries[topic.id as Topic['id']];
   const q='('+subject+') ('+domains.map(d=>'site:'+d).join(' OR ')+') when:1d';
   url.search=new URLSearchParams({q,hl:'en-US',gl:'US',ceid:'US:en'}).toString();
   const response=await fetch(url,{redirect:'error',signal,cache:'no-store'});
@@ -137,7 +142,8 @@ async function readFeed(topic:SearchTopic,domains:string[],now:Date,signal:Abort
 export const rssPaused=()=>Date.now()<resumeAt;
 
 export async function supplement(topic:SearchTopic,items:DiscoveryItem[],now:Date){
-  if(rssPaused())return items;
+  // Google RSS hides the publisher path, so use direct citations for sections.
+  if(rssPaused() || topic.filters?.urls.some(raw=>new URL(raw).pathname!=='/'))return items;
   const domains=topic.domains.filter(d=>!directOnly(d)&&!['news.google.com','youtube.com','open.spotify.com','podcasts.apple.com'].includes(d));
   // Large OR queries lose outlets to the 100-result RSS limit. Keep each
   // group small, with one shared deadline and no publisher URL fetches.
