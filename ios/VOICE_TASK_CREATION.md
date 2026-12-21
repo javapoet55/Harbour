@@ -1,10 +1,10 @@
 # Add by Voice on iPhone
 
-Build 37 uses a turn-based flow for Tasks and the task editor, including folder creation shortcuts. The iPhone must support on-device speech recognition for the current locale. The user grants AI and voice consent, microphone access and Speech Recognition access. The microphone stops when the user leaves, mutes or backgrounds the app.
+Build 38 uses a turn-based flow for Tasks and the task editor, including folder creation shortcuts. The iPhone must support on-device speech recognition for the current locale. The user grants AI and voice consent, microphone access and Speech Recognition access. The microphone stops when the user leaves, mutes or backgrounds the app.
 
 When Tasks opens Add by Voice, the app greets the user by first name once per presentation and asks for the task, due date and time. It uses “Hi there” if no usable name is available. The app listens only after playback finishes. With spoken replies disabled, the greeting appears as text. Ask AI and Calendar do not use this greeting.
 
-1. Wait for **Listening…**, which appears on the first microphone buffer. Speak one task and pause for 1.25 seconds or tap **Send now**. The app detects microphone activity even when iOS provides no partial text. It ends the audio stream and waits up to three seconds for final words. Raw audio stays on the phone.
+1. Wait for **Listening…**, which appears once the recorder starts advancing. Speak one task and pause for 1.25 seconds or tap **Send now**. The app detects pauses using the iPhone recorder’s microphone level. It transcribes the completed temporary audio file on device and waits up to eight seconds for final words. The file stays on the phone and is removed after recognition or cancellation.
    - **Done** finishes dictation and waits for the task to save before closing. A clarification or schedule conflict keeps the screen open. **Close** cancels unfinished dictation.
    - If the microphone never starts or dictation produces no text on the first turn, NexDo offers a retry without sending an empty task.
 2. The authenticated **/api/voice/task-plan** route screens the transcript, clarification and last task context before requesting a single draft_task function call over a server-side OpenAI Realtime WebSocket. Earlier clients retain the Responses protocol. It checks the monthly voice allowance and charges each plan to the daily voice task request quota.
@@ -19,7 +19,7 @@ Use a Develop test account. Verify both hands-free submission and tapping **Done
 
 ## Legacy realtime transport
 
-The description below documents the older transport. The server refuses unscreened live sessions. This transport is separate from Build 37 task dictation.
+The description below documents the older transport. The server refuses unscreened live sessions. This transport is separate from Build 38 task dictation.
 
 The older client started one WebRTC Realtime session after consent and microphone permission. `gpt-realtime-2.1` handles conversation, tools and spoken replies (Marin); `gpt-live-transcribe` supplies the displayed input text.
 

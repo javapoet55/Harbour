@@ -1,5 +1,30 @@
 import Foundation
 
+/// Meter samples arrive at 100 ms intervals. Ignore isolated taps and distinguish
+/// a zeroed input from quiet speech. The first sample only confirms recorder progress.
+struct TaskVoiceSignal {
+    enum Event { case ready, speech, silent, none }
+    private(set) var hasSignal = false
+    private var ready = false
+    private var loudSamples = 0
+    private var floor: Float = -60
+
+    mutating func sample(time: Double, average: Float, peak: Float) -> Event {
+        guard time > 0 else { return .none }
+        hasSignal = hasSignal || peak > -90
+        if !ready { ready = true; return .ready }
+        if !hasSignal && time >= 4 { return .silent }
+        let threshold = min(-32, max(-55, floor + 10))
+        floor = min(average, floor * 0.93 + average * 0.07)
+        if average > threshold || peak > threshold + 8 {
+            loudSamples += 1
+        } else {
+            loudSamples = 0
+        }
+        return loudSamples >= 2 ? .speech : .none
+    }
+}
+
 extension APIError {
     var taskVoiceLimitMessage: String? {
         switch self {
