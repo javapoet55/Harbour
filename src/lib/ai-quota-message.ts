@@ -5,7 +5,6 @@ export const AI_FEATURE_LABELS: Record<string, string> = {
   listen_insight: 'radio insights',
   listen: 'Listen podcasts',
   assistant: 'Ask Nexdo questions',
-  voice_tasks: 'voice task requests',
   live_transcription: 'live voice transcriptions',
   dictation: 'voice dictations',
   spoken_replies: 'spoken replies',

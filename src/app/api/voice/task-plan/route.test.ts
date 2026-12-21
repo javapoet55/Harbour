@@ -41,7 +41,7 @@ it('resolves the iPhone transcript across the UTC date boundary without a provid
   const res = await send({ realtime: true, transcript: 'Buy milk tomorrow at 11 AM' });
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ ...task, title: 'Buy milk', scheduledAt: '2026-12-21T19:00:00.000Z' });
-  expect(takeAiQuota).toHaveBeenCalledOnce();
+  expect(takeAiQuota).not.toHaveBeenCalled();
   expect(upstream).not.toHaveBeenCalled();
   expect(await (await send({ realtime: true, transcript: 'Buy milk today at 11 AM' })).json()).toMatchObject({ action: 'clarify' });
   expect((await send({ realtime: true, transcript: 'Buy weapons tomorrow at 11 AM' })).status).toBe(422);
@@ -55,12 +55,12 @@ it('limits corrections to supplied context and refuses past times', async () => 
   answer({ ...task, scheduledAt: '2000-01-01T00:00:00Z' });
   expect(await (await send()).json()).toMatchObject({ action: 'clarify' });
 });
-it('rejects unsafe replies and refunds unusable plans without returning upstream details', async () => {
+it('rejects unsafe replies and rejects unusable plans without returning upstream details', async () => {
   answer({ ...task, title: 'political debate' });
   expect((await send()).status).toBe(422);
   for (const invalid of [{ durationMin: 0 }, { title: '' }, { action: 'delete' }, { taskId: 'foreign' }, { scheduledAt: 'noon' }]) {
     answer({ ...task, ...invalid });
     expect((await send()).status).toBe(502);
   }
-  expect(refundAiQuota).toHaveBeenCalledTimes(5);
+  expect(refundAiQuota).not.toHaveBeenCalled();
 });

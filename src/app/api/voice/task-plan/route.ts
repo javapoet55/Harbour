@@ -3,7 +3,6 @@ import { jsonError } from '@/lib/http';
 import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { requireUser } from '@/server/auth';
 import { healthRoute, observedFetch } from '@/server/health/telemetry';
-import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { explicitTask } from './dictated-time';
 import { log } from '@/lib/logger';
@@ -84,7 +83,6 @@ async function plan(req: Request) {
     const allowance = await voiceAllowanceResponse(user.id, user.timeZone);
     if (allowance) return allowance;
     const now = new Date();
-    await takeAiQuota(user, 'voice_tasks', now);
     let stage = 'clock';
     try {
       const input = JSON.stringify({ clock: voiceClock(user.timeZone, now), transcript, pending, last });
@@ -122,7 +120,6 @@ async function plan(req: Request) {
       return Response.json(result, { headers });
     } catch {
       log('warn', 'voice.plan.failed', { stage });
-      await refundAiQuota(user, 'voice_tasks', now);
       return Response.json({ error: 'Task planning is temporarily unavailable. Nothing was saved. Please try again.' }, { status: 502, headers });
     }
   } catch (error) {

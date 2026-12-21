@@ -130,7 +130,7 @@ it('uses one screened structured fallback on a transport error, never on duplica
   vi.stubGlobal('fetch', responses);
   mock.events = [{ type: 'error' }];
   expect(await (await draft()).json()).toEqual(task);
-  expect(takeAiQuota).toHaveBeenCalledOnce();
+  expect(takeAiQuota).not.toHaveBeenCalled();
   expect(refundAiQuota).not.toHaveBeenCalled();
   expect(responses.mock.calls[0][0]).toBe('https://api.openai.com/v1/responses');
   mock.events = [done([call, call])];
