@@ -3,10 +3,12 @@ import Foundation
 /// Decide readiness from captured PCM, not elapsed recorder time or a decibel meter.
 /// A dead input gets one fresh session before we prompt the user to speak.
 struct TaskVoiceSignal {
-    enum Event { case ready, speech, restart, silent, none }
+    enum Event { case ready, speech, pause, restart, silent, none }
     private var elapsed = 0.0
     private var ready = false
     private var voiced = 0.0
+    private var speechDuration = 0.0
+    private var quietDuration = 0.0
     private var floor: Float = -60
     private let retry: Bool
 
@@ -31,10 +33,18 @@ struct TaskVoiceSignal {
         floor = min(average, floor * 0.93 + average * 0.07)
         if average > threshold {
             voiced += seconds
-        } else {
-            voiced = 0
+            quietDuration = 0
+            speechDuration += seconds
+            return voiced >= 0.12 ? .speech : .none
         }
-        return voiced >= 0.12 ? .speech : .none
+        voiced = 0
+        quietDuration += seconds
+        // Some recognizers deliver no words until endAudio(). A sustained
+        // utterance followed by quiet can finish capture, never create a task.
+        guard quietDuration >= 0.9 else { return .none }
+        let ended = speechDuration >= 0.32
+        speechDuration = 0
+        return ended ? .pause : .none
     }
 }
 

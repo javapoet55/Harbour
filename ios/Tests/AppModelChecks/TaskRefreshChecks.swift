@@ -226,7 +226,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "noWords", "continuedSpeech"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -243,7 +243,8 @@ struct TaskRefreshChecks {
                 return Reply(body: "fixture", headers: ["Content-Type": "audio/wav"])
             case planning:
                 let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
-                expect(data["transcript"] as? String == "Costco milk", "Expected latest transcript")
+                let expected = scenario == "finalOnly" ? "Buy groceries tomorrow at 5 PM" : "Costco milk"
+                expect(data["transcript"] as? String == expected, "Expected latest transcript")
                 return Reply(body: #"{"action":"create","title":"Costco milk","durationMin":30}"#)
             case saving:
                 if scenario == "conflict" {
@@ -268,6 +269,33 @@ struct TaskRefreshChecks {
         expect(MockProtocol.state.count(audio) == 1, "Missing greeting")
         expect(mic.prefersPhone && session.microphone == "iPhone mic", "Use phone by default")
         switch scenario {
+        case "finalOnly":
+            mic.emit(.activity)
+            mic.emit(.speechEnded)
+            mic.emit(.speechEnded)
+            expect(mic.endCount == 1 && session.phase == .processing, "End input once without a partial or a tap")
+            mic.emit(.words("Buy groceries tomorrow at 5 PM", final: true))
+            mic.emit(.words("Buy groceries tomorrow at 5 PM", final: true))
+            try await wait { session.tasks.count == 1 && session.capturing }
+            expect(MockProtocol.state.count(audio) == 2, "Expected spoken confirmation")
+        case "partialOnly":
+            mic.emit(.words("Costco milk", final: false))
+            try await wait { session.tasks.count == 1 && session.capturing }
+            expect(mic.endCount == 1, "A missing final result should not stall a spoken turn")
+        case "continuedSpeech":
+            mic.emit(.words("Costco", final: false))
+            for _ in 0..<5 {
+                try await Task.sleep(for: .milliseconds(260))
+                mic.emit(.activity)
+            }
+            expect(mic.endCount == 0, "Keep listening while the user is speaking")
+            mic.emit(.speechEnded)
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { session.tasks.count == 1 }
+        case "noWords":
+            mic.emit(.speechEnded)
+            mic.emit(.words("", final: true))
+            expect(session.canUseKeyboard, "An empty result must never reach the planner")
         case "noise":
             mic.emit(.activity)
             try await Task.sleep(for: .milliseconds(1450))
@@ -354,7 +382,7 @@ struct TaskRefreshChecks {
             try await wait { dismissed || session.conflict != nil }
             if scenario == "conflict" { expect(!dismissed && session.conflict != nil, "Conflict must await approval") }
         }
-        let sends = ["silent", "cancel", "noise", "emptyFinal"].contains(scenario) ? 0 : 1
+        let sends = ["silent", "cancel", "noise", "emptyFinal", "noWords"].contains(scenario) ? 0 : 1
         expect(MockProtocol.state.count(planning) == sends && MockProtocol.state.count(saving) == sends, "Missing or duplicate submission")
         expect(account.tasks.count == (scenario == "conflict" ? 0 : sends), "Unexpected save")
         session.stop()

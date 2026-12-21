@@ -3,7 +3,7 @@ import Combine
 import OSLog
 
 enum TaskSpeechEvent: Sendable {
-    case ready(input: String), activity
+    case ready(input: String), activity, speechEnded
     case words(String, final: Bool)
     case failed(String)
 }
@@ -157,7 +157,7 @@ final class SpokenTaskSession: ObservableObject {
         if model?.profile?.preference?.voiceEnabled == false {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
-        armDeadline(token, seconds: 12)
+        armDeadline(token, milliseconds: 12_000)
         input.begin(preferPhone: preferPhone) { [weak self] event in
             guard let self, self.valid(token) else { return }
             self.receive(event, token: token)
@@ -180,7 +180,7 @@ final class SpokenTaskSession: ObservableObject {
             microphone = input
             phase = .listening
             Self.log.info("Microphone started")
-            armDeadline(token, seconds: 35)
+            armDeadline(token, milliseconds: 35_000)
         case .activity:
             guard capturing else { return }
             if phase == .listening {
@@ -188,14 +188,19 @@ final class SpokenTaskSession: ObservableObject {
                 phase = .userSpeaking
                 reply = ""
             }
-            // Noise can update the meter but must not finish a turn before
-            // the recognizer hears words. Let new words drive the pause timer.
+            if !transcript.isEmpty { waitForPause(token) }
+        case .speechEnded:
+            guard capturing else { return }
+            Self.log.info("Finishing task dictation after speech paused")
+            submit()
         case let .words(text, final):
             guard capturing || waitingForFinal else { return }
             if !text.isEmpty && transcript != text {
                 reply = ""
                 transcript = text
-                if !waitingForFinal {
+                if waitingForFinal {
+                    if !final { armDeadline(token, milliseconds: 700) }
+                } else {
                     phase = .userSpeaking
                     waitForPause(token)
                 }
@@ -229,17 +234,17 @@ final class SpokenTaskSession: ObservableObject {
     private func waitForPause(_ token: UUID) {
         silence?.cancel()
         silence = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1250)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(1050)) } catch { return }
             guard let self, self.valid(token), self.capturing else { return }
             self.silence = nil
             self.submit()
         }
     }
 
-    private func armDeadline(_ token: UUID, seconds: Int) {
+    private func armDeadline(_ token: UUID, milliseconds: Int) {
         deadline?.cancel()
         deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return }
             guard let self, self.valid(token) else { return }
             self.deadline = nil
             if self.waitingForFinal { self.planTranscript() }
@@ -268,13 +273,15 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
-    func submit() {
+    private func submit() {
         guard capturing, valid(generation) else { return }
         silence?.cancel()
         silence = nil
         waitingForFinal = true
         phase = .processing
-        armDeadline(generation, seconds: 8)
+        // Prefer final words. If the recognizer never finalizes, use the
+        // latest nonempty transcript once, without waiting out a long timeout.
+        armDeadline(generation, milliseconds: transcript.isEmpty ? 4_000 : 700)
         input.endAudio()
     }
 

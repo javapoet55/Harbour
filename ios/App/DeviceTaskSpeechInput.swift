@@ -164,7 +164,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         case .silent:
             Self.log.info("Task microphone still silent after restart")
             fail("No sound was captured. Try again or use the keyboard microphone below.")
-        case .ready, .speech, .none:
+        case .ready, .speech, .pause, .none:
             if event == .ready { startRecognition() }
             guard let request else { return } // Ignore initial zero buffers.
             guard let frame = TaskPCMConverter.dictationBuffer(data) else {
@@ -174,6 +174,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             byteCount += data.count
             request.append(frame)
             if event == .speech { send?(.activity) }
+            if event == .pause { send?(.speechEnded) }
         }
     }
 
