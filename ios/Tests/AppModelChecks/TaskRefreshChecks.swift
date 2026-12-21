@@ -200,6 +200,44 @@ struct TaskRefreshChecks {
         print("PASS: bulk conflicts and recovery from partial failure")
 
         try await checkAssistantSession()
+        try await checkSpokenTask()
+    }
+
+    @MainActor static func checkSpokenTask() async throws {
+        let account = try model()
+        account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: TimeZone.autoupdatingCurrent.identifier)
+        let path = "/api/voice/task-plan"
+        MockProtocol.state.configure { request in
+            switch request.url?.path {
+            case path:
+                let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(data["consent"] as? Bool == true && data["transcript"] as? String == "Costco milk", "Expected text and consent")
+                return Reply(body: #"{"action":"create","title":"Costco milk","scheduledAt":null,"durationMin":30,"question":""}"#)
+            case "/api/realtime/tool":
+                let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(data["projectId"] as? String == "folder" && data["name"] as? String == "create_task", "Wrong tool or folder")
+                return Reply(body: #"{"success":true,"task":{"id":"one","title":"Costco milk","projectId":"folder","status":"PLANNED","priority":"NORMAL","durationMin":30}}"#)
+            case "/api/speech":
+                return Reply(body: "fixture", headers: ["Content-Type":"audio/mpeg"])
+            default: return Reply(status: 500)
+            }
+        }
+        account.aiConsent = true
+        do {
+            _ = try await account.spokenTaskPlan("Costco milk", pending: nil, last: nil)
+            preconditionFailure("Voice consent must be required")
+        } catch APIError.signedOut {}
+        expect(MockProtocol.state.count(path) == 0, "Unexpected voice request")
+        account.voiceConsent = true
+        let plan = try await account.spokenTaskPlan("Costco milk", pending: nil, last: nil)
+        let input = try plan.mutation(lastID: nil)
+        _ = try await account.executeVoiceTool(name: input.tool, arguments: JSONEncoder().encode(input),
+                                               sessionID: UUID(), callID: "test", projectID: "folder")
+        expect(account.tasks.count == 1 && TaskThumbnail.resolve(account.tasks[0].title) == .item("🥛"), "Missing milk task")
+        let data = try await account.speechAudio(for: "Added Costco milk.")
+        expect(data == Data("fixture".utf8) && MockProtocol.state.count("/api/realtime/tool") == 1, "Expected one save and audio")
+        await account.reset()
+        print("PASS: screened voice, task creation, thumbnail and audio response")
     }
 
     @MainActor static func checkAssistantSession() async throws {

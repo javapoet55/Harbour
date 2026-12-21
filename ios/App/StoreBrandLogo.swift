@@ -18,6 +18,7 @@ struct StoreBrandLogo: View {
     var suppliedBrand: StoreBrandMetadata? = nil
     var size: CGFloat = 56
     var expandsOnTap = false
+    var taskRetailer: String? = nil
     @State private var expanded = false
     @State private var image: UIImage?
     @State private var label = "Shopping list"
@@ -80,14 +81,14 @@ struct StoreBrandLogo: View {
         guard !identity.replacingOccurrences(of: "|", with: "").isEmpty else { return }
         do {
             var parts = URLComponents()
-            parts.queryItems = [URLQueryItem(name: "listId", value: listID)]
+            parts.queryItems = [URLQueryItem(name: taskRetailer == nil ? "listId" : "retailer", value: taskRetailer ?? listID)]
             struct Result: Decodable, Sendable { let brand: StoreBrandMetadata }
             // A concurrent view may be resolving the same brand under the server's
             // cache lease. Briefly retry an empty result rather than keeping a cart.
             var result: Result
             if let suppliedBrand { result = Result(brand: suppliedBrand) }
             else { result = try await api.request("/api/shopping/store-brand?\(parts.percentEncodedQuery ?? "")", timeout: 20) }
-            for delay in [1, 2] where suppliedBrand == nil && result.brand.logoUrl == nil {
+            for delay in [1, 2] where taskRetailer == nil && suppliedBrand == nil && result.brand.logoUrl == nil {
                 try await Task.sleep(for: .seconds(delay))
                 try Task.checkCancellation()
                 result = try await api.request("/api/shopping/store-brand?\(parts.percentEncodedQuery ?? "")", timeout: 20)

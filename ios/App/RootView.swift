@@ -2206,11 +2206,7 @@ struct TasksView: View {
                 .accessibilityLabel("\(task.isDone ? "Restore" : "Complete") \(task.title)")
             Button { editing = task } label: {
                 HStack(spacing: 8) {
-                    let appearance = taskIcon(task)
-                    Image(systemName: appearance.0).font(.system(size: 23, weight: .medium))
-                        .foregroundStyle(appearance.1).frame(width: 44, height: 44)
-                        .background(appearance.1.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
-                        .accessibilityHidden(true)
+                    taskThumbnail(task).frame(width: 44, height: 44).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(task.title).font(.subheadline.weight(.medium)).foregroundStyle(Color.nexdoInk).strikethrough(task.isDone || completing)
                         Text(taskSubtitle(task)).font(.caption).foregroundStyle(Color.nexdoSecondary)
@@ -2244,6 +2240,25 @@ struct TasksView: View {
                 completingTask = nil
                 departingTaskID = nil
             }
+        }
+    }
+
+    @ViewBuilder private func taskThumbnail(_ task: NexdoTask) -> some View {
+        switch TaskThumbnail.resolve(task.title, category: task.category?.name) {
+        case .item(let image):
+            Text(image).font(.system(size: 29)).frame(width: 44, height: 44)
+                .background(Color.nexdoBlue.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+        case .retailer(let name):
+            StoreBrandLogo(api: model.momentAPI, listID: "", identity: name, size: 44, taskRetailer: name)
+                .id(name)
+        case .basket:
+            Text("🛍️").font(.system(size: 28)).frame(width: 44, height: 44)
+                .background(Color.green.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+        case nil:
+            let appearance = taskIcon(task)
+            Image(systemName: appearance.0).font(.system(size: 23, weight: .medium))
+                .foregroundStyle(appearance.1).frame(width: 44, height: 44)
+                .background(appearance.1.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
