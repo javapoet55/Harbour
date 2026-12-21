@@ -12,7 +12,13 @@ struct TaskVoiceSignal {
     private var floor: Float = -60
     private let retry: Bool
 
-    init(retry: Bool = false) { self.retry = retry }
+    private let minimumSpeech: Double
+
+    init(retry: Bool = false, shortAnswer: Bool = false) {
+        self.retry = retry
+        // A single "no" can be shorter than a normal task utterance.
+        minimumSpeech = shortAnswer ? 0.16 : 0.32
+    }
 
     mutating func sample(seconds: Double, rms: Float, peak: Float) -> Event {
         guard seconds > 0, rms.isFinite, peak.isFinite else { return .none }
@@ -42,7 +48,7 @@ struct TaskVoiceSignal {
         // Some recognizers deliver no words until endAudio(). A sustained
         // utterance followed by quiet can finish capture, never create a task.
         guard quietDuration >= 0.9 else { return .none }
-        let ended = speechDuration >= 0.32
+        let ended = speechDuration >= minimumSpeech
         speechDuration = 0
         return ended ? .pause : .none
     }
@@ -57,6 +63,28 @@ extension APIError {
             return "Voice requests are temporarily limited. Please try again later or add your task manually."
         default:
             return nil
+        }
+    }
+}
+
+/// Match complete replies only. A correction like "No, make that noon"
+/// or a task containing "no" still belongs to the planner.
+enum TaskFollowUpAnswer {
+    case decline, accept, other
+
+    init(_ transcript: String) {
+        let phrase = transcript.lowercased().replacingOccurrences(of: "’", with: "'")
+            .split { !$0.isLetter && !$0.isNumber && $0 != "'" }.joined(separator: " ")
+        switch phrase {
+        case "no", "nope", "nah", "no thanks", "no thank you", "no i'm good",
+             "no that's all", "no that's it", "no nothing else", "nothing else",
+             "that's all", "that's it", "that's all thanks", "that's all thank you",
+             "i'm done", "i'm good", "all done", "done", "no more", "no more tasks":
+            self = .decline
+        case "yes", "yep", "yeah", "yes please", "sure", "one more":
+            self = .accept
+        default:
+            self = .other
         }
     }
 }

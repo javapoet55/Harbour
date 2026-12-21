@@ -70,3 +70,25 @@ import Testing
         #expect(retry == nil)
     }
 }
+
+@Test func followUpAnswersMatchStandaloneRepliesOnly() {
+    for text in ["No", "NO.", "No, thanks!", "Nope", "No thank you", "That’s all", "Nothing else."] {
+        #expect(TaskFollowUpAnswer(text) == .decline)
+    }
+    for text in ["Yes", "Yeah!", "Yes, please", "One more"] {
+        #expect(TaskFollowUpAnswer(text) == .accept)
+    }
+    for text in ["No, make that noon", "Yes, buy milk", "Call Noah", "Buy no sugar cereal", "Finish slides", ""] {
+        #expect(TaskFollowUpAnswer(text) == .other)
+    }
+}
+
+@Test func aShortNoEndsAudioOnlyInAnAnswerTurn() {
+    for short in [false, true] {
+        var mic = TaskVoiceSignal(shortAnswer: short)
+        _ = mic.sample(seconds: 0.05, rms: 0.00001, peak: 0.00002)
+        _ = mic.sample(seconds: 0.20, rms: 0.12, peak: 0.21)
+        let event = mic.sample(seconds: 0.95, rms: 0.00001, peak: 0.00002)
+        #expect(event == (short ? .pause : .none))
+    }
+}

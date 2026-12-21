@@ -11,6 +11,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var byteCount = 0
     private var preferPhone = true
+    private var shortAnswer = false
     private var active = false
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
@@ -27,7 +28,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         }
     }
 
-    func begin(preferPhone: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
+    func begin(preferPhone: Bool, shortAnswer: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
         let send: @Sendable (TaskSpeechEvent) -> Void = { event in
             DispatchQueue.main.async { receive(event) }
         }
@@ -39,6 +40,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
                 return
             }
             self.preferPhone = preferPhone
+            self.shortAnswer = shortAnswer
             self.recognizer = recognizer
             self.send = send
             startCapture()
@@ -75,7 +77,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
                   let converter = TaskPCMConverter(input: format) else { throw APIError.invalidResponse }
             let id = UUID()
             captureID = id
-            signal = TaskVoiceSignal()
+            signal = TaskVoiceSignal(shortAnswer: shortAnswer)
             self.engine = engine
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
                 let data = converter.convert(buffer)
@@ -116,7 +118,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             session.addOutput(output)
             capture = session
             captureOutput = output
-            signal = TaskVoiceSignal(retry: true)
+            signal = TaskVoiceSignal(retry: true, shortAnswer: shortAnswer)
             output.setSampleBufferDelegate(self, queue: queue)
             session.startRunning()
             active = true

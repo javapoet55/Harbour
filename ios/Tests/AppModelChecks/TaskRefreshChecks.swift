@@ -51,7 +51,7 @@ private final class SpeechFixture: TaskSpeechInput, @unchecked Sendable {
     func authorize() async -> Bool { true }
     private var phone = false
     var prefersPhone: Bool { lock.withLock { phone } }
-    func begin(preferPhone: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
+    func begin(preferPhone: Bool, shortAnswer: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
         lock.withLock { callback = receive; phone = preferPhone }
         Task { @MainActor in receive(.ready(input: preferPhone ? "iPhone mic" : "Bluetooth mic")) }
     }
@@ -226,7 +226,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "noWords", "continuedSpeech"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "noWords", "continuedSpeech", "noMore", "yesMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -240,13 +240,27 @@ struct TaskRefreshChecks {
         MockProtocol.state.configure { request in
             switch request.url?.path {
             case audio:
+                let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                if data["text"] as? String == "You’re all set." {
+                    if scenario == "failedFarewell" { return Reply(status: 502) }
+                    return Reply(body: "hold-farewell", headers: ["Content-Type": "audio/wav"])
+                }
                 return Reply(body: "fixture", headers: ["Content-Type": "audio/wav"])
             case planning:
                 let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                if scenario == "clarifyNo" {
+                    return Reply(body: #"{"action":"clarify","question":"Which time would you prefer?"}"#)
+                }
+                if scenario == "secondTask", data["transcript"] as? String == "Buy bread" {
+                    return Reply(body: #"{"action":"create","title":"Buy bread","durationMin":30}"#)
+                }
                 let expected = scenario == "finalOnly" ? "Buy groceries tomorrow at 5 PM" : "Costco milk"
                 expect(data["transcript"] as? String == expected, "Expected latest transcript")
                 return Reply(body: #"{"action":"create","title":"Costco milk","durationMin":30}"#)
             case saving:
+                if scenario == "secondTask", String(decoding: body(request), as: UTF8.self).contains("Buy bread") {
+                    return Reply(body: #"{"success":true,"task":{"id":"qa2","title":"Buy bread","status":"PLANNED","priority":"NORMAL","durationMin":30}}"#)
+                }
                 if scenario == "conflict" {
                     return Reply(body: #"{"success":false,"requiresConfirmation":true,"warnings":["Schedule overlap"]}"#)
                 }
@@ -269,6 +283,39 @@ struct TaskRefreshChecks {
         expect(MockProtocol.state.count(audio) == 1, "Missing greeting")
         expect(mic.prefersPhone && session.microphone == "iPhone mic", "Use phone by default")
         switch scenario {
+        case "noMore", "cancelFarewell", "failedFarewell", "yesMore", "secondTask":
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { session.tasks.count == 1 && session.capturing }
+            expect(session.reply == "I’ve added “Costco milk”. Anything else to add?", "Expected the follow-up after a confirmed save")
+            if scenario == "yesMore" {
+                mic.emit(.words("Yes, please!", final: true))
+                try await wait { session.capturing }
+                expect(!dismissed && session.reply == "Of course. What would you like to add?", "Yes must invite another task")
+            } else if scenario == "secondTask" {
+                mic.emit(.words("Buy bread", final: true))
+                try await wait { session.capturing && session.tasks.count == 2 }
+                expect(session.reply.hasSuffix("Anything else to add?"), "Ask again after the second save")
+            } else {
+                mic.emit(.words(scenario == "noMore" ? "No." : "No, thank you!", final: true))
+                mic.emit(.words("No.", final: true))
+                if scenario == "failedFarewell" {
+                    try await wait { dismissed }
+                } else {
+                    try await wait { VoicePlayback.heldFarewell != nil }
+                    expect(!dismissed && session.phase == .closing && session.reply == "You’re all set.", "Wait for audio before ending")
+                    let complete = VoicePlayback.heldFarewell
+                    if scenario == "cancelFarewell" { session.stop() }
+                    complete?(true)
+                    expect(dismissed == (scenario == "noMore"), "Stale or missing farewell completion")
+                }
+                expect(!session.capturing && MockProtocol.state.count(audio) == 3, "No mic restart or duplicate farewell")
+            }
+        case "clarifyNo":
+            mic.emit(.words("Buy milk at six", final: true))
+            try await wait { session.capturing }
+            mic.emit(.words("No", final: true))
+            try await wait { session.capturing }
+            expect(!dismissed && session.tasks.isEmpty && session.reply == "Which time would you prefer?", "A clarification is not a follow-up")
         case "finalOnly":
             mic.emit(.activity)
             mic.emit(.speechEnded)
@@ -382,8 +429,9 @@ struct TaskRefreshChecks {
             try await wait { dismissed || session.conflict != nil }
             if scenario == "conflict" { expect(!dismissed && session.conflict != nil, "Conflict must await approval") }
         }
-        let sends = ["silent", "cancel", "noise", "emptyFinal", "noWords"].contains(scenario) ? 0 : 1
-        expect(MockProtocol.state.count(planning) == sends && MockProtocol.state.count(saving) == sends, "Missing or duplicate submission")
+        let sends = ["silent", "cancel", "noise", "emptyFinal", "noWords", "clarifyNo"].contains(scenario) ? 0 : (scenario == "secondTask" ? 2 : 1)
+        let plans = scenario == "clarifyNo" ? 2 : sends
+        expect(MockProtocol.state.count(planning) == plans && MockProtocol.state.count(saving) == sends, "Missing or duplicate submission")
         expect(account.tasks.count == (scenario == "conflict" ? 0 : sends), "Unexpected save")
         session.stop()
         await account.reset()

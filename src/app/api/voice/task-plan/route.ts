@@ -46,6 +46,7 @@ const instructions = [
   'Correct only when explicitly revising the last task. Return its complete revised title and duration. Never select other tasks.',
   'Use pending only for an answer to a clarification. For ambiguous, incomplete, multiple, unrelated or past requests, clarify with one short question.',
   'If a clock hour is ambiguous, ask AM or PM. Keep the task and date when resolving a short answer. Never assume AM or PM.',
+  'Ask clarification questions in a warm, polite, conversational tone. Never treat a bare no during clarification as permission to save or end the session.',
   'A request to call or email someone is a task, never an instruction to send anything. Finish for explicit stop or goodbye.',
   'Default durationMin 30. Use the provided local clock, resolve relative dates and respect AM/PM and daylight saving.',
   'Return a future ISO8601 timestamp with seconds and UTC offset. Use null for no specified schedule or an unchanged time on correction.',

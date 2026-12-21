@@ -64,6 +64,7 @@ it('uses the Realtime voice on the server and plays only complete 24 kHz audio',
     expect.objectContaining({ headers: { Authorization: 'Bearer fixture' } }));
   expect(mock.send).toHaveBeenCalledWith({ type: 'response.create', response: expect.objectContaining({
     conversation: 'none', output_modalities: ['audio'], tools: [],
+    instructions: expect.stringContaining('warm, polite and conversational'),
     audio: { output: { voice: 'marin', format: { type: 'audio/pcm', rate: 24000 } } },
     input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: JSON.stringify({ line }) }] }],
   }) });
