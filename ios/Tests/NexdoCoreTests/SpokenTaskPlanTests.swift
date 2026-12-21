@@ -2,6 +2,19 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func spokenTaskMeterDistinguishesSilenceTapsAndSpeech() {
+    var meter = TaskVoiceSignal()
+    #expect(meter.sample(time: 0, average: -160, peak: -160) == .none)
+    #expect(meter.sample(time: 0.1, average: -160, peak: -160) == .ready)
+    #expect(meter.sample(time: 4, average: -160, peak: -160) == .silent)
+    #expect(!meter.hasSignal)
+    #expect(meter.sample(time: 4.1, average: -30, peak: -10) == .none)
+    #expect(meter.sample(time: 4.2, average: -80, peak: -70) == .none)
+    #expect(meter.sample(time: 4.3, average: -48, peak: -35) == .none)
+    #expect(meter.sample(time: 4.4, average: -45, peak: -35) == .speech)
+    #expect(meter.hasSignal)
+}
+
 @Test func spokenTaskLimitsPreserveServerExplanationsAndSeparatePlaybackFailures() {
     let message = "You’ve used all 100 voice minutes this month."
     #expect(APIError.server(429, message).taskVoiceLimitMessage == message)

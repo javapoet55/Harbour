@@ -164,7 +164,7 @@ private struct VoiceConversationView: View {
                             .voicePrimary()
                             .accessibilityIdentifier("voice-start-listening")
                         }
-                        if taskMode && phase == .userSpeaking {
+                        if taskMode && spoken.capturing {
                             Button("Send now") { spoken.submit() }.voicePrimary()
                         } else if !taskMode && phase == .paused {
                             Button("Resume") { Task { await voice.resumeAfterAudioInterruption() } }

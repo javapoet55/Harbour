@@ -271,6 +271,7 @@ struct TaskRefreshChecks {
             mic.emit(.words("Costco milk", final: true))
         case "silent":
             session.done()
+            mic.emit(.failed("The recording was silent."))
             try await wait { session.error != nil }
             expect(!dismissed && session.phase == .idle, "Expected a visible retry")
         case "pause":

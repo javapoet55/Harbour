@@ -57,7 +57,7 @@ final class SpokenTaskSession: ObservableObject {
         switch phase {
         case .connecting: return "Preparing microphone…"
         case .listening: return "Listening…"
-        case .userSpeaking: return transcript.isEmpty ? "Hearing you…" : "Listening…"
+        case .userSpeaking: return "Hearing you…"
         case .processing: return waitingForFinal ? "Finishing dictation…" : "Understanding…"
         case .toolExecution: return "Saving task…"
         case .assistantSpeaking: return "OpenAI reply…"
@@ -187,8 +187,8 @@ final class SpokenTaskSession: ObservableObject {
         case let .failed(message):
             guard capturing || waitingForFinal || phase == .connecting else { return }
             // A late recognizer error must not discard already displayed words.
-            if waitingForFinal { planTranscript() }
-            else { fail(message) }
+            if waitingForFinal && (!transcript.isEmpty || (finishAfterSave && !tasks.isEmpty)) { planTranscript() }
+            else { reply = ""; fail(message) }
         }
     }
 
@@ -240,7 +240,7 @@ final class SpokenTaskSession: ObservableObject {
         silence = nil
         waitingForFinal = true
         phase = .processing
-        armDeadline(generation, seconds: 3)
+        armDeadline(generation, seconds: 8)
         input.endAudio()
     }
 
