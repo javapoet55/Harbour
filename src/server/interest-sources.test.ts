@@ -118,8 +118,11 @@ it('bounds custom slots separately and rejects duplicates, unrelated settings an
     {interests:labels}, {interests:[id,id]}, {interests:['ai']}, {interestSources:[rule,rule]},
     {interestSources:[{...rule,keywords:['elections']}]}, {interestSources:[{...rule,urls:['nasa.gov','www.nasa.gov']}]},
     {interestSources:[{...rule,keywords:['Space','space']}]}, {interestSources:[{...rule,keywords:labels.map((_,i)=>'word '+i).concat(labels.map((_,i)=>'term '+i))}]},
-    {interestSources:[{...rule,urls:labels.map((_,i)=>'site'+i+'.com')}]}
+    {interestSources:[{...rule,urls:Array.from({length:11},(_,i)=>'site'+i+'.com')}]}
   ]) expect((await post({...preferences,...invalid})).status).toBe(400);
+  const urls=Array.from({length:10},(_,i)=>'https://site'+i+'.com');
+  expect((await post({...preferences,interestSources:[{...rule,urls}]})).status).toBe(200);
+  expect((await read()).interestSources[0].urls).toEqual(urls);
   expect((await post({...preferences,interests:[...topics.map(t=>t.id),...labels.slice(0,5)],interestSources:[]})).status).toBe(200);
 });
 it('persists, refreshes, ranks, deduplicates and removes settings with old-client compatibility',async()=>{
