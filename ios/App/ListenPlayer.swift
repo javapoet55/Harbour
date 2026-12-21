@@ -259,7 +259,7 @@ import UIKit
     if !passages.indices.contains(part) { part = 0 }
     current?.key = articleKey + "-\(part)"
     transcript = articleText
-    notice = passages.count > 1 ? "OpenAI narration · Part \(part + 1) of \(passages.count)" : "OpenAI narration"
+    notice = passages.count > 1 ? "Part \(part + 1) of \(passages.count)" : nil
     if let cached = recordings[part] { return try await prepareArticle(cached) }
     guard canNarrate, model.profile?.id == owner else { throw APIError.signedOut }
     let background = UIApplication.shared.beginBackgroundTask(withName: "Article narration")
@@ -310,6 +310,8 @@ import UIKit
         } else if t.mode == "article" {
           guard let item = t.story else { throw APIError.invalidResponse }
           audio = try await articleAudio(item)
+          try Task.checkCancellation()
+          notice = notice.map { "OpenAI narration · " + $0 } ?? "OpenAI narration"
           text = articleText
         } else if let item = t.story, t.mode != "headline" {
           let daily = t.mode == "daily" || t.mode == "pick"
@@ -499,6 +501,25 @@ import UIKit
     save()
     metadata()
   }
+  // Only the visible Now Playing banner samples the output. No microphone,
+  // extra audio session, or high-frequency updates to the whole player.
+  func meterBanner(_ update: (Double?) -> Void) async {
+    let audio = player
+    defer { audio?.isMeteringEnabled = false }
+    while !Task.isCancelled, playing, audio === player {
+      if let audio {
+        guard audio.isPlaying else { return }
+        if !audio.isMeteringEnabled { audio.isMeteringEnabled = true }
+        audio.updateMeters()
+        update(Double(audio.averagePower(forChannel: 0)))
+      } else {
+        // System speech has no exposed audio meter.
+        update(nil)
+      }
+      do { try await Task.sleep(for: .milliseconds(42)) } catch { return }
+    }
+  }
+
   var speech: Bool { player == nil }
   func changeSpeed(_ rate: Float) {
     speed = rate

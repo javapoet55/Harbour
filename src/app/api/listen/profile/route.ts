@@ -6,6 +6,7 @@ import { healthRoute } from '@/server/health/telemetry';
 import { jsonError } from '@/lib/http';
 import { suggestionInput, suggestInterest } from '@/server/interest-suggestions';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
+import { defaultInterests } from '@/lib/custom-interests';
 import { profile, interpret } from '@/server/radio-profile';
 
 const input = z.discriminatedUnion('action', [
@@ -77,7 +78,7 @@ export const POST = healthRoute('POST /api/listen/profile', async (req: Request)
       create: {
         userId,
         radioProfile,
-        interests: JSON.stringify(['ai', 'india', 'business', 'tech']),
+        interests: JSON.stringify(defaultInterests),
         language: 'Any language',
       },
     });

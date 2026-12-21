@@ -45,12 +45,7 @@ struct ListenNow: View {
       ScrollView {
         VStack(spacing: 20) {
           if let t = player.current {
-            Image(systemName: "waveform").font(.system(size: 58)).foregroundStyle(.white).frame(
-              maxWidth: .infinity, minHeight: 128
-            ).background(
-              LinearGradient(
-                colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing),
-              in: RoundedRectangle(cornerRadius: 24))
+            ListenBanner(player: player)
             Text(t.title).font(.title2.bold()).multilineTextAlignment(.center)
             if let notice = player.notice {
               Text(notice).font(.footnote).foregroundStyle(.secondary)
@@ -63,7 +58,10 @@ struct ListenNow: View {
               }.buttonStyle(.borderedProminent)
               Button("Not now") { player.close(); dismiss() }
             }
-            if player.loading { ProgressView(t.mode == "article" ? "Preparing OpenAI narration…" : "Preparing audio…") }
+            if player.loading {
+              if t.mode == "article" { NarrationProgress() }
+              else { ProgressView("Preparing audio…") }
+            }
             if let error = player.error {
               Text(error)
               Button("Retry") { player.start(t) }
@@ -156,5 +154,76 @@ struct ListenNow: View {
         }.pickerStyle(.segmented)
       }
     }
+  }
+}
+
+private struct ListenBanner: View {
+  @ObservedObject var player: ListenPlayer
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scene
+  @State private var waveform = ListenWaveform()
+
+  var body: some View {
+    let active = player.playing && !player.loading && player.error == nil
+      && !player.needsArticlePermission && !reduceMotion && scene == .active
+    ZStack {
+      LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+      if active {
+        Canvas { context, size in
+          let levels = waveform.levels
+          let center = levels.count - 1
+          let spacing = size.width / CGFloat(2 * center + 1)
+          let width = min(5, spacing * 0.58)
+          for index in -center...center {
+            let distance = abs(index)
+            let envelope = cos(.pi / 2 * Double(distance) / Double(center + 1))
+            let height = width + 86 * levels[distance] * envelope
+            let bar = CGRect(x: size.width / 2 + CGFloat(index) * spacing - width / 2,
+                             y: (size.height - height) / 2, width: width, height: height)
+            context.fill(Path(roundedRect: bar, cornerRadius: width / 2),
+                         with: .color(.white.opacity(0.35 + 0.65 * envelope)))
+          }
+        }
+        .padding(.horizontal, 22)
+        .task(id: player.current?.key) {
+          waveform = ListenWaveform()
+          await player.meterBanner { waveform.append(decibels: $0) }
+        }
+      } else {
+        Image(systemName: "waveform").font(.system(size: 58)).foregroundStyle(.white)
+      }
+    }
+    .frame(maxWidth: .infinity).frame(height: 128)
+    .clipShape(RoundedRectangle(cornerRadius: 24))
+    .accessibilityHidden(true)
+  }
+}
+
+private struct NarrationProgress: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scene
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let blue = scheme == .dark ? Color(red: 0.40, green: 0.73, blue: 1)
+      : Color(red: 0.02, green: 0.30, blue: 0.76)
+    let highlight = scheme == .dark ? Color(red: 0.76, green: 0.90, blue: 1)
+      : Color(red: 0.01, green: 0.44, blue: 0.87)
+    let animated = !reduceMotion && scene == .active
+    VStack(spacing: 8) {
+      if animated { ProgressView().tint(blue).accessibilityHidden(true) }
+      else { Image(systemName: "hourglass").foregroundStyle(blue).accessibilityHidden(true) }
+      TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animated)) { timeline in
+        let fraction = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+        let x = animated ? 2 * fraction - 0.5 : -0.5
+        Text("Preparing the narration…")
+          .font(.body.weight(.semibold))
+          .multilineTextAlignment(.center)
+          .foregroundStyle(LinearGradient(colors: [blue, highlight, blue],
+            startPoint: UnitPoint(x: x - 0.34, y: 0.5), endPoint: UnitPoint(x: x + 0.34, y: 0.5)))
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Preparing the narration")
   }
 }

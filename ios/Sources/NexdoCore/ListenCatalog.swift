@@ -87,11 +87,11 @@ struct ListenProfile: Codable, Sendable {
 }
 struct ListenCatalog: Decodable, Sendable {
   static let topics = [
-    "ai", "india", "business", "tech", "world", "health", "sports", "education", "science",
+    "ai", "business", "tech", "world", "health", "sports", "education", "science",
     "leadership", "markets", "startups",
   ]
   static let labels = [
-    "Artificial intelligence", "India politics", "Business", "Technology", "World news",
+    "Artificial intelligence", "Business", "Technology", "World news",
     "Health & wellness", "Sports", "Education", "Science", "Leadership", "Markets & finance",
     "Entrepreneurship",
   ]
@@ -104,7 +104,16 @@ struct ListenCatalog: Decodable, Sendable {
     let category: String, items: [ListenStory], views: [String: [ListenStory]]?, day: String?
   }
   struct Vote: Decodable, Sendable { let key, direction, publisher, category: String }
-  let owner: String, feeds: [Feed], interests: [String], language: String
+  let owner: String, feeds: [Feed]
+  var interests: [String]
+  let language: String
+  // An older server may still return this topic during rollout.
+  mutating func removeRetiredTopics() {
+    interests.removeAll { $0 == "india" }
+    if interests.isEmpty { interests = ["ai", "business", "tech"] }
+    radioProfile?.topics.removeAll { $0 == "india" }
+    if radioProfile?.topics.isEmpty == true { radioProfile?.topics = interests }
+  }
   var interestSources: [ListenInterest]?
   var saved: [ListenStory], dailyMix: [ListenStory]?, radioProfile: ListenProfile?, votes: [Vote]?,
     trending: [String]?

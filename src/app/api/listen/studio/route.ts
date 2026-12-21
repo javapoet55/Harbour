@@ -4,7 +4,7 @@ import { prisma } from '@/server/db';
 import { healthRoute } from '@/server/health/telemetry';
 import { requireUser } from '@/server/auth';
 import { jsonError } from '@/lib/http';
-import { profile, lens } from '@/server/radio-profile';
+import { profile, lens, storedProfile } from '@/server/radio-profile';
 import { answer, history, changes, meetingMatches, reminder } from '@/server/radio-tools';
 import { takeAiQuota, refundAiQuota } from '@/server/ai-quota';
 import { catalog } from '@/lib/listen-discovery';
@@ -75,7 +75,11 @@ export const POST = healthRoute('POST /api/listen/studio', async (req: Request) 
     }
     if (a.action === 'list') {
       const entries = await db.findMany({ where: { userId, kind: { in: ['station', 'vault', 'vote'] } }, orderBy: { updatedAt: 'desc' } });
-      return reply({ entries: entries.map(({ kind, key, value }) => ({ kind, key, ...JSON.parse(value) })) });
+      return reply({ entries: entries.map(({ kind, key, value }) => {
+        const data = JSON.parse(value);
+        if (kind === 'station') data.profile = storedProfile(data.profile);
+        return { kind, key, ...data };
+      }) });
     }
     if (a.action === 'delete') {
       await db.deleteMany({ where: { userId, key: a.key, kind: a.kind } });

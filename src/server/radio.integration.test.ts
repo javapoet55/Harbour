@@ -5,6 +5,7 @@ import { POST as toolsRoute } from '@/app/api/listen/studio/route';
 import { POST as read } from '@/app/api/listen/reader/route';
 import { GET } from '@/app/api/listen/discovery/route';
 import { initial, personalized, slots, excerpt, shareCode, readCode, rankVotes } from '@/lib/radio-plan';
+import { storedProfile } from './radio-profile';
 import { changes, reminder, meetingMatches } from './radio-tools';
 import type { DiscoveryItem, DiscoveryData } from '@/lib/listen-discovery';
 const m = vi.hoisted(() => ({ user: vi.fn(), fetch: vi.fn(), article: vi.fn(), data: vi.fn(), history: vi.fn() }));
@@ -126,6 +127,10 @@ it('keeps a preferred Daily Mix separate from a named custom station', async () 
     await req({ action: 'delete', kind: 'station', key: 'Run' });
     await req({ action: 'clear' }, profileRoute);
   }
+});
+it('keeps radio settings when retiring a topic in an existing profile', () => {
+  expect(storedProfile({...p,topics:['india','sports']})).toEqual({...p,topics:['sports']});
+  expect(storedProfile({...p,topics:['india']})).toEqual({...p,topics:['ai','business','tech']});
 });
 it('rejects invalid profiles and malformed AI output', async () => {
   for (const diff of [{ topics: [] }, { topics: ['bad'] }, { time: '25:70' }, { minutes: 61 }, { limit: -1 }])

@@ -8,7 +8,7 @@ import { defaults, freshness, rank } from './listen-ranking';
 type Topic = typeof topics[number];
 const queries:Record<Topic['id'],string>={
   ai:'AI OR OpenAI OR Anthropic OR ChatGPT OR Gemini OR "artificial intelligence"', tech:'technology OR software OR hardware',
-  india:'India politics OR parliament OR election', world:'international OR global OR diplomatic',
+  world:'international OR global OR diplomatic',
   business:'business OR companies OR earnings', markets:'stocks OR markets OR investing',
   health:'health OR wellness OR medicine', sports:'sports OR football OR basketball OR cricket',
   education:'education OR schools OR universities', science:'science OR research OR discovery',
@@ -19,7 +19,6 @@ const queries:Record<Topic['id'],string>={
 // require evidence in the headline before admitting a result to the feed.
 const signals:Record<Topic['id'],RegExp>={
   ai:/\b(ai|artificial intelligence|machine learning|deep learning|llms?|openai|chatgpt|gpt|anthropic|claude|gemini|deepmind|deepseek|copilot|agentic|hugging face|neural network|language models?|generative models?|foundation models?|mistral|llama|bedrock)\b/i,
-  india:/\b(politic\w*|parliament|lok sabha|rajya sabha|modi|bjp|rahul gandhi|congress|assembly|minister|elections?|polls?|government|cabinet|centre|vot\w*|opposition|party|pm|cm)\b/i,
   business:/\b(business|companies|company|industry|earnings|economy|trade|tariffs?|jobs?|inflation|sales|banks?|ceo|merger|profits?|retail|revenue|acqui\w+|deal|prices?|workers?|corporate)\b/i,
   tech:/\b(tech\w*|ai|software|apps?|hardware|chips?|cloud|cyber\w*|security|google|apple|microsoft|openai|meta|nvidia|amazon|android|iphone|laptops?|internet|robot\w*|smartphone\w*|data|quantum|devices?)\b/i,
   world:/\b(world|international|global|foreign|diploma\w*|nations?|border|treaty|summit|president|minister|military|sanctions?|peace|conflict|elections?|trade|embassy|united nations)\b/i,
@@ -53,7 +52,7 @@ export function isArticleListing(item: Pick<DiscoveryItem, 'kind' | 'url' | 'tit
 }
 
 export function eligibleSupplement(item:DiscoveryItem){
-  if (isArticleListing(item)) return false;
+  if (item.category === 'india' || isArticleListing(item)) return false;
   if(!item.sourceDomain)return true;
   if(directOnly(item.sourceDomain))return false;
   const category=item.category as Topic['id'];
@@ -62,7 +61,6 @@ export function eligibleSupplement(item:DiscoveryItem){
   if(/^(?:platform|developers|docs|status)\./i.test(item.sourceDomain)||/^(?:OpenAI Platform|ChatGPT) .{0,50}settings$/i.test(item.title))return false;
   if(item.title.length<16 || /^[^\p{L}\p{N}]*-/u.test(item.title) ||
     /(?:latest news today|news headlines|home page|paper page -|company profile|game log|scores & fixtures|^marketwatch: stock market news|\/R E P E A T|· discussions| archives$|^director - |^breaking news today|^.{1,45} - custom ai models)/i.test(item.title))return false;
-  if(category==='india'&&!/\b(india[n]?|delhi|lok sabha|rajya sabha|modi|bjp|gandhi|kerala|karnataka|maharashtra|tamil nadu|bengal|punjab|gujarat|uttar pradesh|rajasthan|bihar|telangana|assam)\b/i.test(item.title))return false;
   if(category==='leadership'&&/\b(asset|investment|capital|wealth|portfolio|fund) management\b/i.test(item.title))return false;
   // A publisher landing page can carry today's crawl date and topical words.
   if(/\|\s*(?:breaking|latest) (?:international |world |business )?news\b|^(?:ownership and editorial independence|editorial guidelines|about us|our editorial policies|privacy policy|terms of use|contact us)$/i.test(item.title))return false;
