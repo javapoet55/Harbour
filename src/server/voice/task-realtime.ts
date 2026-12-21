@@ -6,6 +6,8 @@ import { VoiceModelRouter } from './configuration';
 import { recordVoiceTokens } from './tokens';
 import { bytesPerSecond, pcmWave } from './pcm';
 
+export class RealtimeUnavailable extends Error {}
+
 const model = VoiceModelRouter('quickVoiceTask');
 const usage = z.object({
   input_tokens: z.number(), output_tokens: z.number(), total_tokens: z.number(),
@@ -42,7 +44,7 @@ async function turn(session: Session, text: string, instructions: string, parame
   const chunks: Buffer[] = [];
   let size = 0;
   const result = await new Promise<z.infer<typeof completed>>((resolve, reject) => {
-    const fail = () => reject(Error('Realtime turn failed'));
+    const fail = () => reject(new RealtimeUnavailable('Realtime turn failed'));
     signal.addEventListener('abort', fail, { once: true });
     socket.once('error', fail);
     socket.once('close', fail);
@@ -53,7 +55,10 @@ async function turn(session: Session, text: string, instructions: string, parame
       try {
         const event = JSON.parse(raw.toString());
         switch (event.type) {
-          case 'error': return fail();
+          case 'error':
+            if (event.error?.code === 'content_filter' || event.error?.code === 'content_policy_violation')
+              return reject(Error('Realtime content rejected'));
+            return fail();
           case 'response.output_audio.delta': {
             if (parameters || typeof event.delta !== 'string') return fail();
             const chunk = Buffer.from(event.delta, 'base64');
@@ -62,9 +67,13 @@ async function turn(session: Session, text: string, instructions: string, parame
             chunks.push(chunk);
             break;
           }
-          case 'response.done': resolve(completed.parse(event.response)); break;
+          case 'response.done':
+            if (event.response?.status === 'failed' && event.response?.status_details?.error?.type === 'server_error')
+              return fail();
+            resolve(completed.parse(event.response));
+            break;
         }
-      } catch { fail(); }
+      } catch { reject(Error('Invalid Realtime response')); }
     });
     socket.once('close', () => signal.removeEventListener('abort', fail));
   }).finally(() => socket.close());
@@ -83,9 +92,13 @@ async function turn(session: Session, text: string, instructions: string, parame
 
 export async function realtimeDraft(session: Session, text: string, instructions: string, parameters: object) {
   const { output } = await turn(session, text, instructions + ' Call draft_task exactly once.', parameters);
+  // Reasoning metadata is not a tool call. Keep enforcing exactly one
+  // authorized draft and reject extra actions, messages and refusals.
+  const items = output.filter(item => !z.object({ type: z.literal('reasoning') }).safeParse(item).success);
   const [call] = z.tuple([z.object({
     type: z.literal('function_call'), name: z.literal('draft_task'), arguments: z.string(),
-  })]).parse(output);
+    status: z.literal('completed').optional(),
+  })]).parse(items);
   return call.arguments;
 }
 

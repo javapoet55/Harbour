@@ -5,7 +5,9 @@ import { requireUser } from '@/server/auth';
 import { healthRoute, observedFetch } from '@/server/health/telemetry';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
-import { realtimeDraft } from '@/server/voice/task-realtime';
+import { explicitTask } from './dictated-time';
+import { log } from '@/lib/logger';
+import { RealtimeUnavailable, realtimeDraft } from '@/server/voice/task-realtime';
 import { voiceClock } from '@/server/voice/time-context';
 
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -52,8 +54,8 @@ const instructions = [
 
 const schema = { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
 
-// Older iOS builds use the original structured Responses protocol.
-async function legacyDraft(key: string, input: string, signal: AbortSignal) {
+// Structured text planning for older clients and a single transport fallback.
+async function structuredDraft(key: string, input: string, signal: AbortSignal) {
   const res = await observedFetch('https://api.openai.com/v1/responses', {
     method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -81,13 +83,36 @@ async function plan(req: Request) {
     if (!key) return Response.json({ error: 'Task voice is unavailable. Please add your task manually.' }, { status: 503, headers });
     const allowance = await voiceAllowanceResponse(user.id, user.timeZone);
     if (allowance) return allowance;
-    await takeAiQuota(user, 'voice_tasks');
+    const now = new Date();
+    await takeAiQuota(user, 'voice_tasks', now);
+    let stage = 'clock';
     try {
-      const input = JSON.stringify({ clock: voiceClock(user.timeZone), transcript, pending, last });
-      const text = parsed.data.realtime
-        ? await realtimeDraft({ key, userId: user.id, signal: req.signal }, input, instructions, schema)
-        : await legacyDraft(key, input, req.signal);
-      const result = draft.parse(JSON.parse(text || 'null'));
+      const input = JSON.stringify({ clock: voiceClock(user.timeZone, now), transcript, pending, last });
+      const direct = parsed.data.realtime && !pending && !last ? explicitTask(transcript, user.timeZone, now) : undefined;
+      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(25000)]);
+      let raw: unknown = direct;
+      if (!direct) {
+        let text: string | undefined;
+        if (parsed.data.realtime) {
+          stage = 'realtime';
+          try {
+            text = await realtimeDraft({ key, userId: user.id, signal }, input, instructions, schema);
+          } catch (error) {
+            // Never retry a rejected or malformed tool call as a different plan.
+            if (!(error instanceof RealtimeUnavailable) || signal.aborted) throw error;
+            log('warn', 'voice.plan.transport_fallback');
+            stage = 'structured';
+            text = await structuredDraft(key, input, signal);
+          }
+        } else {
+          stage = 'structured';
+          text = await structuredDraft(key, input, signal);
+        }
+        stage = 'json';
+        raw = JSON.parse(text || 'null');
+      }
+      stage = 'validation';
+      const result = draft.parse(raw);
       if (blockedInput(result)) return blockedResponse();
       if (result.action === 'correct' && !last || result.action === 'clarify' && !result.question ||
           ['create', 'correct'].includes(result.action) && !result.title) throw Error('Incomplete plan');
@@ -96,8 +121,9 @@ async function plan(req: Request) {
       }
       return Response.json(result, { headers });
     } catch {
-      await refundAiQuota(user, 'voice_tasks');
-      return Response.json({ error: 'I couldn’t understand that task. Please try again. Nothing was saved.' }, { status: 502, headers });
+      log('warn', 'voice.plan.failed', { stage });
+      await refundAiQuota(user, 'voice_tasks', now);
+      return Response.json({ error: 'Task planning is temporarily unavailable. Nothing was saved. Please try again.' }, { status: 502, headers });
     }
   } catch (error) {
     return jsonError(error);
