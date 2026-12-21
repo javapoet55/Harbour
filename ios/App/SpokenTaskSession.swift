@@ -1,6 +1,19 @@
-import AVFoundation
+import Foundation
 import Combine
-import Speech
+import OSLog
+
+enum TaskSpeechEvent: Sendable {
+    case ready, activity
+    case words(String, final: Bool)
+    case failed(String)
+}
+
+protocol TaskSpeechInput: Sendable {
+    func authorize() async -> Bool
+    func begin(_ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void)
+    func endAudio()
+    func cancel()
+}
 
 /// Capture one utterance at a time. Raw audio stays on this phone and the
 /// microphone is released before the app can play its own OpenAI reply.
@@ -16,13 +29,20 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var conflict: String?
     private weak var model: AppModel?
     private var owner: String?
-    private var executor: VoiceToolExecutor?
+    private var executor: (any VoiceToolExecuting)?
     private let sessionID = UUID()
     private var generation = UUID()
     private let playback = VoicePlayback()
-    private var recognizer: SFSpeechRecognizer?
-    private var recognition: SFSpeechRecognitionTask?
-    private var engine: AVAudioEngine?
+    private let input: any TaskSpeechInput
+    private var finishAfterSave = false
+    private var waitingForFinal = false
+    private var deadline: Task<Void, Never>?
+    private static let log = Logger(subsystem: "com.nexdo.voice", category: "task")
+
+    init(input: any TaskSpeechInput) {
+        self.input = input
+    }
+
     private var silence: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var welcome = SpokenTaskWelcome()
@@ -36,8 +56,9 @@ final class SpokenTaskSession: ObservableObject {
         if conflict != nil { return "Schedule conflict" }
         switch phase {
         case .connecting: return "Preparing microphone…"
-        case .listening, .userSpeaking: return "Listening…"
-        case .processing: return "Understanding…"
+        case .listening: return "Listening…"
+        case .userSpeaking: return transcript.isEmpty ? "Hearing you…" : "Listening…"
+        case .processing: return waitingForFinal ? "Finishing dictation…" : "Understanding…"
         case .toolExecution: return "Saving task…"
         case .assistantSpeaking: return "OpenAI reply…"
         case .paused: return "Muted"
@@ -45,7 +66,7 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
-    func start(model: AppModel, executor: VoiceToolExecutor, onFinish: @escaping () -> Void) async {
+    func start(model: AppModel, executor: any VoiceToolExecuting, onFinish: @escaping () -> Void) async {
         guard phase == .idle, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
         self.model = model
         self.owner = owner
@@ -62,18 +83,13 @@ final class SpokenTaskSession: ObservableObject {
             return
         }
         #endif
-        let authorized = await Self.authorizeSpeech()
+        let authorized = await input.authorize()
         guard valid(token) else { return }
         guard authorized else {
             needsSettings = true
             fail("Allow Speech Recognition for NexDo in Settings to dictate tasks.")
             return
         }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale.current), recognizer.supportsOnDeviceRecognition else {
-            fail("On-device speech recognition is unavailable for this language. Check your iPhone’s Dictation language in Settings.")
-            return
-        }
-        self.recognizer = recognizer
         guard let greeting = welcome.take(profileName: model.profile?.name ?? "") else {
             listen()
             return
@@ -82,11 +98,6 @@ final class SpokenTaskSession: ObservableObject {
         work = Task { await speak(greeting, token: token) }
     }
 
-    private nonisolated static func authorizeSpeech() async -> Bool {
-        await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
-        }
-    }
     private func valid(_ token: UUID) -> Bool {
         generation == token && !Task.isCancelled && owner != nil && model?.profile?.id == owner
             && model?.aiConsent == true && model?.voiceConsent == true
@@ -97,6 +108,7 @@ final class SpokenTaskSession: ObservableObject {
         work?.cancel()
         work = nil
         releaseMicrophone()
+        finishAfterSave = false
         playback.stop()
         phase = .idle
         conflict = nil
@@ -131,94 +143,119 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     private func listen() {
-        guard valid(generation), let recognizer, recognizer.isAvailable else {
-            fail("Speech recognition is unavailable. Please try again.")
-            return
-        }
+        guard valid(generation) else { return }
         generation = UUID()
         let token = generation
         transcript = ""
+        phase = .connecting
         if model?.profile?.preference?.voiceEnabled == false {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
-        let audio = AVAudioSession.sharedInstance()
-        do {
-            try audio.setCategory(.record, mode: .measurement)
-            try audio.setActive(true)
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw APIError.invalidResponse }
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.requiresOnDeviceRecognition = true
-            request.shouldReportPartialResults = true
-            request.taskHint = .dictation
-            Self.installTap(input, format: format, request: request)
-            self.engine = engine
-            recognition = Self.recognize(recognizer, request: request) { [weak self] text, final, failed in
-                guard let self, self.valid(token), self.capturing else { return }
-                if failed { self.fail("I couldn’t hear a complete task. Please try again."); return }
-                if !text.isEmpty && self.transcript != text {
-                    self.reply = ""
-                    self.transcript = text
-                    self.phase = .userSpeaking
-                    self.waitForPause(token, seconds: 1.25)
-                }
-                if final { self.submit() }
-            }
-            engine.prepare()
-            try engine.start()
+        armDeadline(token, seconds: 8)
+        input.begin { [weak self] event in
+            guard let self, self.valid(token) else { return }
+            self.receive(event, token: token)
+        }
+    }
+
+    private func receive(_ event: TaskSpeechEvent, token: UUID) {
+        switch event {
+        case .ready:
+            guard phase == .connecting else { return }
             phase = .listening
-            waitForPause(token, seconds: 35)
-        } catch {
-            if engine == nil { try? audio.setActive(false, options: .notifyOthersOnDeactivation) }
-            fail("The microphone is unavailable. Close any active call and try again.")
+            Self.log.info("Microphone started")
+            armDeadline(token, seconds: 35)
+        case .activity:
+            guard capturing else { return }
+            if phase == .listening {
+                Self.log.info("Detected microphone activity")
+                phase = .userSpeaking
+                reply = ""
+            }
+            waitForPause(token)
+        case let .words(text, final):
+            guard capturing || waitingForFinal else { return }
+            if !text.isEmpty && transcript != text {
+                reply = ""
+                transcript = text
+                if !waitingForFinal {
+                    phase = .userSpeaking
+                    waitForPause(token)
+                }
+            }
+            if final { planTranscript() }
+        case let .failed(message):
+            guard capturing || waitingForFinal || phase == .connecting else { return }
+            // A late recognizer error must not discard already displayed words.
+            if waitingForFinal { planTranscript() }
+            else { fail(message) }
         }
     }
 
-    // AVAudioEngine and Speech invoke their callbacks off the main actor.
-    private nonisolated static func installTap(_ input: AVAudioInputNode, format: AVAudioFormat,
-                                              request: SFSpeechAudioBufferRecognitionRequest) {
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
-    }
-    private nonisolated static func recognize(_ recognizer: SFSpeechRecognizer,
-        request: SFSpeechAudioBufferRecognitionRequest,
-        callback: @escaping @MainActor @Sendable (String, Bool, Bool) -> Void) -> SFSpeechRecognitionTask {
-        recognizer.recognitionTask(with: request) { result, error in
-            let text = result?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let final = result?.isFinal == true
-            let failed = error != nil
-            Task { @MainActor in callback(text, final, failed) }
-        }
-    }
-
-    private func waitForPause(_ token: UUID, seconds: Double) {
+    private func waitForPause(_ token: UUID) {
         silence?.cancel()
         silence = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            do { try await Task.sleep(for: .milliseconds(1250)) } catch { return }
             guard let self, self.valid(token), self.capturing else { return }
+            self.silence = nil
             self.submit()
         }
     }
 
+    private func armDeadline(_ token: UUID, seconds: Int) {
+        deadline?.cancel()
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            guard let self, self.valid(token) else { return }
+            self.deadline = nil
+            if self.waitingForFinal { self.planTranscript() }
+            else if self.capturing { self.submit() }
+            else if self.phase == .connecting { self.fail("The microphone didn’t start. Tap Try again.") }
+        }
+    }
+
     private func releaseMicrophone() {
+        deadline?.cancel()
+        deadline = nil
         silence?.cancel()
         silence = nil
-        if let engine {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            self.engine = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        waitingForFinal = false
+        input.cancel()
+    }
+
+    // Done flushes late recognition and waits for an in-flight plan/save.
+    // Close remains the explicit way to discard an unfinished turn.
+    func done() {
+        if capturing {
+            finishAfterSave = true
+            submit()
+        } else if phase == .processing || phase == .toolExecution {
+            finishAfterSave = true
         }
-        recognition?.cancel()
-        recognition = nil
     }
 
     func submit() {
-        guard capturing, valid(generation), let model else { return }
-        guard !transcript.isEmpty else { fail("No speech detected. Tap Try again when you’re ready."); return }
+        guard capturing, valid(generation) else { return }
+        silence?.cancel()
+        silence = nil
+        waitingForFinal = true
         phase = .processing
+        armDeadline(generation, seconds: 3)
+        input.endAudio()
+    }
+
+    private func planTranscript() {
+        guard capturing || waitingForFinal, valid(generation), let model else { return }
+        guard !transcript.isEmpty else {
+            reply = ""
+            if finishAfterSave && !tasks.isEmpty { finishSession() }
+            else { fail("I didn’t catch a task. Nothing new was saved. Tap Try again or Close.") }
+            return
+        }
+        phase = .processing
+        generation = UUID()
         releaseMicrophone()
+        Self.log.info("Submitting recognized task")
         let token = generation
         let text = transcript
         reply = ""
@@ -229,8 +266,9 @@ final class SpokenTaskSession: ObservableObject {
                 guard valid(token) else { return }
                 switch plan.action {
                 case .finish:
-                    onFinish?()
+                    finishSession()
                 case .clarify:
+                    finishAfterSave = false
                     pending = String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
                     await speak(plan.question ?? "What would you like to add?", token: token)
                 case .create, .correct:
@@ -242,6 +280,12 @@ final class SpokenTaskSession: ObservableObject {
                 if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
             }
         }
+    }
+
+    private func finishSession() {
+        let finish = onFinish
+        stop()
+        finish?()
     }
 
     func confirmConflict() {
@@ -270,6 +314,7 @@ final class SpokenTaskSession: ObservableObject {
             guard valid(token) else { return }
             let result = try JSONDecoder().decode(Result.self, from: data)
             if result.requiresConfirmation == true {
+                finishAfterSave = false
                 proposed = input
                 conflict = result.warnings?.joined(separator: "\n") ?? "This time overlaps your schedule."
                 phase = .idle
@@ -283,6 +328,7 @@ final class SpokenTaskSession: ObservableObject {
             tasks.append(task)
             let date = task.startAt.flatMap(ServerDate.parse)
             model.taskQuery.revealCreatedTask(scheduledAt: date, timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
+            if finishAfterSave { finishSession(); return }
             let when = date.map { " for " + $0.formatted(date: .abbreviated, time: .shortened) } ?? ""
             let verb = input.taskId == nil ? "Added" : "Updated"
             if let warnings = result.warnings, !warnings.isEmpty { self.error = warnings.joined(separator: "\n") }

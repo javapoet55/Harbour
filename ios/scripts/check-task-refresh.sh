@@ -16,6 +16,10 @@ s=(root/'ios/App/FocusSessionStrip.swift').read_text()
 s=(root/'ios/App/AskNexdoView.swift').read_text()
 (out/'Shopping.swift').write_text('import Foundation\n'+s[s.index('struct ShoppingRecommendationContext:'):s.index('struct AskNexdoView:')])
 (out/'Stub.swift').write_text("""import Foundation
+@MainActor final class VoicePlayback {
+    func play(_ data: Data, onComplete: ((Bool) -> Void)? = nil) { onComplete?(!data.isEmpty) }
+    func stop() {}
+}
 struct ExecuteEmailSnapshot: Decodable, Sendable {}
 enum PomodoroStore { static func cancelAlerts(owner: String) async {} }
 struct WeatherLocationProvider {
@@ -30,6 +34,7 @@ PY
   -swift-version 6 -parse-as-library -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   "$repo_root"/ios/Sources/NexdoCore/*.swift \
   "$check_dir/Shopping.swift" "$check_dir/Stub.swift" "$repo_root/ios/Tests/AppModelChecks/UIKitShim.swift" \
+  "$repo_root/ios/App/SpokenTaskSession.swift" \
   "$check_dir/AppModel.swift" "$check_dir/FocusModels.swift" \
   "$repo_root/ios/Tests/AppModelChecks/TaskRefreshChecks.swift" \
   -o "$check_dir/checks"

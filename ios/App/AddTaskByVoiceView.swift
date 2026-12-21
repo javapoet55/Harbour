@@ -111,7 +111,7 @@ private struct VoiceConversationView: View {
     }
     private var needsConsent: Bool { !model.aiConsent || !model.voiceConsent }
 
-    @StateObject private var spoken = SpokenTaskSession()
+    @StateObject private var spoken = SpokenTaskSession(input: DeviceTaskSpeechInput())
     private var taskMode: Bool { !askMode && !calendarOnly && foodContext == nil }
     private var phase: VoicePhase { taskMode ? spoken.phase : voice.phase }
     private var muted: Bool { taskMode ? spoken.phase == .paused : voice.muted }
@@ -136,7 +136,7 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Wait for “Listening…”, then say one task at a time. You can change it after my reply.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "When you see “Listening…”, say one task. Pause to send it or tap Done to save and close.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
                         if taskMode && !needsConsent {
@@ -216,7 +216,15 @@ private struct VoiceConversationView: View {
                         Label("Speaker", systemImage: "speaker.wave.2.fill")
                     }.accessibilityIdentifier("voice-speaker").disabled(needsConsent)
                     Spacer()
-                    Button { if taskMode { spoken.stop(); dismiss() } else { voice.finish(); if phase == .idle { dismiss() } } } label: { Text("Done").foregroundStyle(.white) }
+                    Button {
+                        if taskMode {
+                            if spoken.capturing || phase == .processing || phase == .toolExecution { spoken.done() }
+                            else { spoken.stop(); dismiss() }
+                        } else {
+                            voice.finish()
+                            if phase == .idle { dismiss() }
+                        }
+                    } label: { Text("Done").foregroundStyle(.white) }
                         .voicePrimary().disabled(phase == .closing)
                 }.padding(24)
             }
@@ -256,7 +264,7 @@ private struct VoiceConversationView: View {
             isVisible = true
             voice.onClose = { dismiss() }
             voice.onTokenUsage = { receipt in Task { await model.recordVoiceTokens(receipt) } }
-            voice.onTelemetry = { _ in Task{await model.recordVoiceUsage(sessionID:usageSessionID,duration:activeVoiceSeconds)} }
+            if !taskMode { voice.onTelemetry = { _ in Task{await model.recordVoiceUsage(sessionID:usageSessionID,duration:activeVoiceSeconds)} } }
             if !needsConsent && scenePhase != .background { await start() }
         }
         .onReceive(clock) { _ in
@@ -294,7 +302,7 @@ private struct VoiceConversationView: View {
             recoveryTask?.cancel()
             readyBell?.stop()
             voice.onClose = nil
-            voice.close()
+            if !taskMode { voice.close() }
             executor.clear()
             endBackgroundTask()
         }
