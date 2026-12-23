@@ -29,9 +29,34 @@ function words(text: string) {
   return text.normalize('NFC').toLowerCase().replace(/[’']/g, '').replace(/[.,!?\s]+/g, ' ').trim();
 }
 
+// Only the 720 exact questions produced by explicitTask. The backreference
+// requires the same clock on both sides, with no task or account details.
+const timeQuestion = /^Did you mean ((?:1[0-2]|[1-9])(?::(?:0[1-9]|[1-5]\d))?) AM or \1 PM\?$/;
+
+function numberWords(n: number): string {
+  const small = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+    'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+  if (n < 20) return small[n];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty'];
+  return tens[Math.floor(n / 10)] + (n % 10 ? ' ' + small[n % 10] : '');
+}
+
+// Realtime can transcribe the same clock in digits or words. Accept only
+// equivalent readings of the requested time, in the original AM/PM order.
+function matchesTimeQuestion(clock: string, transcript: string) {
+  const [hour, minute = 0] = clock.split(':').map(Number);
+  const spoken = numberWords(hour) + (minute ? (minute < 10 ? ' oh ' : ' ') + numberWords(minute) : '');
+  const forms = new Set([clock, spoken]);
+  if (!minute) forms.add(clock + ':00');
+  const normalized = words(transcript).replace(/(\d)([ap])/g, '$1 $2').replace(/\b([ap]) m\b/g, '$1m').replace(/-/g, ' ');
+  const parts = /^did you mean (.+) am or (.+) pm$/.exec(normalized);
+  return !!parts && forms.has(parts[1]) && forms.has(parts[2]);
+}
+
 // Called only after authentication, screening, consent and monthly allowance checks.
 export async function taskReplyAudio(owner: Owner, line: string, generate?: () => Promise<Generated>) {
-  const shared = common.has(line);
+  const clock = timeQuestion.exec(line)?.[1];
+  const shared = !!clock || common.has(line);
   if (!shared && line !== welcome(owner.name)) return (await generate?.())?.audio;
 
   // One replaceable greeting per account. A rename or voice change invalidates it.
@@ -50,7 +75,8 @@ export async function taskReplyAudio(owner: Owner, line: string, generate?: () =
     if (!generate) return;
     const { audio, transcript } = await generate();
     // A deviating generation must never become a shared or long-lived reply.
-    if (words(transcript) !== words(line)) throw Error('Unexpected spoken line');
+    const matches = clock ? matchesTimeQuestion(clock, transcript) : words(transcript) === words(line);
+    if (!matches) throw Error('Unexpected spoken line');
     if (audio.length && audio.length <= 512 * 1024) {
       const data = { audio, version, expiresAt: new Date(Date.now() + lifetime) };
       await prisma.taskVoiceClip.upsert({

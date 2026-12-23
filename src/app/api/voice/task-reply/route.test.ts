@@ -304,7 +304,8 @@ it('handles a second independent spoken task and its clarification without losin
 });
 
 it('reuses exact Marin clips across accounts, with one generation for concurrent misses', async () => {
-  const phrases = ['Could you repeat the full task?', 'Saved. Anything else to add?', 'Updated. Anything else to add?',
+  const phrases = ['Did you mean 11:30 AM or 11:30 PM?', 'Did you mean 6 AM or 6 PM?',
+    'Could you repeat the full task?', 'Saved. Anything else to add?', 'Updated. Anything else to add?',
     'Anything else to add?', 'You’re all set.', 'Of course. What would you like to add?'];
   for (const text of phrases) {
     mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript: text.replace('’', "'") }] }])];
@@ -333,4 +334,58 @@ it('never stores a mismatched generation as a personalized greeting', async () =
   mock.events = [delta, done([message])];
   expect((await speak()).status).toBe(200);
   expect(mock.connect).toHaveBeenCalledTimes(2);
+});
+
+it('reuses the original WAV per clock time and expires it after 30 days', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const start = Date.now();
+  vi.setSystemTime(start);
+  const ask = async (transcript: string) => (await (await draft({ transcript })).json()).question;
+  const first = await ask('Read book tomorrow at 11:35');
+  const second = await ask('Call Sam today at 11:36');
+  const generate = (transcript: string, sample: number) => {
+    mock.events = [{ ...delta, delta: Buffer.alloc(2400, sample).toString('base64') },
+      done([{ ...message, content: [{ type: 'output_audio', transcript }] }])];
+  };
+  generate('Did you mean eleven thirty-five a.m. or eleven thirty-five p.m.?', 1);
+  const original = await speak({ text: first });
+  expect(original.status).toBe(200);
+  const audio = Buffer.from(await original.arrayBuffer());
+  expect(audio.subarray(44)).toEqual(Buffer.alloc(2400, 1));
+  generate('Did you mean 11:36A.M. or 11:36 P.M.?', 2);
+  const other = await speak({ text: second });
+  expect(other.status).toBe(200);
+  expect(Buffer.from(await other.arrayBuffer()).subarray(44)).toEqual(Buffer.alloc(2400, 2));
+  await owner();
+  const again = await ask('Buy milk today at 11:35');
+  vi.setSystemTime(start + 30 * 86400000 - 1);
+  expect(Buffer.from(await (await speak({ text: again })).arrayBuffer())).toEqual(audio);
+  expect(mock.connect).toHaveBeenCalledTimes(2);
+  expect(recordVoiceTokens).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(start + 30 * 86400000);
+  generate(first, 3);
+  expect(Buffer.from(await (await speak({ text: again })).arrayBuffer()).subarray(44)).toEqual(Buffer.alloc(2400, 3));
+  expect(mock.connect).toHaveBeenCalledTimes(3);
+});
+
+it('never shares task-specific, invalid or mixed-time questions', async () => {
+  for (const text of ['Did you mean 6 AM or 6 PM? Call Sam', 'Did you mean 0 AM or 0 PM?',
+    'Did you mean 13 AM or 13 PM?', 'Did you mean 4:60 AM or 4:60 PM?', 'Did you mean 4 AM or 5 PM?']) {
+    mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript: text }] }])];
+    mock.connect.mockClear();
+    for (let i = 0; i < 2; i++) expect((await speak({ text })).status).toBe(200);
+    expect(mock.connect).toHaveBeenCalledTimes(2);
+  }
+});
+
+it('rejects a wrong time or extra words before storing a clarification', async () => {
+  const text = 'Did you mean 12:05 AM or 12:05 PM?';
+  for (const transcript of [text.replace('05 PM', '06 PM'), text.replace('AM', 'PM'), text + ' Buy milk.']) {
+    mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript }] }])];
+    expect((await speak({ text })).status).toBe(502);
+  }
+  const transcript = 'Did you mean twelve oh five AM or twelve oh five PM?';
+  mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript }] }])];
+  for (let i = 0; i < 2; i++) expect((await speak({ text })).status).toBe(200);
+  expect(mock.connect).toHaveBeenCalledTimes(4);
 });
