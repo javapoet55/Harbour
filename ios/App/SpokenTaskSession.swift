@@ -197,6 +197,9 @@ final class SpokenTaskSession: ObservableObject {
             if !transcript.isEmpty { waitForPause(token) }
         case .speechEnded:
             guard capturing else { return }
+            // A brief pause after the first word can precede a longer task.
+            // Keep the existing timer running instead of ending input early.
+            if needsMoreSpeech && silence != nil { return }
             Self.log.info("Finishing task dictation after speech paused")
             submit()
         case let .words(text, final):
@@ -237,10 +240,16 @@ final class SpokenTaskSession: ObservableObject {
         planTranscript()
     }
 
+    private var needsMoreSpeech: Bool {
+        pending == nil && !askingForMore && !transcript.isEmpty &&
+            !transcript.contains(where: { $0.isWhitespace })
+    }
+
     private func waitForPause(_ token: UUID) {
+        let delay = needsMoreSpeech ? 1900 : 1050
         silence?.cancel()
         silence = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1050)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             guard let self, self.valid(token), self.capturing else { return }
             self.silence = nil
             self.submit()
@@ -336,7 +345,7 @@ final class SpokenTaskSession: ObservableObject {
                     else { await speak("You’re all set.", token: token, closing: true) }
                 case .clarify:
                     finishAfterSave = false
-                    pending = String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
+                    pending = plan.resetPending == true ? nil : String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
                     await speak(plan.question ?? "What would you like to add?", token: token)
                 case .create, .correct:
                     pending = nil

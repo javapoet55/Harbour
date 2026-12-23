@@ -156,7 +156,9 @@ it('accepts one completed draft with reasoning metadata and rejects incomplete c
   mock.events = [done([{ type: 'reasoning' }, { ...call, status: 'completed' }])];
   expect(await (await draft()).json()).toEqual(task);
   mock.events = [done([{ ...call, status: 'incomplete' }])];
-  expect((await draft()).status).toBe(502);
+  const invalid = await draft();
+  expect(invalid.status).toBe(502);
+  expect(await invalid.json()).toEqual({ error: 'I couldn’t confirm the task details. Nothing was saved. Please say the full task again.' });
 });
 
 it('uses one screened structured fallback on a transport error, never on duplicate calls', async () => {
@@ -251,6 +253,40 @@ it('recovers an empty completed turn but never retries a refusal or a malformed 
   expect(responses).toHaveBeenCalledOnce();
 });
 
+it('asks for a fresh task on a fragment, then resolves the repeated task and PM without a model call', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-23T07:25:00Z'));
+  mock.events = [done([{ type: 'message', content: [{ type: 'output_text', text: 'What?' }] }])];
+  const repeat = await draft({ transcript: 'Adal' });
+  expect(repeat.status).toBe(200);
+  expect(await repeat.json()).toEqual({ action: 'clarify', resetPending: true, question: 'Could you repeat the full task?' });
+  const task = 'Read book tomorrow at 11:30';
+  for (const pending of [undefined, 'Adal']) {
+    expect(await (await draft({ transcript: task, pending })).json()).toMatchObject({
+      action: 'clarify', question: 'Did you mean 11:30 AM or 11:30 PM?',
+    });
+  }
+  expect(await (await draft({ transcript: 'PM', pending: task })).json()).toMatchObject({
+    action: 'create', title: 'Read book', scheduledAt: '2026-12-24T07:30:00.000Z',
+  });
+  expect(mock.connect).not.toHaveBeenCalled();
+});
+
+it('discards a text-only answer instead of treating it as a task or a service outage', async () => {
+  const responses = vi.fn();
+  vi.stubGlobal('fetch', responses);
+  const text = { type: 'message', status: 'completed', content: [{ type: 'output_text', text: 'What task?' }] };
+  mock.events = [done([{ type: 'reasoning' }, text])];
+  const result = await draft();
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ action: 'clarify', resetPending: true, question: 'Could you repeat the full task?' });
+  for (const output of [[{ ...text, status: 'incomplete' }], [text, call, call], [text, { ...call, name: 'other' }]]) {
+    mock.events = [done(output)];
+    expect((await draft()).status).toBe(502);
+  }
+  expect(responses).not.toHaveBeenCalled();
+});
+
 it('handles a second independent spoken task and its clarification without losing the prior task', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-21T07:41:59Z'));
@@ -268,7 +304,7 @@ it('handles a second independent spoken task and its clarification without losin
 });
 
 it('reuses exact Marin clips across accounts, with one generation for concurrent misses', async () => {
-  const phrases = ['Saved. Anything else to add?', 'Updated. Anything else to add?',
+  const phrases = ['Could you repeat the full task?', 'Saved. Anything else to add?', 'Updated. Anything else to add?',
     'Anything else to add?', 'You’re all set.', 'Of course. What would you like to add?'];
   for (const text of phrases) {
     mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript: text.replace('’', "'") }] }])];

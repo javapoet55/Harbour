@@ -91,13 +91,20 @@ async function turn(session: Session, text: string, instructions: string, parame
 }
 
 export async function realtimeDraft(session: Session, text: string, instructions: string, parameters: object) {
-  const { output } = await turn(session, text, instructions + ' Call draft_task exactly once.', parameters);
+  const { output } = await turn(session, text, instructions + ' Call draft_task exactly once, including for clarification. Do not send a message or preamble.', parameters);
   // Reasoning metadata is not a tool call. Keep enforcing exactly one
   // authorized draft and reject extra actions, messages and refusals.
   const items = output.filter(item => !z.object({ type: z.literal('reasoning') }).safeParse(item).success);
   // A completed turn containing only reasoning produced no draft. The
   // structured planner can try once without retrying a refusal or a tool.
   if (items.length === 0) throw new RealtimeUnavailable('No draft returned');
+  // A conversational answer is not a plan. Discard its text and ask for
+  // fresh dictation. Never execute or retry a call accompanied by a message.
+  const message = z.object({
+    type: z.literal('message'), status: z.literal('completed').optional(),
+    content: z.array(z.object({ type: z.literal('output_text'), text: z.string() })).min(1),
+  });
+  if (items.length === 1 && message.safeParse(items[0]).success) return null;
   const [call] = z.tuple([z.object({
     type: z.literal('function_call'), name: z.literal('draft_task'), arguments: z.string(),
     status: z.literal('completed').optional(),

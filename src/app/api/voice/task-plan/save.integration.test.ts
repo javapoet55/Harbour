@@ -13,6 +13,7 @@ vi.mock('@/server/replanner', () => ({ generateReplanProposal: vi.fn() }));
 vi.mock('@/server/voice/task-realtime', () => ({ realtimeDraft: vi.fn(() => { throw Error('Unexpected provider request'); }) }));
 
 it.each([
+  ['Read book tomorrow at 11:30', 'PM', 'Read book', '2026-12-24T07:30:00.000Z'],
   ['Read book today at 11:30', 'PM', 'Read book', '2026-12-23T07:30:00.000Z'],
   ['Read book today at 11:30 PM', '', 'Read book', '2026-12-23T07:30:00.000Z'],
   ['Buy milk tomorrow at 11 AM', '', 'Buy milk', '2026-12-21T19:00:00.000Z'],
