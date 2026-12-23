@@ -1,3 +1,4 @@
+import { youtubePicks } from '@/server/youtube-picks';
 import { readSources, sourceRules } from '@/server/interest-sources';
 import { customLimit, isCustom, validInterest, followedInterests, withoutRetiredTopic } from '@/lib/custom-interests';
 import { quotaDay } from '@/server/ai-quota';
@@ -19,6 +20,7 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
     return reply({...await discoveryData(id,true),owner:id,dailyMix:clips.map(row=>JSON.parse(row.details)),votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
 });
 const action=z.union([
+  z.object({action:z.literal('videos'),category:z.string().refine(validInterest)}),
   z.object({action:z.literal('refresh'),category:z.string().refine(validInterest)}),
   z.object({action:z.enum(['preferences','interestSettings']),interests:z.preprocess(withoutRetiredTopic,z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit)),customEditor:z.boolean().optional(),interestSources:sourceRules.optional(),language:z.enum(discoveryLanguages)}),
   z.object({action:z.enum(['save','remove','launch']),id:z.string().regex(/^[a-f0-9]{64}$/)})
@@ -49,6 +51,11 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
 
     const a=action.safeParse(await body.json().catch(()=>null)).data;
     if(!a)return reply({error:'Check your topics, public website addresses and keywords. Remove duplicates or restricted phrases.'},400);
+    if(a.action==='videos'){
+      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,language:true}});
+      if(!followedInterests(prefs?.interests).includes(a.category))return reply({error:'Choose a followed topic.'},400);
+      return reply(await youtubePicks(a.category,prefs?.language ?? 'Any language'));
+    }
     if(a.action==='refresh'){
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});
       const followed:string[]=followedInterests(prefs?.interests);
