@@ -175,6 +175,23 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Speak your task"].waitForExistence(timeout: 5))
     }
 
+    func testListenPersonalizeAtAccessibilitySize() {
+        app.terminate()
+        app.launchArguments = ["-projects-design-preview", "-nexdo.appearance", "night",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        let tab = app.buttons["navigation.listen"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let personalize = app.buttons["listen.personalize"]
+        XCTAssertTrue(personalize.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["listen.interests"].exists)
+        XCTAssertGreaterThanOrEqual(personalize.frame.height, 44)
+        XCTAssertTrue(personalize.isHittable)
+        personalize.tap()
+        XCTAssertTrue(app.navigationBars["Personalize radio"].waitForExistence(timeout: 5))
+    }
+
     func testListenCustomInterestSources() {
         app.terminate()
         app.launchArguments = ["-projects-design-preview"]

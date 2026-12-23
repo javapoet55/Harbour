@@ -26,14 +26,14 @@ struct ListenTopics: View {
           ForEach(interests) { item in
             Button { editing = item } label: {
               HStack(spacing: 12) {
-                Image(systemName: "newspaper.fill").foregroundStyle(.indigo)
-                  .frame(width: 40, height: 40).background(Color.indigo.opacity(0.1), in: Circle())
+                Image(systemName: "newspaper.fill").foregroundStyle(Color.listenAccent)
+                  .frame(width: 40, height: 40).background(Color.listenChip, in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
                   Text(ListenCatalog.label(item.id)).font(.headline).foregroundStyle(.primary)
-                  Text(summary(item)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                  Text(summary(item)).font(.subheadline).foregroundStyle(Color.listenDetail)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.listenDetail)
               }.contentShape(Rectangle()).padding(.vertical, 4)
             }.buttonStyle(.plain).accessibilityHint("Edit websites and keywords")
               .accessibilityIdentifier("interest.edit." + item.id)
@@ -46,8 +46,7 @@ struct ListenTopics: View {
               Label("Add custom interest", systemImage: "plus.circle.fill")
                 .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(.white)
-                .background(LinearGradient(colors: [.indigo, Color(red: 0.36, green: 0.18, blue: 0.78)],
-                  startPoint: .leading, endPoint: .trailing), in: Capsule())
+                .background(LinearGradient.listenRadio, in: Capsule())
             }.buttonStyle(.plain).accessibilityIdentifier("interest.add")
           }
         } header: {
@@ -55,8 +54,8 @@ struct ListenTopics: View {
             Text("Custom interests").font(.headline)
             Spacer()
             Text("\(interests.count) of \(ListenInterest.limit)").font(.subheadline.bold()).monospacedDigit()
-              .foregroundStyle(.indigo).padding(.horizontal, 10).padding(.vertical, 4)
-              .background(Color.indigo.opacity(0.1), in: Capsule())
+              .foregroundStyle(Color.listenAccent).padding(.horizontal, 10).padding(.vertical, 4)
+              .background(Color.listenChip, in: Capsule())
           }.foregroundStyle(Color.primary).textCase(nil).padding(.bottom, 6)
         } footer: {
           VStack(alignment: .leading, spacing: 6) {
@@ -81,7 +80,7 @@ struct ListenTopics: View {
                 Text(ListenCatalog.label(id)).foregroundStyle(.primary)
                 Spacer()
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                  .font(.title2).foregroundStyle(selected ? Color.indigo : Color.secondary.opacity(0.6))
+                  .font(.title2).foregroundStyle(selected ? Color.listenAccent : Color.secondary.opacity(0.6))
               }.frame(minHeight: 36).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
           }
@@ -116,7 +115,7 @@ struct ListenTopics: View {
         Button("Remove interest", role: .destructive) { interests.removeAll { $0.id == removing?.id } }
       }
       .interactiveDismissDisabled(store.busy != nil)
-    }.tint(.indigo)
+    }.tint(Color.listenAccent)
   }
 
   private func summary(_ item: ListenInterest) -> String {
@@ -238,7 +237,7 @@ private struct InterestEditor: View {
       } label: {
         Label("AI", systemImage: "sparkles").font(.subheadline.bold())
           .padding(.horizontal, 12).padding(.vertical, 6)
-          .foregroundStyle(.white).background(Color.indigo.gradient, in: Capsule())
+          .foregroundStyle(.white).background(Color.listenViolet, in: Capsule())
           .frame(minWidth: 44, minHeight: 44)
       }
       .buttonStyle(.plain).disabled(ListenInterest.clean(name).isEmpty)
@@ -292,7 +291,7 @@ private struct InterestSuggestions: View {
                     Text(verbatim: value).foregroundStyle(.primary)
                     Spacer()
                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                      .font(.title2).foregroundStyle(checked ? Color.indigo : Color.secondary)
+                      .font(.title2).foregroundStyle(checked ? Color.listenAccent : Color.secondary)
                   }.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(!checked && selected.count >= remaining)
@@ -343,6 +342,6 @@ private struct InterestSuggestions: View {
           if !Task.isCancelled { failure = error.localizedDescription }
         }
       }
-    }.tint(.indigo)
+    }.tint(Color.listenAccent)
   }
 }

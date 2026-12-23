@@ -3,6 +3,7 @@ import SwiftUI
 struct ListenMiniPlayer: View {
   @ObservedObject var player: ListenPlayer
   let expand: () -> Void
+  @Environment(\.dynamicTypeSize) private var size
   var body: some View {
     if let t = player.current {
       HStack(spacing: 8) {
@@ -12,8 +13,8 @@ struct ListenMiniPlayer: View {
             VStack(alignment: .leading) {
               Text(player.error ?? (player.loading ? "Preparing audio…" : player.needsArticlePermission ? "Allow OpenAI narration" : "Now playing")).font(
                 .caption
-              ).lineLimit(1)
-              Text(t.title).font(.subheadline.bold()).lineLimit(1)
+              ).lineLimit(size.isAccessibilitySize ? 2 : 1)
+              Text(t.title).font(.subheadline.bold()).lineLimit(size.isAccessibilitySize ? 2 : 1)
             }
             Spacer()
           }
@@ -32,7 +33,7 @@ struct ListenMiniPlayer: View {
         }
         Button("Close player", systemImage: "xmark") { player.close() }.frame(width: 40, height: 44)
       }.labelStyle(.iconOnly).buttonStyle(.plain).padding(.horizontal).padding(.vertical, 6)
-        .foregroundStyle(.white).background(Color.indigo)
+        .foregroundStyle(.white).background(Color.listenViolet)
     }
   }
 }
@@ -48,14 +49,14 @@ struct ListenNow: View {
             ListenBanner(player: player)
             Text(t.title).font(.title2.bold()).multilineTextAlignment(.center)
             if let notice = player.notice {
-              Text(notice).font(.footnote).foregroundStyle(.secondary)
+              Text(notice).font(.footnote).foregroundStyle(Color.listenDetail)
             }
             if player.needsArticlePermission {
               Text("Allow NexDo to send the text of this article and queued articles to OpenAI for narration? New audio uses voice minutes. Closing the player ends this permission.")
                 .font(.subheadline)
               Button("Allow and listen") {
                 player.allowArticleNarration()
-              }.buttonStyle(.borderedProminent)
+              }.buttonStyle(ListenAction())
               Button("Not now") { player.close(); dismiss() }
             }
             if player.loading {
@@ -151,7 +152,7 @@ struct ListenNow: View {
           ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
             Text(String(format: "%g×", rate)).tag(rate)
           }
-        }.pickerStyle(.segmented)
+        }.modifier(ListenPickerStyle())
       }
     }
   }
@@ -167,7 +168,7 @@ private struct ListenBanner: View {
     let active = player.playing && !player.loading && player.error == nil
       && !player.needsArticlePermission && !reduceMotion && scene == .active
     ZStack {
-      LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+      LinearGradient.listenRadio
       if active {
         Canvas { context, size in
           let levels = waveform.levels

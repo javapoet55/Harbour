@@ -83,8 +83,8 @@ struct ListenStoryTools: View {
         ForEach(QuickBriefLength.allCases, id: \.self) { option in
           Text(option.label).tag(option)
         }
-      }.pickerStyle(.segmented)
-      Text("AI narration uses voice minutes.").font(.caption).foregroundStyle(.secondary)
+      }.modifier(ListenPickerStyle())
+      Text("AI narration uses voice minutes.").font(.caption).foregroundStyle(Color.listenDetail)
       Button("AI Quick Brief · " + length.label) {
         var track = store.track(item, mode: "brief")
         track.briefLength = length

@@ -9,7 +9,7 @@ struct ListenLibrary: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Podcasts · \(store.episodes.count)/20").font(.title2.bold())
       if store.episodes.isEmpty {
-        Button("Create your first podcast") { store.tab = "Create" }.buttonStyle(.borderedProminent)
+        Button("Create your first podcast") { store.tab = "Create" }.buttonStyle(ListenAction())
       }
       ForEach(store.episodes) { e in episode(e) }
       Text("Saved stations & notes").font(.title3.bold())
@@ -73,14 +73,14 @@ struct ListenLibrary: View {
         Button("Delete podcast", systemImage: "trash", role: .destructive) { remove = e }
           .labelStyle(.iconOnly)
       }
-      Text(e.language + " · " + e.format).font(.caption).foregroundStyle(.secondary)
+      Text(e.language + " · " + e.format).font(.caption).foregroundStyle(Color.listenDetail)
       if e.ready {
-        HStack {
+        ListenRow {
           Button("Play", systemImage: "play.fill") {
             store.player.play([
               .init(title: e.title, lang: e.language, key: "episode" + e.id, episode: e)
             ])
-          }.buttonStyle(.borderedProminent)
+          }.buttonStyle(ListenAction())
           if FileManager.default.fileExists(atPath: store.player.file(e.id).path) {
             Label("Offline", systemImage: "checkmark.circle").font(.footnote)
           } else {
@@ -131,9 +131,9 @@ struct ListenCreate: View {
         .roundedBorder)
       Text(
         "NexDo uploads your PDF or retrieves the article and sends extracted text to OpenAI. Your account stores the transcript and audio. Uses voice minutes. Up to three podcasts per day."
-      ).font(.footnote).foregroundStyle(.secondary)
+      ).font(.footnote).foregroundStyle(Color.listenDetail)
       Button("Generate podcast", systemImage: "waveform") { store.create() }.buttonStyle(
-        .borderedProminent
+        ListenAction()
       ).disabled(
         store.upload.focus.count > 300 || (store.pdfName == nil && store.upload.url.isEmpty))
     }.listenPanel().disabled(store.busy != nil)

@@ -7,7 +7,7 @@ struct ListenView: View {
     NavigationStack {
       VStack(spacing: 0) {
         ListenChips(
-          items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab)
+          items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab, kind: .tab)
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 16) {
             ListenNotice(store: store)
@@ -19,9 +19,9 @@ struct ListenView: View {
             default: ListenPicks(store: store)
             }
           }.padding()
-        }.background(Color(uiColor: .systemGroupedBackground))
+        }.background(Color.listenPage)
           .id(store.tab).refreshable { await store.refresh() }
-      }.navigationTitle("NexDo Listen").navigationBarTitleDisplayMode(.inline)
+      }.background(Color.listenPage).navigationTitle("NexDo Listen").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .topBarLeading) {
             Button("Interests", systemImage: "slider.horizontal.3") { store.showTopics = true }
@@ -34,6 +34,7 @@ struct ListenView: View {
           }
         }
     }
+    .tint(Color.listenAccent)
     .task(id: store.tab) { await store.refresh() }
     .onChange(of: store.revision) { _, _ in Task { await model.refreshTasks() } }
     .sheet(isPresented: $store.showTopics) { ListenTopics(store: store) }
@@ -63,24 +64,53 @@ struct ListenNotice: View {
 extension View {
   func listenPanel() -> some View {
     padding(16).frame(maxWidth: .infinity, alignment: .leading).background(
-      Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+      Color.listenPanel, in: RoundedRectangle(cornerRadius: 20))
+      .overlay { RoundedRectangle(cornerRadius: 20).stroke(Color.listenDetail.opacity(0.28)).allowsHitTesting(false) }
   }
 }
 struct ListenChips: View {
   let items: [String]
   @Binding var value: String
+  enum Kind { case tab, topic, filter }
+  var kind: Kind = .topic
+
+  @ViewBuilder private func chip(_ id: String) -> some View {
+    let selected = value == id
+    let label = Text(ListenCatalog.label(id))
+    switch kind {
+    case .tab:
+      label.font(.subheadline.bold())
+        .foregroundStyle(selected ? Color.primary : Color.listenDetail)
+        .padding(.horizontal, 6).frame(minHeight: 44)
+        .overlay(alignment: .bottom) {
+          if selected { Capsule().fill(Color.listenAccent).frame(height: 4) }
+        }
+    case .topic:
+      HStack(spacing: 6) {
+        if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+        label
+      }.font(.subheadline.bold()).padding(.horizontal, 13).frame(minHeight: 44)
+        .foregroundStyle(selected ? Color.ink : Color.primary)
+        .background(selected ? Color.lavender : Color.listenChip, in: Capsule())
+    case .filter:
+      label.font(.subheadline.weight(selected ? .bold : .medium))
+        .padding(.horizontal, 12).frame(minHeight: 44)
+        .foregroundStyle(selected ? Color.white : Color.primary)
+        .background(selected ? Color.listenViolet : Color.clear, in: Capsule())
+    }
+  }
+
   var body: some View {
     ScrollViewReader { reader in
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
           ForEach(items, id: \.self) { id in
-            Button(ListenCatalog.label(id)) { value = id }
-              .font(.subheadline.weight(.semibold)).padding(.horizontal, 13).frame(minHeight: 40)
-              .foregroundStyle(value == id ? Color.white : Color.primary)
-              .background(value == id ? Color.indigo : Color.secondary.opacity(0.1), in: Capsule())
+            Button { value = id } label: { chip(id).contentShape(Rectangle()) }
+              .buttonStyle(.plain)
               .accessibilityAddTraits(value == id ? .isSelected : []).id(id)
           }
-        }.padding(.horizontal, 4)
+        }.background(kind == .filter ? Color.listenChip : Color.clear, in: Capsule())
+          .padding(.horizontal, 6)
       }.onChange(of: value, initial: true) { _, v in reader.scrollTo(v, anchor: .center) }
     }.padding(.vertical, 5)
   }
@@ -90,7 +120,7 @@ struct ListenPicks: View {
   var body: some View {
     if let c = store.catalog {
       ListenHero(store: store)
-      HStack {
+      ListenRow {
         Text("Daily Picks").font(.title2.bold())
         Spacer()
         Button("Update topic", systemImage: "arrow.triangle.2.circlepath") {
@@ -107,27 +137,27 @@ struct ListenPicks: View {
             default: break
             }
           }
-        }.font(.caption).disabled(store.busy != nil)
+        }.font(.subheadline.weight(.medium)).disabled(store.busy != nil)
       }
       if store.filter != "Saved" { ListenChips(items: c.interests, value: $store.topic) }
       ListenChips(
-        items: ["For You", "Trending", "Latest", "Listen Only", "Saved"], value: $store.filter)
+        items: ["For You", "Trending", "Latest", "Listen Only", "Saved"], value: $store.filter, kind: .filter)
       if store.filter != "Saved", let rule = c.interestSources?.first(where: { $0.id == store.topic }) {
         Button { store.showTopics = true } label: {
           HStack {
             Image(systemName: "line.3.horizontal.decrease.circle.fill")
             Text((rule.urls.map { String($0.dropFirst(8)) } + rule.keywords).joined(separator: " · "))
-              .multilineTextAlignment(.leading).lineLimit(2)
+              .multilineTextAlignment(.leading)
             Spacer()
             Image(systemName: "chevron.right").font(.caption)
           }.font(.subheadline).padding(12)
-            .background(Color.indigo.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.listenChip, in: RoundedRectangle(cornerRadius: 14))
         }.accessibilityHint("Edit interest sources")
       }
       if let day = c.feeds.first(where: { $0.category == store.topic })?.day,
         store.filter != "Saved"
       {
-        Text("Edition · " + day + " · " + c.language).font(.caption).foregroundStyle(.secondary)
+        Text("Edition · " + day + " · " + c.language).font(.caption).foregroundStyle(Color.listenDetail)
       }
       let rows = c.picks(store.topic, store.filter)
       if rows.isEmpty && store.busy == nil {
@@ -165,6 +195,7 @@ struct ListenCard: View {
   @ObservedObject var store: ListenStore
   let item: ListenStory
   var station = false
+  @Environment(\.dynamicTypeSize) private var size
   @Environment(\.openURL) var openURL
   var saved: Bool { store.catalog?.saved.contains { $0.id == item.id } == true }
   var labels: [String] {
@@ -179,34 +210,30 @@ struct ListenCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .top) {
-        Image(
-          systemName: item.kind == "article"
-            ? "newspaper.fill" : item.kind == "audio" ? "headphones" : "play.rectangle.fill"
-        ).foregroundStyle(.indigo).padding(10).background(
-          .indigo.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        if !size.isAccessibilitySize { ListenArtwork(item: item) }
         VStack(alignment: .leading) {
           Text(item.publisher).font(.subheadline.bold())
-          Text(item.publishedAt + " · " + item.language).foregroundStyle(.secondary).font(.caption)
+          Text(item.publishedAt + " · " + item.language).foregroundStyle(Color.listenDetail).font(.caption)
         }
         Spacer()
         if !station {
           Button(
             saved ? "Remove bookmark" : "Save story",
             systemImage: saved ? "bookmark.fill" : "bookmark"
-          ) { store.bookmark(item) }.labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36)
+          ) { store.bookmark(item) }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
         }
       }
       Text(item.title).font(.headline).fixedSize(horizontal: false, vertical: true)
       if !labels.isEmpty {
-        Text(labels.joined(separator: " · ")).font(.caption.bold()).foregroundStyle(.indigo)
+        Text(labels.joined(separator: " · ")).font(.caption.bold()).foregroundStyle(Color.listenAccent)
       }
-      HStack {
+      ListenRow {
         if item.kind == "article" {
           if item.eligible {
             Button("Listen", systemImage: "play.fill") {
               store.player.play([store.track(item, mode: "article", station: station)])
               store.showPlayer = true
-            }.buttonStyle(.borderedProminent)
+            }.buttonStyle(ListenAction())
               .frame(minHeight: 44)
               .accessibilityHint("Uses OpenAI narration and voice minutes")
               .accessibilityIdentifier("listen.article." + item.id)
@@ -234,7 +261,7 @@ struct ListenCard: View {
             }
             if let url = item.link { ShareLink(item: url) }
           } label: {
-            Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 40)
+            Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
           }.accessibilityLabel("Story actions")
         }
         Spacer()

@@ -7,45 +7,45 @@ struct ListenHero: View {
     let rows = store.lineup
     let storyCount = rows.count == 1 ? "1 story" : "\(rows.count) stories"
     VStack(alignment: .leading, spacing: 12) {
-      HStack {
+      ListenRow {
         Label("MY AI RADIO", systemImage: "waveform").font(.caption.bold())
         Spacer()
-        Button("Tune radio", systemImage: "slider.horizontal.3") {
+        Button("Personalize", systemImage: "slider.horizontal.3") {
           store.tab = "My AI Radio"
           store.showProfile = true
-        }.labelStyle(.iconOnly).font(.title2)
+        }.buttonStyle(ListenAction(outlined: true))
+          .accessibilityLabel("Personalize radio")
+          .accessibilityIdentifier("listen.personalize")
       }
-      Text(daily ? "Daily Mix" : "Your playlist").font(.largeTitle.bold())
+      ListenRow {
+        Text(daily ? "Daily Mix" : "Your playlist").font(.largeTitle.bold()).layoutPriority(1)
+        ListenRibbon(player: store.player).frame(minWidth: 64, maxWidth: .infinity)
+      }
       Text(
         daily
           ? "Coral & Ash · \(storyCount) · Up to 10 min"
           : "\(storyCount) · " + (store.profile.mode ?? "Everyday")
       ).font(.subheadline)
       if let first = rows.first {
-        Text(first.title).font(.headline).lineLimit(3)
+        Text(first.title).font(.headline).fixedSize(horizontal: false, vertical: true)
       } else {
         Text("Choose more topics or refresh your picks.")
       }
-      HStack {
-        Button("Play all", systemImage: "play.fill") { store.radio() }.buttonStyle(
-          .borderedProminent
-        ).tint(.white).foregroundStyle(.indigo).disabled(rows.isEmpty)
+      ListenRow {
+        Button("Play all", systemImage: "play.fill") { store.radio() }
+          .buttonStyle(ListenAction()).disabled(rows.isEmpty)
         if store.tab != "My AI Radio" {
-          Button("See lineup") { store.tab = "My AI Radio" }.buttonStyle(.bordered).tint(.white)
+          Button("See lineup", systemImage: "list.bullet") { store.tab = "My AI Radio" }
+            .buttonStyle(ListenAction(outlined: true))
         }
       }
       if daily || store.profile.format == "brief" || store.profile.format == "article" {
         Text(
           "AI playback shares story text and preferences with OpenAI. New recordings use voice minutes."
-        ).font(.caption).opacity(0.9)
+        ).font(.caption)
       }
     }.padding(20).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.white)
-      .background(
-        LinearGradient(
-          colors: [
-            Color(red: 0.12, green: 0.09, blue: 0.36), Color(red: 0.35, green: 0.18, blue: 0.72),
-          ], startPoint: .topLeading, endPoint: .bottomTrailing),
-        in: RoundedRectangle(cornerRadius: 24))
+      .background(LinearGradient.listenRadio, in: RoundedRectangle(cornerRadius: 24))
   }
 }
 struct ListenRadio: View {
@@ -62,7 +62,7 @@ struct ListenRadio: View {
       ) {
         Text("Daily Mix").tag(true)
         Text("Custom").tag(false)
-      }.pickerStyle(.segmented)
+      }.modifier(ListenPickerStyle())
       if store.profile.daily == false {
         Picker(
           "Format",
@@ -72,7 +72,7 @@ struct ListenRadio: View {
           Text("Headlines").tag("headline")
           Text("AI briefs").tag("brief")
           Text("Articles").tag("article")
-        }.pickerStyle(.segmented)
+        }.modifier(ListenPickerStyle())
         Picker(
           "Stories",
           selection: Binding(
@@ -93,11 +93,11 @@ struct ListenRadio: View {
           get: { store.profile.mode ?? "Everyday" }, set: { store.profile.mode = $0 })
       ) {
         ForEach(["Everyday", "Driving", "Workout"], id: \.self) { Text($0) }
-      }.pickerStyle(.segmented)
-      HStack {
+      }.modifier(ListenPickerStyle())
+      ListenRow {
         Button("Personalize") { store.showProfile = true }
         Spacer()
-        Button("Save mix") { store.configure("save") }.buttonStyle(.borderedProminent)
+        Button("Save mix") { store.configure("save") }.buttonStyle(ListenAction())
       }
       if store.profile.routine != "On demand" {
         Button("Schedule \(store.profile.routine) at \(store.profile.time)") { schedule = true }
@@ -113,7 +113,7 @@ struct ListenRadio: View {
     ForEach(Array(rows.enumerated()), id: \.element.id) { i, item in
       VStack(alignment: .leading, spacing: 8) {
         if let change = store.changes.first(where: { $0.id == item.id }) {
-          Text(change.label).font(.caption.bold()).foregroundStyle(.indigo)
+          Text(change.label).font(.caption.bold()).foregroundStyle(Color.listenAccent)
           if let previous = change.previous { Text(previous).font(.footnote) }
         }
         HStack {
