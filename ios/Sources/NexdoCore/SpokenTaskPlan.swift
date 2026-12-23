@@ -127,6 +127,8 @@ struct SpokenTaskPlan: Decodable, Sendable {
     let durationMin: Int?
     let scheduledAt: String?
     let question: String?
+    // Older servers omit this for ordinary AM/PM and scheduling clarifications.
+    var resetPending: Bool? = nil
 
     struct Mutation: Encodable, Sendable {
         let title: String

@@ -226,7 +226,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "fragmentPause", "repeatTask", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -253,6 +253,12 @@ struct TaskRefreshChecks {
                 return Reply(body: "fixture", headers: ["Content-Type": "audio/wav"])
             case planning:
                 let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                if scenario == "repeatTask" {
+                    expect(data["pending"] == nil, "A discarded fragment must not carry into the next task")
+                    if data["transcript"] as? String == "Adal" {
+                        return Reply(body: #"{"action":"clarify","resetPending":true,"question":"Could you repeat the full task?"}"#)
+                    }
+                }
                 if scenario == "doneForNow", data["transcript"] as? String == "I'm done for now" {
                     return Reply(body: #"{"action":"finish"}"#)
                 }
@@ -334,6 +340,20 @@ struct TaskRefreshChecks {
             mic.emit(.words("Buy groceries tomorrow at 5 PM", final: true))
             try await wait { session.tasks.count == 1 && session.capturing }
             expect(MockProtocol.state.count(audio) == 2, "Expected spoken confirmation")
+        case "fragmentPause":
+            mic.emit(.words("Adal", final: false))
+            mic.emit(.speechEnded)
+            try await Task.sleep(for: .milliseconds(1150))
+            expect(mic.endCount == 0 && session.capturing, "Give an opening fragment time to resolve")
+            mic.emit(.activity)
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { session.tasks.count == 1 && session.capturing }
+        case "repeatTask":
+            mic.emit(.words("Adal", final: true))
+            try await wait { session.capturing && session.reply == "Could you repeat the full task?" }
+            expect(session.tasks.isEmpty && session.error == nil, "Repeat without a save or an outage")
+            mic.emit(.words("Costco milk", final: true))
+            try await wait { session.tasks.count == 1 && session.capturing }
         case "partialOnly":
             mic.emit(.words("Costco milk", final: false))
             try await wait { session.tasks.count == 1 && session.capturing }
@@ -439,7 +459,7 @@ struct TaskRefreshChecks {
             if scenario == "conflict" { expect(!dismissed && session.conflict != nil, "Conflict must await approval") }
         }
         let sends = ["silent", "cancel", "noise", "emptyFinal", "noWords", "clarifyNo"].contains(scenario) ? 0 : (scenario == "secondTask" ? 2 : 1)
-        let plans = ["clarifyNo", "doneForNow"].contains(scenario) ? 2 : sends
+        let plans = ["clarifyNo", "doneForNow", "repeatTask"].contains(scenario) ? 2 : sends
         expect(MockProtocol.state.count(planning) == plans && MockProtocol.state.count(saving) == sends, "Missing or duplicate submission")
         expect(account.tasks.count == (scenario == "conflict" ? 0 : sends), "Unexpected save")
         session.stop()

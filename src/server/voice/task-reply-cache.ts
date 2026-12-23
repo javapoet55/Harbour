@@ -13,6 +13,7 @@ const common = new Set([
   'Anything else to add?',
   'You’re all set.',
   'Of course. What would you like to add?',
+  'Could you repeat the full task?',
 ]);
 const lifetime = 30 * 86400000;
 const profile = VoiceModelRouter('quickVoiceTask') + ':marin:pcm24:v1';

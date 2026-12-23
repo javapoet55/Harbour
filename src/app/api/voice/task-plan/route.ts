@@ -86,6 +86,18 @@ function asksForNextTask(text: string) {
   return /^(?:please )?next(?: task)?(?: please)?$/i.test(text.replace(/[.,!?\s]+/g, ' ').trim());
 }
 
+// A short, isolated opening sound can be an unfinished dictation. Do not
+// infer a task or a time from it. Short answers with context go through as usual.
+function openingFragment(text: string) {
+  return /^[a-z]{1,5}[.!?,]?$/i.test(text.trim());
+}
+
+function repeatTask() {
+  return Response.json({
+    action: 'clarify', resetPending: true, question: 'Could you repeat the full task?',
+  }, { headers });
+}
+
 // Only draft a task. The phone binds corrections to its last saved task and
 // submits through the existing authenticated, conflict-aware task tools.
 async function plan(req: Request) {
@@ -100,10 +112,13 @@ async function plan(req: Request) {
     if (endsTaskConversation(transcript)) return Response.json({ action: 'finish' }, { headers });
     // Older phones append every clarification to pending. A standalone
     // navigation command must never become a task or part of the next title.
-    const pending = prior && asksForNextTask(prior) ? undefined : prior;
+    // Build 45 appends even a repeat request to pending.
+    const discardFragment = parsed.data.realtime && !last && prior && openingFragment(prior);
+    const pending = prior && (asksForNextTask(prior) || discardFragment) ? undefined : prior;
     if (asksForNextTask(transcript)) {
       return Response.json({ action: 'clarify', question: 'Of course. What would you like to add?' }, { headers });
     }
+    if (parsed.data.realtime && !pending && !last && openingFragment(transcript)) return repeatTask();
     const now = new Date();
     let stage = 'clock';
     try {
@@ -118,7 +133,9 @@ async function plan(req: Request) {
         if (parsed.data.realtime) {
           stage = 'realtime';
           try {
-            text = await realtimeDraft({ key, userId: user.id, signal }, input, instructions, schema);
+            const answer = await realtimeDraft({ key, userId: user.id, signal }, input, instructions, schema);
+            if (answer === null) return repeatTask();
+            text = answer;
           } catch (error) {
             // Never retry a rejected or malformed tool call as a different plan.
             if (!(error instanceof RealtimeUnavailable) || signal.aborted) throw error;
@@ -147,7 +164,10 @@ async function plan(req: Request) {
       const reason = error instanceof z.ZodError ? 'invalid_shape'
         : error instanceof SyntaxError ? 'invalid_json' : 'unavailable';
       log('warn', 'voice.plan.failed', { stage, reason });
-      return Response.json({ error: 'Task planning is temporarily unavailable. Nothing was saved. Please try again.' }, { status: 502, headers });
+      const message = reason === 'unavailable'
+        ? 'Task planning is temporarily unavailable. Nothing was saved. Please try again.'
+        : 'I couldn’t confirm the task details. Nothing was saved. Please say the full task again.';
+      return Response.json({ error: message }, { status: 502, headers });
     }
   } catch (error) {
     return jsonError(error);
