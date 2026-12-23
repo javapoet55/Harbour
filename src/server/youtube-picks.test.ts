@@ -184,3 +184,32 @@ it('retains recent finance picks and expands only for the missing English slots'
   expect(result.videos.map(v=>v.id)).toEqual([older,...rows.reverse()].map(v=>v.id));
   expect(details).not.toContain(row(17,200).id);
 });
+
+it('selects the most viewed ten English entertainment uploads from the requested lineup',async()=>{
+  vi.useFakeTimers();
+  const recent=Array.from({length:12},(_,i)=>row(i,72,100000+i,2000-i));
+  const dubbed=row(13,1,999999);
+  dubbed.snippet.defaultAudioLanguage='hi';
+  const outsider=row(14,1,900000);
+  Object.assign(outsider.snippet,{channelId:'JeffSu'});
+  const {handles,details}=creatorsMock([...recent,dubbed,outsider,row(15,73,999999)],['Netflix','RottenTomatoesTV']);
+  const result=await youtubePicks('entertainment');
+  expect(handles).toEqual(new Set([
+    'Netflix','WatchMojo','marvel','jimmykimmellive','RottenTomatoesTRAILERS',
+    'FilmTheory','warnerbros','universalpictures','primevideo','ScreenRant',
+    'CinemaSins','EntertainmentTonight','AccessHollywood','emergencyawesome','ScreenJunkies',
+    'enews','VanityFair','WIRED','TheCriticalDrinker','NewRockstars',
+    'JeremyJahns','ChrisStuckmann','heavyspoilers','Collider','RottenTomatoesTV'
+  ]));
+  expect(details).toHaveLength(14);
+  expect(result.videos.map(v=>v.id)).toEqual(recent.slice(2).reverse().map(v=>v.id));
+  expect((await youtubePicks('money')).videos).toEqual([]);
+});
+it('only expands entertainment when needed and keeps all nine recent qualifiers',async()=>{
+  const recent=Array.from({length:9},(_,i)=>row(i,10,20000+i));
+  const older=row(10,96,80000);
+  const {details}=creatorsMock([...recent,older,row(11,100,60000),row(12,200,999999)],['WIRED','marvel']);
+  const result=await youtubePicks('entertainment');
+  expect(result.videos.map(v=>v.id)).toEqual([older,...recent.reverse()].map(v=>v.id));
+  expect(details).not.toContain(row(12,200).id);
+});

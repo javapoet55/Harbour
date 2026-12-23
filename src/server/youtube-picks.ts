@@ -100,6 +100,17 @@ const aiCreators = [
   'ColeMedin','AIJason','nateherk','GregIsenberg','AlexFinnOfficial','ai-foundations',
   'HostingerAcademy','TechWithTim','kodekloud','RileyBrownAI','GodaGo','intheworldofai','borntoDev'
 ];
+const entertainmentCreators = [
+  'Netflix','WatchMojo','marvel','jimmykimmellive','RottenTomatoesTRAILERS',
+  'FilmTheory','warnerbros','universalpictures','primevideo','ScreenRant',
+  'CinemaSins','EntertainmentTonight','AccessHollywood','emergencyawesome','ScreenJunkies',
+  'enews','VanityFair','WIRED','TheCriticalDrinker','NewRockstars',
+  'JeremyJahns','ChrisStuckmann','heavyspoilers','Collider','RottenTomatoesTV'
+];
+const creatorGroups = {ai:aiCreators, money:moneyCreators, entertainment:entertainmentCreators};
+function isCreatorTopic(id:string):id is keyof typeof creatorGroups {
+  return Object.hasOwn(creatorGroups,id);
+}
 const channel = z.object({id:z.string().min(1),contentDetails:z.object({
   relatedPlaylists:z.object({uploads:z.string().min(1)})
 })});
@@ -108,8 +119,8 @@ const windows = [72, 7*24, 30*24, 365*24, Infinity];
 const byViews = (a:Pick,b:Pick)=>b.views-a.views || b.likes-a.likes || b.publishedAt.localeCompare(a.publishedAt);
 
 // Use actual uploads rather than matching channel names in free-text search.
-async function creatorPicks(key:string, now:number, topic:'ai'|'money'):Promise<Result> {
-  const creators = topic==='money' ? moneyCreators : aiCreators;
+async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups):Promise<Result> {
+  const creators = creatorGroups[topic];
   const owners = new Map<string,string>();
   const published = new Map<string,number>();
   let failed = false;
@@ -207,7 +218,7 @@ async function collect(query:string, key:string, category:string, now:number):Pr
 }
 
 export async function youtubePicks(category:string):Promise<Result> {
-  if (category!=='money' && !validInterest(category)) throw Error('Invalid topic');
+  if (!isCreatorTopic(category) && !validInterest(category)) throw Error('Invalid topic');
   const key = process.env.YOUTUBE_API_KEY?.trim();
   if (!key) return {status:'disabled',videos:[]};
   const cacheKey = category === 'tech' ? 'ai' : category;
@@ -217,7 +228,7 @@ export async function youtubePicks(category:string):Promise<Result> {
   if (!entry) {
     // Bound cold searches and coalesce simultaneous requests per server instance.
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
-    const pending = (cacheKey==='ai' || cacheKey==='money'
+    const pending = (isCreatorTopic(cacheKey)
       ? creatorPicks(key,now,cacheKey)
       : collect(focusedQueries.get(category) ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label),key,category,now))
       .catch(():Result=>{
