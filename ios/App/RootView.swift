@@ -2325,6 +2325,8 @@ struct TaskEditor: View {
     @State private var voicePresentationID = UUID()
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .title3) private var taskNameSize: CGFloat = 20 * 0.8
     @FocusState private var focusedField: Field?
 
     private enum Field { case title, notes }
@@ -2347,7 +2349,7 @@ struct TaskEditor: View {
                     VStack(alignment: .leading, spacing: spacing) {
                         TaskEditorLabel(title: "TASK NAME", icon: "list.bullet")
                         TextField("Task name", text: $title, prompt: Text("What needs to get done?").foregroundStyle(Color(uiColor: .secondaryLabel)), axis: .vertical)
-                            .font(.title3.weight(.semibold)).lineLimit(1...3)
+                            .font(.system(size: taskNameSize, weight: .semibold)).lineLimit(1...3)
                             .focused($focusedField, equals: .title)
                             .accessibilityLabel("Task name")
                             .padding(.horizontal, 12).padding(.vertical, 10)
@@ -2456,13 +2458,32 @@ struct TaskEditor: View {
                     .font(.title3.weight(.semibold)).foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(TaskCreationStyle.voiceGradient, in: Circle())
-                    .padding(5).background(TaskCreationStyle.accent.opacity(0.16), in: Circle())
-                    .padding(4).background(TaskCreationStyle.accent.opacity(0.08), in: Circle())
+                    .padding(9)
+                    .background {
+                        if reduceMotion || scenePhase != .active || showingVoice || model.busy || checkingAvailability {
+                            microphoneHalo(expanded: false)
+                        } else {
+                            PhaseAnimator([false, true]) { expanded in
+                                microphoneHalo(expanded: expanded)
+                            } animation: { _ in .easeInOut(duration: 1.15) }
+                        }
+                    }
+                    .contentShape(Circle())
             }
             .accessibilityLabel("Add task by voice")
             .accessibilityIdentifier("task-editor-voice")
             .disabled(model.busy || checkingAvailability)
         }.buttonStyle(.plain)
+    }
+
+    private func microphoneHalo(expanded: Bool) -> some View {
+        ZStack {
+            Circle().fill(TaskCreationStyle.accent.opacity(expanded ? 0.08 : 0.20))
+                .scaleEffect(expanded ? 0.92 : 0.80)
+            Circle().fill(TaskCreationStyle.accent.opacity(expanded ? 0.05 : 0.12))
+                .scaleEffect(expanded ? 1.07 : 0.92)
+        }
+        .allowsHitTesting(false)
     }
 
     private var notesRow: some View {

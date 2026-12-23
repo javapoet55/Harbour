@@ -71,6 +71,21 @@ async function structuredDraft(key: string, input: string, signal: AbortSignal) 
   return output.find(o => o.type === 'message')?.content?.find(c => c.type === 'output_text')?.text;
 }
 
+// Build 43 handles short replies locally, but sends longer goodbyes here.
+// Match the whole turn so a quoted goodbye or a correction stays a task.
+function endsTaskConversation(transcript: string) {
+  const words = transcript.toLowerCase().replace(/['’]/g, '').replace(/[.,!?\s]+/g, ' ').trim()
+    .replace(/ (?:thanks|thank you)$/, '');
+  const phrase = words.replace(/^no /, '');
+  if (/^(?:im done|i am done|im all done|i am all done|all done|nothing else)(?: for now| for today)?$/.test(phrase)) return true;
+  if (/^(?:done|thats all|thats it|that is all|that is it) for (?:now|today)$/.test(phrase)) return true;
+  return /^(?:goodbye|good bye|bye|end (?:the |this )?(?:conversation|session))$/.test(phrase) || words === 'no more tasks';
+}
+
+function asksForNextTask(text: string) {
+  return /^(?:please )?next(?: task)?(?: please)?$/i.test(text.replace(/[.,!?\s]+/g, ' ').trim());
+}
+
 // Only draft a task. The phone binds corrections to its last saved task and
 // submits through the existing authenticated, conflict-aware task tools.
 async function plan(req: Request) {
@@ -78,12 +93,19 @@ async function plan(req: Request) {
     const user = await requireUser();
     const parsed = request.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return Response.json({ error: 'Allow voice and speak one short task.' }, { status: 400, headers });
-    const { transcript, pending, last } = parsed.data;
-    if (blockedInput([transcript, pending, last])) return blockedResponse();
+    const { transcript, pending: prior, last } = parsed.data;
+    if (blockedInput([transcript, prior, last])) return blockedResponse();
     const key = process.env.OPENAI_API_KEY;
     if (!key) return Response.json({ error: 'Task voice is unavailable. Please add your task manually.' }, { status: 503, headers });
     const allowance = await voiceAllowanceResponse(user.id, user.timeZone);
     if (allowance) return allowance;
+    if (endsTaskConversation(transcript)) return Response.json({ action: 'finish' }, { headers });
+    // Older phones append every clarification to pending. A standalone
+    // navigation command must never become a task or part of the next title.
+    const pending = prior && asksForNextTask(prior) ? undefined : prior;
+    if (asksForNextTask(transcript)) {
+      return Response.json({ action: 'clarify', question: 'Of course. What would you like to add?' }, { headers });
+    }
     const now = new Date();
     let stage = 'clock';
     try {

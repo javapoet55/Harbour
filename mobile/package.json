@@ -85,6 +85,9 @@
   },
   "private": true,
   "overrides": {
+    "simple-plist": {
+      "plist": "5.0.1"
+    },
     "@firebase/firestore": {
       "@grpc/grpc-js": "^1.13.7"
     }

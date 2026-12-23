@@ -78,7 +78,10 @@ import Testing
     for text in ["Yes", "Yeah!", "Yes, please", "One more"] {
         #expect(TaskFollowUpAnswer(text) == .accept)
     }
-    for text in ["No, make that noon", "Yes, buy milk", "Call Noah", "Buy no sugar cereal", "Finish slides", ""] {
+    for text in ["Next", "NEXT, please!", "Next task", "Please next task."] {
+        #expect(TaskFollowUpAnswer(text) == .next)
+    }
+    for text in ["Next Tuesday", "Next, buy milk", "Next task is lunch", "No, make that noon", "Yes, buy milk", "Call Noah", "Buy no sugar cereal", "Finish slides", ""] {
         #expect(TaskFollowUpAnswer(text) == .other)
     }
 }
@@ -91,4 +94,14 @@ import Testing
         let event = mic.sample(seconds: 0.95, rms: 0.00001, peak: 0.00002)
         #expect(event == (short ? .pause : .none))
     }
+}
+
+@Test func spokenTaskUsesTheAccountDayForConfirmations() throws {
+    let now = try #require(ServerDate.parse("2026-12-23T03:21:00Z"))
+    let date = try #require(ServerDate.parse("2026-12-23T03:22:00Z"))
+    let later = try #require(ServerDate.parse("2026-12-23T08:05:00Z"))
+    let zone = "America/Los_Angeles"
+    #expect(SpokenTaskConfirmation.when(date, timeZone: zone, now: now).hasPrefix("today at "))
+    #expect(SpokenTaskConfirmation.when(later, timeZone: zone, now: now).hasPrefix("tomorrow at "))
+    #expect(SpokenTaskConfirmation.when(later, timeZone: "UTC", now: now).hasPrefix("today at "))
 }

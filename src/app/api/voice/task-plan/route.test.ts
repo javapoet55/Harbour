@@ -64,3 +64,18 @@ it('rejects unsafe replies and rejects unusable plans without returning upstream
   }
   expect(refundAiQuota).not.toHaveBeenCalled();
 });
+
+it('treats Next as a prompt with no task draft, even with the previous task attached', async () => {
+  const last = { title: 'App Store release', durationMin: 30 };
+  for (const transcript of ['Next', 'Next task.', 'NEXT, please!', 'Please next task']) {
+    const res = await send({ transcript, last, realtime: true });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ action: 'clarify', question: 'Of course. What would you like to add?' });
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  answer(task);
+  expect(await (await send({ last, pending: 'Next', transcript: 'Buy milk next Tuesday' })).json()).toEqual(task);
+  const input = JSON.parse(JSON.parse(upstream.mock.calls[0][1].body).input);
+  expect(input.transcript).toBe('Buy milk next Tuesday');
+  expect(input.pending).toBeUndefined();
+});

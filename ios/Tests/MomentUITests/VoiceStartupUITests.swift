@@ -14,6 +14,7 @@ import XCTest
 
         let allowAndStart = app.buttons["Allow and start"]
         XCTAssertTrue(allowAndStart.waitForExistence(timeout: 5))
+        XCTAssertEqual(allowAndStart.frame.midX, app.frame.midX, accuracy: 2)
         allowAndStart.tap()
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")

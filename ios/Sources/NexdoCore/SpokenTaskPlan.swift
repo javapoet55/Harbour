@@ -70,7 +70,7 @@ extension APIError {
 /// Match complete replies only. A correction like "No, make that noon"
 /// or a task containing "no" still belongs to the planner.
 enum TaskFollowUpAnswer {
-    case decline, accept, other
+    case decline, accept, next, other
 
     init(_ transcript: String) {
         let phrase = transcript.lowercased().replacingOccurrences(of: "’", with: "'")
@@ -81,11 +81,26 @@ enum TaskFollowUpAnswer {
              "that's all", "that's it", "that's all thanks", "that's all thank you",
              "i'm done", "i'm good", "all done", "done", "no more", "no more tasks":
             self = .decline
+        case "next", "next task", "next please", "next task please", "please next", "please next task":
+            self = .next
         case "yes", "yep", "yeah", "yes please", "sure", "one more":
             self = .accept
         default:
             self = .other
         }
+    }
+}
+
+/// Speak the saved time in the account's calendar, including near midnight.
+enum SpokenTaskConfirmation {
+    static func when(_ date: Date, timeZone: String, now: Date = Date()) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timeZone) ?? .current
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: calendar.timeZone))
+        if calendar.isDate(date, inSameDayAs: now) { return "today at " + time }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           calendar.isDate(date, inSameDayAs: tomorrow) { return "tomorrow at " + time }
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: calendar.timeZone))
     }
 }
 
