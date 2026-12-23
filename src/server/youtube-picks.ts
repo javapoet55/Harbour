@@ -8,10 +8,18 @@ const videoId = z.string().regex(/^[a-zA-Z0-9_-]{11}$/);
 const count = z.string().regex(/^\d+$/).transform(Number).refine(Number.isSafeInteger);
 // Search language is a relevance hint. Require explicit English audio even for English titles.
 const english = z.string().regex(/^en(?:-[a-z]{2}|-[0-9]{3})?$/i);
+// A creator may mark a Hindi title as English. Inspect visible text as well as the tags.
+function englishTitle(title:string) {
+  const normalized = title.normalize('NFKC');
+  return /[a-z]/i.test(normalized)
+    && !/(?!\p{Script=Latin})\p{L}/u.test(normalized)
+    && !/\b(?:hindi|hinglish|hindiDubbed|hindiNews|inTamil|en español|(?:jab|kya|kaise|kyun)\s+\w+\s+(?:hai|hain|aaenge|hoga|kare))\b/i.test(normalized);
+}
+
 const video = z.object({
   id: videoId,
   snippet: z.object({
-    defaultAudioLanguage: english, defaultLanguage: english.optional(),
+    defaultAudioLanguage: english, defaultLanguage: english,
     publishedAt: z.string().datetime(), title: z.string().trim().min(1),
     channelTitle: z.string().trim().min(1), liveBroadcastContent: z.literal('none')
   }),
@@ -40,10 +48,12 @@ const focusedQueries = new Map([
 // Match business signals before ranking by popularity.
 const businessSignal = /\b(?:business(?:es)?|companies|company|corporate|brands?|economy|economic|earnings|revenue|profits?|mergers?|acquisitions?|stocks?|markets?|invest\w*|shares?|ceos?|ipos?|finance|financial|banking|inflation|tariffs?|startups?|cnbc|bloomberg|wsj)\b/iu;
 
-async function search(query:string, key:string, category:string):Promise<Pick[]> {
+async function search(query:string, key:string, category:string, now:number, minAge:number, maxAge:number):Promise<Pick[]> {
   const results = await request('search', {
-    part:'snippet', type:'video', order:focusedQueries.has(category) ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
-    publishedAfter:new Date(Date.now()-72*hour).toISOString(), q:query, fields:'items(id/videoId)',
+    part:'snippet', type:'video', order:minAge || focusedQueries.has(category) ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
+    ...(Number.isFinite(maxAge) ? {publishedAfter:new Date(now-maxAge*hour).toISOString()} : {}),
+    ...(minAge ? {publishedBefore:new Date(now-minAge*hour).toISOString()} : {}),
+    q:query, fields:'items(id/videoId)',
     relevanceLanguage:'en', regionCode:'US'
   }, key);
   const ids = new Set<string>();
@@ -59,16 +69,40 @@ async function search(query:string, key:string, category:string):Promise<Pick[]>
     const parsed = video.safeParse(row);
     if (!parsed.success) continue;
     const {id, snippet, statistics} = parsed.data;
-    if (!ids.delete(id) || blockedInput(snippet.title) || blockedInput(snippet.channelTitle)) continue;
+    if (!ids.delete(id) || !englishTitle(snippet.title) || blockedInput(snippet.title) || blockedInput(snippet.channelTitle)) continue;
     if (category === 'business' && !businessSignal.test(snippet.title + ' ' + snippet.channelTitle)) continue;
     if (focusedQueries.has(category) && /#(?:comedy|moralstories|prank|skit|funny)/i.test(snippet.title)) continue;
-    const age = Date.now() - Date.parse(snippet.publishedAt);
-    if (age < 0 || age > 72*hour || statistics.viewCount < 10000 || statistics.likeCount < 500) continue;
+    const age = now - Date.parse(snippet.publishedAt);
+    if (age < minAge*hour || age > maxAge*hour || statistics.viewCount < 10000 || statistics.likeCount < 500) continue;
     picks.push({id,title:snippet.title,channel:snippet.channelTitle,publishedAt:snippet.publishedAt,
       views:statistics.viewCount,likes:statistics.likeCount});
   }
   // Prefer the most liked qualifying videos within the topic search pool.
   return picks.sort((a,b)=>b.likes-a.likes || b.views-a.views || Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
+}
+
+// Search disjoint age bands, stopping as soon as ten distinct videos qualify.
+async function collect(query:string, key:string, category:string, now:number):Promise<Result> {
+  const picks = new Map<string,Pick>();
+  let minAge = 0;
+  for (const maxAge of [72, 7*24, 30*24, 365*24, Infinity]) {
+    let batch:Pick[];
+    try {
+      batch = await search(query,key,category,now,minAge,maxAge);
+    } catch (error) {
+      if (!picks.size) throw error;
+      const current = cache.get(category);
+      if (current) current.until = Date.now()+5*60000;
+      break;
+    }
+    for (const pick of batch) {
+      if (!picks.has(pick.id)) picks.set(pick.id,pick);
+      if (picks.size === 10) break;
+    }
+    if (picks.size === 10) break;
+    minAge = maxAge;
+  }
+  return {status:'ready',videos:[...picks.values()]};
 }
 
 export async function youtubePicks(category:string):Promise<Result> {
@@ -84,7 +118,7 @@ export async function youtubePicks(category:string):Promise<Result> {
   if (!entry) {
     // Bound cold searches and coalesce simultaneous requests per server instance.
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
-    const pending = search(query,key,category).then((videos):Result=>({status:'ready',videos}))
+    const pending = collect(query,key,category,now)
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;
@@ -93,7 +127,5 @@ export async function youtubePicks(category:string):Promise<Result> {
     entry = {until:now+6*hour,pending};
     cache.set(cacheKey,entry);
   }
-  const result = await entry.pending;
-  const cutoff = Date.now()-72*hour;
-  return {...result,videos:result.videos.filter(v=>Date.parse(v.publishedAt)>=cutoff).slice(0,10)};
+  return entry.pending;
 }
