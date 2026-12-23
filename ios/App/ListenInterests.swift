@@ -137,7 +137,8 @@ private struct InterestEditor: View {
   @State private var terms: String
   @State private var error: String?
   @State private var confirm = false
-  @FocusState private var focused: Bool
+  private enum Field: Hashable { case name, urls, keywords }
+  @FocusState private var focused: Field?
 
   init(store: ListenStore, item: ListenInterest, others: [String], apply: @escaping (ListenInterest) -> Void,
        remove: @escaping () -> Void) {
@@ -157,6 +158,7 @@ private struct InterestEditor: View {
         Section {
           TextField("e.g. Space exploration", text: $name)
             .accessibilityIdentifier("interest.name")
+            .focused($focused, equals: .name)
         } header: {
           Text("Interest name")
         } footer: {
@@ -166,6 +168,7 @@ private struct InterestEditor: View {
           TextField("nasa.gov\nspace.com", text: $websites, axis: .vertical)
             .lineLimit(2...6).keyboardType(.URL).textInputAutocapitalization(.never)
             .autocorrectionDisabled().accessibilityLabel("Website URLs").accessibilityIdentifier("interest.urls")
+            .focused($focused, equals: .urls)
         } header: {
           suggestionHeader(.websites)
         } footer: {
@@ -174,6 +177,7 @@ private struct InterestEditor: View {
         Section {
           TextField("Lunar lander, Artemis", text: $terms, axis: .vertical).lineLimit(2...5)
             .accessibilityLabel("Keywords").accessibilityIdentifier("interest.keywords")
+            .focused($focused, equals: .keywords)
         } header: {
           suggestionHeader(.keywords)
         } footer: {
@@ -187,7 +191,6 @@ private struct InterestEditor: View {
             }
         }
       }
-      .focused($focused)
       .scrollDismissesKeyboard(.interactively)
       .navigationTitle(item.id.isEmpty ? "New interest" : "Edit interest").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -203,7 +206,7 @@ private struct InterestEditor: View {
         }
         ToolbarItemGroup(placement: .keyboard) {
           Spacer()
-          Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { focused = false }
+          Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { focused = nil }
         }
       }
       .sheet(item: $request) { choice in
@@ -224,7 +227,7 @@ private struct InterestEditor: View {
         systemImage: field == .websites ? "link" : "number")
       Spacer()
       Button {
-        focused = false
+        focused = nil
         do {
           let draft = try ListenInterest.make(name: name, websites: field == .websites ? websites : "",
             terms: field == .keywords ? terms : "", others: others)

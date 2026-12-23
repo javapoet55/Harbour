@@ -292,8 +292,9 @@ import XCTest
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
         allow.tap()
         XCTAssertTrue(app.staticTexts["OpenAI narration"].waitForExistence(timeout: 5))
-        let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " / 0:12")).firstMatch
+        let progress = app.staticTexts["listen.elapsed"]
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertTrue(progress.label.hasSuffix(" / 0:12"))
         let pause = app.buttons["pause.circle.fill"]
         pause.tap()
         let play = app.buttons["play.circle.fill"]
@@ -301,12 +302,15 @@ import XCTest
         let paused = progress.label
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 4))
-        let advanced = expectation(for: NSPredicate(format: "label != %@", paused), evaluatedWith: progress)
-        XCTAssertEqual(XCTWaiter().wait(for: [advanced], timeout: 4), .completed)
+        let advanced = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label != %@ AND label ENDSWITH %@",
+            "listen.elapsed", paused, " / 0:12")).firstMatch
+        XCTAssertTrue(advanced.waitForExistence(timeout: 4))
+        XCTAssertGreaterThan(progress.label, paused)
         pause.tap()
         XCTAssertTrue(play.waitForExistence(timeout: 4))
         app.buttons["gobackward.15"].tap()
-        XCTAssertTrue(app.staticTexts["0:00 / 0:12"].waitForExistence(timeout: 3))
+        XCTAssertTrue(progress.wait(for: \.label, toEqual: "0:00 / 0:12", timeout: 3))
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 4))
         now.buttons["Close player"].tap()

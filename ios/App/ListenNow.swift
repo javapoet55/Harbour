@@ -85,6 +85,7 @@ struct ListenNow: View {
                   ? "Section \(Int(player.position)+1) of \(Int(player.duration))"
                   : time(player.position) + " / " + time(player.duration)
               ).monospacedDigit().font(.caption)
+                .accessibilityIdentifier("listen.elapsed")
             }
             if !player.needsArticlePermission { controls }
             if t.presentation != "Driving" {
