@@ -13,6 +13,8 @@ vi.mock('@/server/replanner', () => ({ generateReplanProposal: vi.fn() }));
 vi.mock('@/server/voice/task-realtime', () => ({ realtimeDraft: vi.fn(() => { throw Error('Unexpected provider request'); }) }));
 
 it.each([
+  ['Read book today at 11:30', 'PM', 'Read book', '2026-12-23T07:30:00.000Z'],
+  ['Read book today at 11:30 PM', '', 'Read book', '2026-12-23T07:30:00.000Z'],
   ['Buy milk tomorrow at 11 AM', '', 'Buy milk', '2026-12-21T19:00:00.000Z'],
   ['Buy groceries tomorrow at six', 'PM', 'Buy groceries', '2026-12-22T02:00:00.000Z'],
   ['Buy groceries tomorrow at six', '6 a.m.', 'Buy groceries', '2026-12-21T14:00:00.000Z'],
@@ -23,7 +25,8 @@ it.each([
   auth.requireUser.mockResolvedValue(user);
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-12-21T07:41:59Z'));
+  const reading = transcript.startsWith('Read book');
+  vi.setSystemTime(new Date(reading ? '2026-12-23T07:19:00Z' : '2026-12-21T07:41:59Z'));
   try {
     const request = (path: string, body: object) => new Request('https://example.test/api/' + path, {
       method: 'POST', body: JSON.stringify({ consent: true, ...body }),
@@ -31,7 +34,7 @@ it.each([
     let res = await plan(request('voice/task-plan', { realtime: true, transcript }));
     if (answer) {
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ action: 'clarify', question: 'Did you mean 6 AM or 6 PM?' });
+      expect(await res.json()).toMatchObject({ action: 'clarify', question: reading ? 'Did you mean 11:30 AM or 11:30 PM?' : 'Did you mean 6 AM or 6 PM?' });
       expect(await prisma.task.count({ where: { userId: user.id } })).toBe(0);
       res = await plan(request('voice/task-plan', { realtime: true, pending: transcript, transcript: answer }));
     }

@@ -16,7 +16,7 @@ function clock(text: string) {
 // Questions, revisions, multiple tasks and durations still need the planner.
 export function explicitTask(text: string, zone: string, now: Date, pending?: string) {
   const clean = (value: string) => value.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
-  const match = /^(?:(?:create|add) (?:a )?(?:test )?task to )?((?:buy|pick up|call|email|pay|collect|book|submit|send|order|return|check|review|finish|prepare|water|walk) [\p{L}\p{N}][\p{L}\p{M}\p{N} '’-]{0,170}),? (today|tomorrow),? (?:at )?(.+)$/iu.exec(clean(pending ?? text));
+  const match = /^(?:(?:create|add) (?:a )?(?:test )?task to )?((?:buy|pick up|call|email|pay|collect|book|submit|send|order|return|check|read|write|study|practice|clean|wash|review|finish|prepare|water|walk) [\p{L}\p{N}][\p{L}\p{M}\p{N} '’-]{0,170}),? (today|tomorrow),? (?:at )?(.+)$/iu.exec(clean(pending ?? text));
   if (!match) return;
   const [, title, relative, spoken] = match;
   if (/\b(and|then|or|but|if|unless|except|instead|actually|not|don['’]t|never|today|tomorrow|yesterday|every|daily|weekly|monthly|hours?|minutes?|am|pm|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(title)) return;
