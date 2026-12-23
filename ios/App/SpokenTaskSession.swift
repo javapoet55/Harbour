@@ -402,13 +402,15 @@ final class SpokenTaskSession: ObservableObject {
             let verb = input.taskId == nil ? "added" : "updated"
             if let warnings = result.warnings, !warnings.isEmpty { self.error = warnings.joined(separator: "\n") }
             askingForMore = true
-            await speak("I’ve \(verb) “\(task.title)”\(when). Anything else to add?", token: token)
+            // Keep the full details visible. The spoken line contains no task data.
+            let spoken = input.taskId == nil ? "Saved. Anything else to add?" : "Updated. Anything else to add?"
+            await speak("I’ve \(verb) “\(task.title)”\(when). Anything else to add?", token: token, spoken: spoken)
         } catch {
             if valid(token) { fail("I couldn’t confirm the save. Check Tasks before trying again.") }
         }
     }
 
-    private func speak(_ message: String, token: UUID, closing: Bool = false) async {
+    private func speak(_ message: String, token: UUID, spoken: String? = nil, closing: Bool = false) async {
         guard valid(token), let model else { return }
         reply = message
         phase = closing ? .closing : .assistantSpeaking
@@ -417,7 +419,7 @@ final class SpokenTaskSession: ObservableObject {
             return
         }
         do {
-            let audio = try await model.spokenTaskAudio(for: message)
+            let audio = try await model.spokenTaskAudio(for: spoken ?? message)
             guard valid(token) else { return }
             playback.play(audio) { [weak self] success in
                 guard let self, self.valid(token) else { return }

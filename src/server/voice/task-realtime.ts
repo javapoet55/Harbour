@@ -112,5 +112,5 @@ export async function realtimeReply(session: Session, text: string) {
     type: z.literal('message'), content: z.tuple([z.object({ type: z.literal('output_audio'), transcript: z.string().trim().min(1) })]),
   })]).parse(output);
   if (blockedInput(message.content[0].transcript)) throw Error('Invalid reply');
-  return new Uint8Array(pcmWave(Buffer.concat(chunks)));
+  return { audio: new Uint8Array(pcmWave(Buffer.concat(chunks))), transcript: message.content[0].transcript };
 }

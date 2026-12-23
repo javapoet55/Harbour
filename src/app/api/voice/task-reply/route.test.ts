@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { prisma } from '@/server/db';
 import { POST as reply } from './route';
 import { POST as plan } from '../task-plan/route';
 import { recordVoiceTokens } from '@/server/voice/tokens';
@@ -42,14 +43,20 @@ const delta = { type: 'response.output_audio.delta', delta: Buffer.alloc(2400, 1
 const message = { type: 'message', content: [{ type: 'output_audio', transcript: line }] };
 const task = { action: 'create', title: 'Buy milk', durationMin: 30, scheduledAt: '2099-05-05T12:00:00-07:00', question: '' };
 const call = { type: 'function_call', name: 'draft_task', arguments: JSON.stringify(task) };
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
   mock.events = [];
-  mock.user.id = crypto.randomUUID();
   mock.user.name = 'John Smith';
   mock.user.preference.voiceEnabled = true;
+  await owner();
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+  await prisma.user.deleteMany({ where: { id: { in: accounts.splice(0) } } });
+});
 
 it('ends the Build 43 session for “I’m done for now” without planning or modifying another task', async () => {
   // A failed planner must not prevent a sign-off after a save or a clarification.
@@ -179,6 +186,14 @@ it('allows more than ten task replies without debiting the daily speech quota or
   expect(takeAiQuota).not.toHaveBeenCalled();
 });
 
+const accounts: string[] = [];
+async function owner() {
+  const id = crypto.randomUUID();
+  mock.user.id = id;
+  await prisma.user.create({ data: { id, name: mock.user.name, email: id + '@example.test', passwordHash: 'test' } });
+  accounts.push(id);
+}
+
 it('reuses a complete welcome for the same account only and rechecks limits and permissions on hits', async () => {
   mock.events = [delta, done([message])];
   const first = await (await speak()).arrayBuffer();
@@ -195,23 +210,29 @@ it('reuses a complete welcome for the same account only and rechecks limits and 
   expect((await speak()).status).toBe(403);
   expect(mock.connect).toHaveBeenCalledOnce();
   mock.user.preference.voiceEnabled = true;
-  mock.user.id = crypto.randomUUID();
+  await owner();
   expect((await speak()).status).toBe(200);
   expect(mock.connect).toHaveBeenCalledTimes(2);
   mock.user.name = 'Jane Smith';
+  mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript: line.replace('John', 'Jane') }] }])];
   expect((await speak({ text: line.replace('John', 'Jane') })).status).toBe(200);
   expect(mock.connect).toHaveBeenCalledTimes(3);
   expect(takeAiQuota).not.toHaveBeenCalled();
 });
 
-it('expires greetings after 24 hours and never caches a line for a different name', async () => {
+it('expires greetings after 30 days and never caches a line for a different name', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   mock.events = [delta, done([message])];
+  const start = Date.now();
+  vi.setSystemTime(start);
   for (let i = 0; i < 2; i++) await speak({ text: line.replace('John', 'Someone') });
   await speak();
   await speak();
   expect(mock.connect).toHaveBeenCalledTimes(3);
-  vi.setSystemTime(Date.now() + 86400000);
+  vi.setSystemTime(start + 30 * 86400000 - 1);
+  await speak();
+  expect(mock.connect).toHaveBeenCalledTimes(3);
+  vi.setSystemTime(start + 30 * 86400000);
   await speak();
   expect(mock.connect).toHaveBeenCalledTimes(4);
 });
@@ -244,4 +265,36 @@ it('handles a second independent spoken task and its clarification without losin
   expect(await (await draft({ last, transcript: 'Actually make that tomorrow at six PM' })).json())
     .toMatchObject({ action: 'correct' });
   expect(mock.connect).toHaveBeenCalledOnce();
+});
+
+it('reuses exact Marin clips across accounts, with one generation for concurrent misses', async () => {
+  const phrases = ['Saved. Anything else to add?', 'Updated. Anything else to add?',
+    'Anything else to add?', 'You’re all set.', 'Of course. What would you like to add?'];
+  for (const text of phrases) {
+    mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript: text.replace('’', "'") }] }])];
+    const [a, b] = await Promise.all([speak({ text }), speak({ text })]);
+    expect(a.status).toBe(200);
+    const bytes = await a.arrayBuffer();
+    expect(await b.arrayBuffer()).toEqual(bytes);
+    mock.user.id = crypto.randomUUID();
+    expect(await (await speak({ text })).arrayBuffer()).toEqual(bytes);
+  }
+  expect(mock.connect).toHaveBeenCalledTimes(phrases.length);
+  expect(recordVoiceTokens).toHaveBeenCalledTimes(phrases.length);
+  expect(voiceAllowanceResponse).toHaveBeenCalledTimes(3 * phrases.length);
+  vi.mocked(voiceAllowanceResponse).mockResolvedValueOnce(new Response('', { status: 429 }));
+  expect((await speak({ text: phrases[0] })).status).toBe(429);
+  expect((await speak({ text: phrases[0], consent: false })).status).toBe(400);
+  mock.user.preference.voiceEnabled = false;
+  expect((await speak({ text: phrases[0] })).status).toBe(403);
+  expect(mock.connect).toHaveBeenCalledTimes(phrases.length);
+});
+
+it('never stores a mismatched generation as a personalized greeting', async () => {
+  mock.events = [delta, done([{ ...message, content: [{ type: 'output_audio', transcript: 'Hi someone else!' }] }])];
+  expect((await speak()).status).toBe(502);
+  expect(await prisma.taskVoiceClip.count({ where: { userId: mock.user.id } })).toBe(0);
+  mock.events = [delta, done([message])];
+  expect((await speak()).status).toBe(200);
+  expect(mock.connect).toHaveBeenCalledTimes(2);
 });

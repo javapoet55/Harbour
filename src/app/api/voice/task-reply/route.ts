@@ -3,7 +3,7 @@ import { jsonError } from '@/lib/http';
 import { blockedResponse } from '@/lib/prompt-policy';
 import { requireUser } from '@/server/auth';
 import { healthRoute } from '@/server/health/telemetry';
-import { taskGreetingCache } from '@/server/voice/task-greeting';
+import { taskReplyAudio } from '@/server/voice/task-reply-cache';
 import { allowedRealtimeText } from '@/server/ai-preflight';
 import { realtimeReply } from '@/server/voice/task-realtime';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
@@ -25,13 +25,12 @@ async function reply(req: Request) {
     // charge the general speech endpoint's daily quota for each task turn.
     const text = parsed.data.text;
     const audioHeaders = { ...headers, 'Content-Type': 'audio/wav' };
-    const cached = taskGreetingCache.get(user, text);
-    if (cached) return new Response(cached, { headers: audioHeaders });
     const key = process.env.OPENAI_API_KEY;
-    if (!key) return Response.json({ error: 'Voice is unavailable.' }, { status: 503, headers });
     try {
-      const audio = await realtimeReply({ key, userId: user.id, signal: req.signal }, text);
-      taskGreetingCache.put(user, text, audio);
+      req.signal.throwIfAborted();
+      const audio = await taskReplyAudio(user, text, key
+        ? () => realtimeReply({ key, userId: user.id, signal: req.signal }, text) : undefined);
+      if (!audio) return Response.json({ error: 'Voice is unavailable.' }, { status: 503, headers });
       return new Response(audio, { headers: audioHeaders });
     } catch {
       return Response.json({ error: 'OpenAI audio is unavailable.' }, { status: 502, headers });

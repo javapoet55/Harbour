@@ -79,3 +79,13 @@ it('treats Next as a prompt with no task draft, even with the previous task atta
   expect(input.transcript).toBe('Buy milk next Tuesday');
   expect(input.pending).toBeUndefined();
 });
+
+it('keeps simple dictation working without a provider key and enforces the monthly allowance', async () => {
+  vi.stubEnv('OPENAI_API_KEY', '');
+  const simple = { realtime: true, transcript: 'Buy milk tomorrow at 11 AM' };
+  expect(await (await send(simple)).json()).toMatchObject({ action: 'create', title: 'Buy milk' });
+  vi.mocked(voiceAllowanceResponse).mockResolvedValueOnce(new Response('', { status: 429 }));
+  expect((await send(simple)).status).toBe(429);
+  expect((await send({ realtime: true, transcript: 'Make that an hour later' })).status).toBe(503);
+  expect(upstream).not.toHaveBeenCalled();
+});

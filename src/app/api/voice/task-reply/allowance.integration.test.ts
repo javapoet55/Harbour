@@ -7,7 +7,7 @@ import { POST } from './route';
 
 const stub = vi.hoisted(() => ({
   owner: vi.fn(),
-  audio: vi.fn(async () => new Uint8Array([1, 2, 3])),
+  audio: vi.fn(async (_session: unknown, transcript: string) => ({ audio: new Uint8Array([1, 2, 3]), transcript })),
 }));
 vi.mock('@/server/auth', () => ({ requireUser: stub.owner }));
 vi.mock('@/server/voice/task-realtime', () => ({ realtimeReply: stub.audio }));
