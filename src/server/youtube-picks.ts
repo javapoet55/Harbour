@@ -6,9 +6,12 @@ import { blockedInput } from '@/lib/prompt-policy';
 const hour = 3600000;
 const videoId = z.string().regex(/^[a-zA-Z0-9_-]{11}$/);
 const count = z.string().regex(/^\d+$/).transform(Number).refine(Number.isSafeInteger);
+// Search language is a relevance hint. Require explicit English audio even for English titles.
+const english = z.string().regex(/^en(?:-[a-z]{2}|-[0-9]{3})?$/i);
 const video = z.object({
   id: videoId,
   snippet: z.object({
+    defaultAudioLanguage: english, defaultLanguage: english.optional(),
     publishedAt: z.string().datetime(), title: z.string().trim().min(1),
     channelTitle: z.string().trim().min(1), liveBroadcastContent: z.literal('none')
   }),
@@ -18,7 +21,6 @@ const video = z.object({
 type Pick = {id:string; title:string; channel:string; publishedAt:string; views:number; likes:number};
 type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]};
 const cache = new Map<string,{until:number; pending:Promise<Result>}>();
-const languages: Record<string,string> = {English:'en',Spanish:'es',Tamil:'ta',Hindi:'hi'};
 
 async function request(endpoint:string, params:Record<string,string>, key:string) {
   const url = new URL('https://www.googleapis.com/youtube/v3/' + endpoint);
@@ -35,14 +37,14 @@ const focusedQueries = new Map([
   ['startups', 'startup founder -comedy -moralstories -prank']
 ]);
 
-// Match business signals in supported languages before ranking by popularity.
-const businessSignal = /\b(?:business(?:es)?|companies|company|corporate|brands?|economy|economic|earnings|revenue|profits?|mergers?|acquisitions?|stocks?|markets?|invest\w*|shares?|ceos?|ipos?|finance|financial|banking|inflation|tariffs?|startups?|negocios?|empresas?|mercados?|acciones|inversiones|finanzas|bolsa|cnbc|bloomberg|wsj)\b|economía|व्यापार|कारोबार|बाजार|बाज़ार|शेयर|निवेश|कंपनी|अर्थव्यवस्था|வணிக|பங்கு|சந்தை|முதலீடு|நிறுவன|பொருளாதார/iu;
+// Match business signals before ranking by popularity.
+const businessSignal = /\b(?:business(?:es)?|companies|company|corporate|brands?|economy|economic|earnings|revenue|profits?|mergers?|acquisitions?|stocks?|markets?|invest\w*|shares?|ceos?|ipos?|finance|financial|banking|inflation|tariffs?|startups?|cnbc|bloomberg|wsj)\b/iu;
 
-async function search(query:string, language:string, key:string, category:string):Promise<Pick[]> {
+async function search(query:string, key:string, category:string):Promise<Pick[]> {
   const results = await request('search', {
     part:'snippet', type:'video', order:focusedQueries.has(category) ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
     publishedAfter:new Date(Date.now()-72*hour).toISOString(), q:query, fields:'items(id/videoId)',
-    ...(language ? {relevanceLanguage:language} : {})
+    relevanceLanguage:'en', regionCode:'US'
   }, key);
   const ids = new Set<string>();
   for (const row of results) {
@@ -51,7 +53,7 @@ async function search(query:string, language:string, key:string, category:string
   }
   if (!ids.size) return [];
   const rows = await request('videos', {part:'snippet,statistics,status',id:[...ids].join(','),
-    fields:'items(id,snippet(title,channelTitle,publishedAt,liveBroadcastContent),statistics(viewCount,likeCount),status(privacyStatus,uploadStatus))'}, key);
+    fields:'items(id,snippet(title,channelTitle,publishedAt,defaultAudioLanguage,defaultLanguage,liveBroadcastContent),statistics(viewCount,likeCount),status(privacyStatus,uploadStatus))'}, key);
   const picks:Pick[] = [];
   for (const row of rows) {
     const parsed = video.safeParse(row);
@@ -69,21 +71,20 @@ async function search(query:string, language:string, key:string, category:string
   return picks.sort((a,b)=>b.likes-a.likes || b.views-a.views || Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
 }
 
-export async function youtubePicks(category:string, preference:string):Promise<Result> {
+export async function youtubePicks(category:string):Promise<Result> {
   if (!validInterest(category)) throw Error('Invalid topic');
   const key = process.env.YOUTUBE_API_KEY?.trim();
   if (!key) return {status:'disabled',videos:[]};
   const focused = focusedQueries.get(category);
   const query = focused ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label);
-  const lang = languages[preference] ?? '';
-  const cacheKey = JSON.stringify([category,lang]);
+  const cacheKey = category;
   const now = Date.now();
   for (const [k,v] of cache) if (v.until <= now) cache.delete(k);
   let entry = cache.get(cacheKey);
   if (!entry) {
     // Bound cold searches and coalesce simultaneous requests per server instance.
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
-    const pending = search(query,lang,key,category).then((videos):Result=>({status:'ready',videos}))
+    const pending = search(query,key,category).then((videos):Result=>({status:'ready',videos}))
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;

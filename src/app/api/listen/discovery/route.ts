@@ -52,9 +52,9 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
     const a=action.safeParse(await body.json().catch(()=>null)).data;
     if(!a)return reply({error:'Check your topics, public website addresses and keywords. Remove duplicates or restricted phrases.'},400);
     if(a.action==='videos'){
-      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,language:true}});
+      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
       if(!followedInterests(prefs?.interests).includes(a.category))return reply({error:'Choose a followed topic.'},400);
-      return reply(await youtubePicks(a.category,prefs?.language ?? 'Any language'));
+      return reply(await youtubePicks(a.category));
     }
     if(a.action==='refresh'){
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});
