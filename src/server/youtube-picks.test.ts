@@ -23,12 +23,12 @@ it('prioritizes recent public videos with likes and reuses the expanded results'
   const hidden=row(7,1); hidden.statistics.likeCount='';
   const priv=row(8,1);priv.status.privacyStatus='private';
   const fn=mock([row(1,72),row(2,1,10000,6000),row(3,73),row(4,-1),row(5,1,9999),row(6,1,1000000,499),hidden,priv,row(1,72)]);
-  const load=()=>youtubePicks('tech');
+  const load=()=>youtubePicks('science');
   const [a,b]=await Promise.all([load(),load()]);
   expect(a).toEqual(b);
   expect(a.videos.map(v=>v.likes)).toEqual([6000,5000,5000]);
   const params=fn.mock.calls[0][0].searchParams;
-  expect(params.get('q')).toBe('Technology');
+  expect(params.get('q')).toBe('Science');
   expect(params.get('order')).toBe('viewCount');
   expect(params.get('publishedAfter')).toBe(new Date(Date.now()-72*3600000).toISOString());
   vi.advanceTimersByTime(1000);
@@ -37,10 +37,10 @@ it('prioritizes recent public videos with likes and reuses the expanded results'
 });
 it('supports every topic and custom categories without sending a user ID',async()=>{
   const fn=mock([]);
-  for(const t of topics) expect((await youtubePicks(t.id)).status).toBe('ready');
+  for(const t of topics.filter(t=>!['ai','tech'].includes(t.id))) expect((await youtubePicks(t.id)).status).toBe('ready');
   await youtubePicks('custom:Pro basketball');
   expect(fn.mock.calls.at(-1)?.[0].searchParams.get('q')).toBe('Pro basketball');
-  expect(fn.mock.calls).toHaveLength((topics.length+1)*5);
+  expect(fn.mock.calls).toHaveLength((topics.length-1)*5);
   for (const [url] of fn.mock.calls) expect(url.searchParams.get('relevanceLanguage')).toBe('en');
   await expect(youtubePicks('bad')).rejects.toThrow();
 });
@@ -112,4 +112,51 @@ it('keeps available videos when the fallback hits quota and retries after five m
   vi.advanceTimersByTime(301000);
   expect((await youtubePicks('science')).videos).toHaveLength(1);
   expect(fn.mock.calls.length).toBeGreaterThan(3);
+});
+
+function creatorsMock(rows:ReturnType<typeof row>[]) {
+  vi.stubEnv('YOUTUBE_API_KEY','test-secret');
+  const handles = new Set<string>();
+  const details:string[] = [];
+  vi.stubGlobal('fetch',vi.fn(async(url:URL)=>{
+    const p=url.searchParams;
+    if(url.pathname.endsWith('/channels')){
+      const id=p.get('forHandle')!;
+      handles.add(id);
+      return Response.json({items:[{id,contentDetails:{relatedPlaylists:{uploads:id}}}]});
+    }
+    if(url.pathname.endsWith('/playlistItems')){
+      const items=rows.filter((_,i)=>p.get('playlistId')===(i%2?'JeffSu':'LangChain'))
+        .map(v=>({contentDetails:{videoId:v.id,videoPublishedAt:v.snippet.publishedAt}}));
+      return Response.json({items});
+    }
+    if(!url.pathname.endsWith('/videos')) throw Error('Unexpected discovery path');
+    const ids=p.get('id')!.split(',');
+    details.push(...ids);
+    return Response.json({items:rows.map((v,i)=>({...v,snippet:{channelId:i%2?'JeffSu':'LangChain',...v.snippet}}))
+      .filter(v=>ids.includes(v.id))});
+  }));
+  return {handles,details};
+}
+it('shares all 25 creators across AI and tech, ranking recent uploads by views, not likes',async()=>{
+  vi.useFakeTimers();
+  const rows=Array.from({length:12},(_,i)=>row(i,72,10000+i,1200-i));
+  const {handles,details}=creatorsMock([...rows,row(15,73,900000)]);
+  const [ai,tech]=await Promise.all([youtubePicks('ai'),youtubePicks('tech')]);
+  expect(ai).toEqual(tech);
+  expect(handles.size).toBe(25);
+  expect(handles.has('borntoDev')).toBe(true);
+  expect(details).toHaveLength(12);
+  expect(ai.videos.map(v=>v.id)).toEqual(rows.slice(2).reverse().map(v=>v.id));
+});
+it('only fills vacant slots from older windows and rejects unrelated channels and non-English audio',async()=>{
+  const rows=Array.from({length:9},(_,i)=>row(i,2,20000+i));
+  const wrong=row(20,1,2000000);
+  Object.assign(wrong.snippet,{channelId:'unlisted'});
+  const hindi=row(21,1,3000000);
+  hindi.snippet.defaultAudioLanguage='hi';
+  const older=row(23,120,18000);
+  creatorsMock([...rows,wrong,hindi,older,row(24,200,5000000),row(25,96,17000)]);
+  const {videos}=await youtubePicks('tech');
+  expect(videos.map(v=>v.id)).toEqual([...rows.reverse(),older].map(v=>v.id));
 });

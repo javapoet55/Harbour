@@ -19,7 +19,7 @@ function englishTitle(title:string) {
 const video = z.object({
   id: videoId,
   snippet: z.object({
-    defaultAudioLanguage: english, defaultLanguage: english,
+    channelId:z.string().optional(), defaultAudioLanguage: english, defaultLanguage: english,
     publishedAt: z.string().datetime(), title: z.string().trim().min(1),
     channelTitle: z.string().trim().min(1), liveBroadcastContent: z.literal('none')
   }),
@@ -36,7 +36,7 @@ async function request(endpoint:string, params:Record<string,string>, key:string
   const res = await fetch(url, {headers:{'X-Goog-Api-Key':key}, redirect:'error',
     cache:'no-store', signal:AbortSignal.timeout(6000)});
   if (!res.ok) throw Error('Video discovery unavailable');
-  return z.object({items:z.array(z.unknown()).max(50)}).parse(await res.json()).items;
+  return z.object({items:z.array(z.unknown()).max(50),nextPageToken:z.string().optional()}).parse(await res.json());
 }
 
 // Generic business searches by views were dominated by unrelated viral skits.
@@ -57,18 +57,24 @@ async function search(query:string, key:string, category:string, now:number, min
     relevanceLanguage:'en', regionCode:'US'
   }, key);
   const ids = new Set<string>();
-  for (const row of results) {
+  for (const row of results.items) {
     const parsed = z.object({id:z.object({videoId})}).safeParse(row);
     if (parsed.success) ids.add(parsed.data.id.videoId);
   }
   if (!ids.size) return [];
+  return details(ids,key,category,now,minAge,maxAge);
+}
+
+async function details(ids:Set<string>, key:string, category:string, now:number, minAge:number, maxAge:number,
+  owners?:Map<string,string>):Promise<Pick[]> {
   const rows = await request('videos', {part:'snippet,statistics,status',id:[...ids].join(','),
-    fields:'items(id,snippet(title,channelTitle,publishedAt,defaultAudioLanguage,defaultLanguage,liveBroadcastContent),statistics(viewCount,likeCount),status(privacyStatus,uploadStatus))'}, key);
+    fields:'items(id,snippet(title,channelId,channelTitle,publishedAt,defaultAudioLanguage,defaultLanguage,liveBroadcastContent),statistics(viewCount,likeCount),status(privacyStatus,uploadStatus))'}, key);
   const picks:Pick[] = [];
-  for (const row of rows) {
+  for (const row of rows.items) {
     const parsed = video.safeParse(row);
     if (!parsed.success) continue;
     const {id, snippet, statistics} = parsed.data;
+    if (owners && (!snippet.channelId || owners.get(id)!==snippet.channelId)) continue;
     if (!ids.delete(id) || !englishTitle(snippet.title) || blockedInput(snippet.title) || blockedInput(snippet.channelTitle)) continue;
     if (category === 'business' && !businessSignal.test(snippet.title + ' ' + snippet.channelTitle)) continue;
     if (focusedQueries.has(category) && /#(?:comedy|moralstories|prank|skit|funny)/i.test(snippet.title)) continue;
@@ -81,11 +87,98 @@ async function search(query:string, key:string, category:string, now:number, min
   return picks.sort((a,b)=>b.likes-a.likes || b.views-a.views || Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
 }
 
+const creators = [
+  'JeffSu','matthew_berman','aiexplained-official','LangChain','AllAboutAI',
+  'indydevdan','nicksaraev','liamottley','mreflow','Deeplearningai','aiadvantage','DavidOndrej',
+  'ColeMedin','AIJason','nateherk','GregIsenberg','AlexFinnOfficial','ai-foundations',
+  'HostingerAcademy','TechWithTim','kodekloud','RileyBrownAI','GodaGo','intheworldofai','borntoDev'
+];
+const channel = z.object({id:z.string().min(1),contentDetails:z.object({
+  relatedPlaylists:z.object({uploads:z.string().min(1)})
+})});
+const upload = z.object({contentDetails:z.object({videoId,videoPublishedAt:z.string().datetime()})});
+const windows = [72, 7*24, 30*24, 365*24, Infinity];
+const byViews = (a:Pick,b:Pick)=>b.views-a.views || b.likes-a.likes || b.publishedAt.localeCompare(a.publishedAt);
+
+// Use actual uploads rather than matching channel names in free-text search.
+async function creatorPicks(key:string, now:number):Promise<Result> {
+  const owners = new Map<string,string>();
+  const published = new Map<string,number>();
+  let failed = false;
+  let loaded = 0;
+  const feeds = creators.map(forHandle=>({forHandle,id:'',playlistId:'',token:'',pages:0,oldest:Infinity}));
+  const selected:Pick[] = [];
+  for (const maxAge of windows) {
+    const cutoff = now-maxAge*hour;
+    for (let i=0; i<feeds.length; i+=8) {
+      await Promise.all(feeds.slice(i,i+8).map(async feed=>{
+        if (feed.pages && !feed.token) return;
+        try {
+          if (!feed.id) {
+            const result = await request('channels',{part:'contentDetails',forHandle:feed.forHandle,
+              fields:'items(id,contentDetails/relatedPlaylists/uploads)'},key);
+            const source = channel.parse(result.items[0]);
+            feed.id = source.id;
+            feed.playlistId = source.contentDetails.relatedPlaylists.uploads;
+          }
+          // Bound quota even for very large archives or repeated page tokens.
+          while (feed.pages<4 && feed.oldest>=cutoff) {
+            const page = await request('playlistItems',{part:'contentDetails',playlistId:feed.playlistId,
+              maxResults:'50',fields:'nextPageToken,items(contentDetails(videoId,videoPublishedAt))',
+              ...(feed.token ? {pageToken:feed.token} : {})},key);
+            loaded++;
+            feed.pages++;
+            for (const item of page.items) {
+              const parsed = upload.safeParse(item);
+              if (!parsed.success) continue;
+              const {videoId:id,videoPublishedAt} = parsed.data.contentDetails;
+              const time = Date.parse(videoPublishedAt);
+              feed.oldest = Math.min(feed.oldest,time);
+              if (!owners.has(id)) {
+                owners.set(id,feed.id);
+                published.set(id,time);
+              }
+            }
+            feed.token = page.nextPageToken ?? '';
+            if (!feed.token) break;
+          }
+        } catch {
+          failed = true;
+          feed.pages = 4;
+          feed.token = '';
+        }
+      }));
+    }
+    if (!loaded) throw Error('No creator playlists available');
+    const ids = [...published].filter(([,time])=>time>=cutoff && time<=now).map(([id])=>id);
+    const batch:Pick[] = [];
+    let detailsFailed = false;
+    for (let i=0; i<ids.length; i+=50) {
+      const chunk = ids.slice(i,i+50);
+      for (const id of chunk) published.delete(id);
+      try {
+        batch.push(...await details(new Set(chunk),key,'ai',now,0,maxAge,owners));
+      } catch {
+        detailsFailed = failed = true;
+        break;
+      }
+    }
+    selected.push(...batch.sort(byViews).slice(0,10-selected.length));
+    if (selected.length===10 || detailsFailed) break;
+  }
+  if (failed) {
+    const entry = cache.get('ai');
+    if (entry) entry.until = Date.now()+5*60000;
+    if (!selected.length) return {status:'unavailable',videos:[]};
+  }
+  return {status:'ready',videos:selected.sort(byViews)};
+}
+
 // Search disjoint age bands, stopping as soon as ten distinct videos qualify.
 async function collect(query:string, key:string, category:string, now:number):Promise<Result> {
   const picks = new Map<string,Pick>();
   let minAge = 0;
-  for (const maxAge of [72, 7*24, 30*24, 365*24, Infinity]) {
+  for (const maxAge of windows) {
     let batch:Pick[];
     try {
       batch = await search(query,key,category,now,minAge,maxAge);
@@ -111,14 +204,14 @@ export async function youtubePicks(category:string):Promise<Result> {
   if (!key) return {status:'disabled',videos:[]};
   const focused = focusedQueries.get(category);
   const query = focused ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label);
-  const cacheKey = category;
+  const cacheKey = category === 'tech' ? 'ai' : category;
   const now = Date.now();
   for (const [k,v] of cache) if (v.until <= now) cache.delete(k);
   let entry = cache.get(cacheKey);
   if (!entry) {
     // Bound cold searches and coalesce simultaneous requests per server instance.
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
-    const pending = collect(query,key,category,now)
+    const pending = (cacheKey==='ai' ? creatorPicks(key,now) : collect(query,key,category,now))
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;
