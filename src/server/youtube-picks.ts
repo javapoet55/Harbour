@@ -29,9 +29,15 @@ async function request(endpoint:string, params:Record<string,string>, key:string
   return z.object({items:z.array(z.unknown()).max(50)}).parse(await res.json()).items;
 }
 
-async function search(query:string, language:string, key:string):Promise<Pick[]> {
+// Generic business searches by views were dominated by unrelated viral skits.
+const focusedQueries = new Map([
+  ['business', 'business news -comedy -moralstories -prank'],
+  ['startups', 'startup founder -comedy -moralstories -prank']
+]);
+
+async function search(query:string, language:string, key:string, focused:boolean):Promise<Pick[]> {
   const results = await request('search', {
-    part:'snippet', type:'video', order:'viewCount', maxResults:'50', safeSearch:'strict',
+    part:'snippet', type:'video', order:focused ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
     publishedAfter:new Date(Date.now()-72*hour).toISOString(), q:query, fields:'items(id/videoId)',
     ...(language ? {relevanceLanguage:language} : {})
   }, key);
@@ -49,12 +55,13 @@ async function search(query:string, language:string, key:string):Promise<Pick[]>
     if (!parsed.success) continue;
     const {id, snippet, statistics} = parsed.data;
     if (!ids.delete(id) || blockedInput(snippet.title) || blockedInput(snippet.channelTitle)) continue;
+    if (focused && /#(?:comedy|moralstories|prank|skit|funny)/i.test(snippet.title)) continue;
     const age = Date.now() - Date.parse(snippet.publishedAt);
     if (age < 0 || age > 72*hour || statistics.viewCount < 10000 || statistics.likeCount < 500) continue;
     picks.push({id,title:snippet.title,channel:snippet.channelTitle,publishedAt:snippet.publishedAt,
       views:statistics.viewCount,likes:statistics.likeCount});
   }
-  // The search pool is already ordered by views. Prefer the most liked qualifying videos.
+  // Prefer the most liked qualifying videos within the topic search pool.
   return picks.sort((a,b)=>b.likes-a.likes || b.views-a.views || Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
 }
 
@@ -62,16 +69,17 @@ export async function youtubePicks(category:string, preference:string):Promise<R
   if (!validInterest(category)) throw Error('Invalid topic');
   const key = process.env.YOUTUBE_API_KEY?.trim();
   if (!key) return {status:'disabled',videos:[]};
-  const query = isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label;
+  const focused = focusedQueries.get(category);
+  const query = focused ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label);
   const lang = languages[preference] ?? '';
-  const cacheKey = JSON.stringify([query,lang]);
+  const cacheKey = JSON.stringify([query,lang,!!focused]);
   const now = Date.now();
   for (const [k,v] of cache) if (v.until <= now) cache.delete(k);
   let entry = cache.get(cacheKey);
   if (!entry) {
     // Bound cold searches and coalesce simultaneous requests per server instance.
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
-    const pending = search(query,lang,key).then((videos):Result=>({status:'ready',videos}))
+    const pending = search(query,lang,key,!!focused).then((videos):Result=>({status:'ready',videos}))
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;
