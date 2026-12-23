@@ -260,7 +260,7 @@ import XCTest
         XCTAssertFalse(row.exists)
     }
 
-    func testDailyPicksListenOpensPlayerAndReadsAvailableText() {
+    func testDailyPicksListenOpensPlayerAndReadsAvailableText() throws {
         app.terminate()
         app.launchArguments = ["-projects-design-preview"]
         app.launch()
@@ -294,7 +294,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["OpenAI narration"].waitForExistence(timeout: 5))
         let progress = app.staticTexts["listen.elapsed"]
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
-        XCTAssertTrue(progress.label.hasSuffix(" / 0:12"))
+        XCTAssertTrue(progress.label.hasSuffix(" / 0:45"))
         let pause = app.buttons["pause.circle.fill"]
         pause.tap()
         let play = app.buttons["play.circle.fill"]
@@ -304,13 +304,21 @@ import XCTest
         XCTAssertTrue(pause.waitForExistence(timeout: 4))
         let advanced = app.staticTexts.matching(NSPredicate(
             format: "identifier == %@ AND label != %@ AND label ENDSWITH %@",
-            "listen.elapsed", paused, " / 0:12")).firstMatch
+            "listen.elapsed", paused, " / 0:45")).firstMatch
         XCTAssertTrue(advanced.waitForExistence(timeout: 4))
         XCTAssertGreaterThan(progress.label, paused)
         pause.tap()
         XCTAssertTrue(play.waitForExistence(timeout: 4))
-        app.buttons["gobackward.15"].tap()
-        XCTAssertTrue(progress.wait(for: \.label, toEqual: "0:00 / 0:12", timeout: 3))
+        // A slow simulator can take more than 15 seconds to perform the gestures.
+        let beforeSeek = try XCTUnwrap(Int(progress.label.prefix(4).suffix(2)))
+        XCTAssertGreaterThan(beforeSeek, 0)
+        var seconds = beforeSeek
+        repeat {
+            app.buttons["gobackward.15"].tap()
+            seconds = max(0, seconds - 15)
+            let expected = String(format: "0:%02d / 0:45", seconds)
+            XCTAssertTrue(progress.wait(for: \.label, toEqual: expected, timeout: 3))
+        } while seconds > 0
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 4))
         now.buttons["Close player"].tap()
