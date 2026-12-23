@@ -9,12 +9,17 @@ struct ListenView: View {
         ListenChips(
           items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab, kind: .tab)
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 16) {
+          // Keep the horizontal selectors mounted during vertical scrolling.
+          // Only repeated content should be recycled, never the scroll readers.
+          VStack(alignment: .leading, spacing: 16) {
             ListenNotice(store: store)
             switch store.tab {
-            case "Stations": ListenStations(store: store)
-            case "My AI Radio": ListenRadio(store: store)
-            case "Library": ListenLibrary(store: store)
+            case "Stations":
+              LazyVStack(alignment: .leading, spacing: 16) { ListenStations(store: store) }
+            case "My AI Radio":
+              LazyVStack(alignment: .leading, spacing: 16) { ListenRadio(store: store) }
+            case "Library":
+              LazyVStack(alignment: .leading, spacing: 16) { ListenLibrary(store: store) }
             case "Create": ListenCreate(store: store)
             default: ListenPicks(store: store)
             }
@@ -112,7 +117,6 @@ struct ListenChips: View {
         }.background(kind == .filter ? Color.listenChip : Color.clear, in: Capsule())
           .padding(.horizontal, 6)
       }
-      // A lazy row can reappear while its enclosing vertical scroll is decelerating.
       // Avoid issuing another scroll command for the already visible first option.
       .onAppear {
         if value != items.first { reader.scrollTo(value, anchor: .center) }
@@ -173,7 +177,11 @@ struct ListenPicks: View {
             ? "Try fewer keywords, change the sites or check the language and filter."
             : "Try another topic, language or filter."))
       }
-      ForEach(rows) { a in ListenCard(store: store, item: a) }
+      if !rows.isEmpty {
+        LazyVStack(alignment: .leading, spacing: 16) {
+          ForEach(rows) { a in ListenCard(store: store, item: a) }
+        }
+      }
       if store.filter != "Saved", c.interestSources?.contains(where: { $0.id == store.topic }) != true {
         HStack {
           ForEach(["Spotify", "YouTube"], id: \.self) { site in

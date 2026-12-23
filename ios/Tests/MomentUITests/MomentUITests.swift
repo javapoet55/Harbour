@@ -209,8 +209,9 @@ import XCTest
             let input = app.textFields[id]
             XCTAssertTrue(input.waitForExistence(timeout: 5))
             let keyboard = app.keyboards.firstMatch
-            if keyboard.exists && input.frame.maxY > keyboard.frame.minY {
-                app.swipeUp(velocity: .slow)
+            if keyboard.exists && input.frame.maxY > keyboard.frame.minY - 50 {
+                app.buttons["Hide keyboard"].firstMatch.tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
             }
             XCTAssertTrue(input.isHittable)
             input.tap()
