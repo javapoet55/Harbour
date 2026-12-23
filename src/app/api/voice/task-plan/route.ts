@@ -95,8 +95,6 @@ async function plan(req: Request) {
     if (!parsed.success) return Response.json({ error: 'Allow voice and speak one short task.' }, { status: 400, headers });
     const { transcript, pending: prior, last } = parsed.data;
     if (blockedInput([transcript, prior, last])) return blockedResponse();
-    const key = process.env.OPENAI_API_KEY;
-    if (!key) return Response.json({ error: 'Task voice is unavailable. Please add your task manually.' }, { status: 503, headers });
     const allowance = await voiceAllowanceResponse(user.id, user.timeZone);
     if (allowance) return allowance;
     if (endsTaskConversation(transcript)) return Response.json({ action: 'finish' }, { headers });
@@ -109,11 +107,13 @@ async function plan(req: Request) {
     const now = new Date();
     let stage = 'clock';
     try {
-      const input = JSON.stringify({ clock: voiceClock(user.timeZone, now), transcript, pending, last });
       const direct = parsed.data.realtime ? explicitTask(transcript, user.timeZone, now, pending) : undefined;
-      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(25000)]);
       let raw: unknown = direct;
       if (!direct) {
+        const key = process.env.OPENAI_API_KEY;
+        if (!key) return Response.json({ error: 'Task voice is unavailable. Please add your task manually.' }, { status: 503, headers });
+        const input = JSON.stringify({ clock: voiceClock(user.timeZone, now), transcript, pending, last });
+        const signal = AbortSignal.any([req.signal, AbortSignal.timeout(25000)]);
         let text: string | undefined;
         if (parsed.data.realtime) {
           stage = 'realtime';

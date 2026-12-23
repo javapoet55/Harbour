@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  taskWelcome TaskVoiceClip?
   listenPlays ListenPlay[]
   dailyClips DailyClip[]
   radioEntries RadioEntry[]
@@ -1343,4 +1344,17 @@ model FeatureEmail {
 model FeatureLaunch {
   id String @id
   createdAt DateTime @default(now())
+}
+
+// One account-specific synthesized welcome, or a fixed public phrase.
+// Never stores dictation, task content or microphone input.
+model TaskVoiceClip {
+  id        String @id
+  userId    String? @unique
+  user      User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  version   String
+  audio     Bytes
+  expiresAt DateTime
+
+  @@index([expiresAt])
 }

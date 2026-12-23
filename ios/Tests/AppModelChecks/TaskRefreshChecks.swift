@@ -241,6 +241,11 @@ struct TaskRefreshChecks {
             switch request.url?.path {
             case audio:
                 let data = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                let spoken = data["text"] as? String ?? ""
+                expect(!spoken.contains("Costco") && !spoken.contains("Buy bread"), "Keep task details on screen only")
+                if spoken.hasSuffix("Anything else to add?") {
+                    expect(spoken == "Saved. Anything else to add?", "Expected the reusable confirmation")
+                }
                 if data["text"] as? String == "You’re all set." {
                     if scenario == "failedFarewell" { return Reply(status: 502) }
                     return Reply(body: "hold-farewell", headers: ["Content-Type": "audio/wav"])
