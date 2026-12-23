@@ -6,8 +6,7 @@ struct ListenView: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
-        ListenChips(
-          items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab)
+        ListenTabs(value: $store.tab)
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 16) {
             ListenNotice(store: store)
@@ -66,6 +65,42 @@ extension View {
       Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
   }
 }
+private struct ListenTabs: View {
+  @Binding var value: String
+  @Environment(\.colorScheme) private var scheme
+  private let tabs = ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"]
+
+  private func buttons(spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
+      ForEach(tabs, id: \.self) { tab in
+        Button { value = tab } label: {
+          Text(tab).font(.subheadline.weight(value == tab ? .bold : .medium))
+            .foregroundStyle(value == tab ? Color.primary : Color.secondary)
+            .fixedSize().frame(minWidth: 44, minHeight: 44)
+            .overlay(alignment: .bottom) {
+              if value == tab {
+                Capsule().fill(scheme == .dark ? Color(red: 0.78, green: 0.68, blue: 1)
+                                               : Color(red: 0.32, green: 0.12, blue: 0.62))
+                  .frame(height: 3)
+              }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(value == tab ? .isSelected : []).id(tab)
+      }
+    }.padding(.horizontal, 10)
+  }
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      buttons(spacing: 18)
+      buttons(spacing: 12)
+      ScrollViewReader { reader in
+        ScrollView(.horizontal, showsIndicators: false) { buttons(spacing: 16) }
+          .onChange(of: value, initial: true) { _, tab in reader.scrollTo(tab, anchor: .center) }
+      }
+    }.padding(.vertical, 4)
+  }
+}
+
 struct ListenChips: View {
   let items: [String]
   @Binding var value: String
@@ -212,21 +247,7 @@ struct ListenCard: View {
               .accessibilityIdentifier("listen.article." + item.id)
           }
           Menu {
-            if item.eligible {
-              Button("Add to queue") {
-                let t = store.track(item, mode: "article", station: station)
-                if store.player.current == nil {
-                  store.player.play([t])
-                  store.showPlayer = true
-                } else {
-                  store.player.upcoming.append(t)
-                  store.message = "Added to your queue."
-                }
-              }
-              Button("AI conversation · uses voice minutes") {
-                store.player.play([store.track(item, mode: "pick", station: station)])
-              }
-            }
+            ListenPlaybackActions(store: store, item: item, station: station)
             if !station {
               Button(item.eligible ? "Quick Brief, notes & tasks" : "Notes, tasks & insights") {
                 store.selected = item
@@ -250,47 +271,26 @@ struct ListenCard: View {
     }.listenPanel()
   }
 }
-struct ListenStations: View {
+
+struct ListenPlaybackActions: View {
   @ObservedObject var store: ListenStore
+  let item: ListenStory
+  let station: Bool
+
   var body: some View {
-    Text("Stations").font(.title2.bold())
-    if let s = store.stations {
-      ForEach(ListenStationData.names, id: \.0) { pair in
-        let id = pair.0
-        let saved = s.saved.contains(id)
-        let rows = s.groups[id] ?? []
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Button {
-              store.station = store.station == id ? nil : id
-            } label: {
-              VStack(alignment: .leading) {
-                Text(pair.1).font(.headline)
-                Text("\(rows.count) picks").font(.caption)
-              }
-              Spacer()
-              Image(systemName: store.station == id ? "chevron.up" : "chevron.down")
-            }.foregroundStyle(.primary)
-            Button(
-              saved ? "Unsave station" : "Save station", systemImage: saved ? "star.fill" : "star"
-            ) {
-              store.run("Updating station") {
-                try await store.send("/stations?id=" + id + "&saved=" + String(!saved), [:])
-                try await store.loadStations()
-              }
-            }.labelStyle(.iconOnly).frame(width: 40, height: 44)
-          }
-          let articles = rows.filter { $0.eligible }
-          if !articles.isEmpty {
-            Button("Play all articles", systemImage: "play.fill") {
-              store.player.play(articles.map { store.track($0, mode: "article", station: true) })
-              store.showPlayer = true
-            }.buttonStyle(.bordered)
-          }
-        }.listenPanel()
-        if store.station == id {
-          ForEach(rows) { a in ListenCard(store: store, item: a, station: true) }
+    if item.eligible {
+      Button("Add to queue") {
+        let t = store.track(item, mode: "article", station: station)
+        if store.player.current == nil {
+          store.player.play([t])
+          store.showPlayer = true
+        } else {
+          store.player.upcoming.append(t)
+          store.message = "Added to your queue."
         }
+      }
+      Button("AI conversation · uses voice minutes") {
+        store.player.play([store.track(item, mode: "pick", station: station)])
       }
     }
   }
