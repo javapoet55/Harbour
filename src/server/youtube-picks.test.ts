@@ -50,12 +50,14 @@ it('distinguishes configuration and upstream failures from empty results',async(
   fn.mockResolvedValueOnce(new Response(null,{status:403}));
   expect((await youtubePicks('ai','Hindi')).status).toBe('unavailable');
 });
-it.each([['business','business news'],['startups','startup founder']])('keeps viral skits out of %s',async(category,query)=>{
+it.each([['business','business earnings'],['startups','startup founder']])('keeps viral skits out of %s',async(category,query)=>{
   const skit=row(1,1,5000000,150000);
   skit.snippet.title='Business lessons #ComedyShorts';
   const analysis=row(2,10);
   analysis.snippet.title='Startup founder discusses business growth';
-  const fn=mock([skit,analysis]);
+  const unrelated=row(3,2,600000,33000);
+  unrelated.snippet.title='The future of food is scary!';
+  const fn=mock(category==='business' ? [unrelated,skit,analysis] : [skit,analysis]);
   const result=await youtubePicks(category,'English');
   expect(result.videos.map(v=>v.id)).toEqual([analysis.id]);
   const params=fn.mock.calls[0][0].searchParams;
