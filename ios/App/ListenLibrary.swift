@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ListenLibrary: View {
   @ObservedObject var store: ListenStore
@@ -102,62 +101,5 @@ struct ListenLibrary: View {
       }
       DisclosureGroup("Transcript") { Text(e.transcript).textSelection(.enabled).font(.body) }
     }.listenPanel()
-  }
-}
-struct ListenCreate: View {
-  @ObservedObject var store: ListenStore
-  @State private var picking = false
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text("Create a podcast").font(.title2.bold())
-      if let name = store.pdfName {
-        Button("Remove " + name, systemImage: "xmark.circle") {
-          store.pdfName = nil
-          store.upload.pdf = nil
-        }
-      } else {
-        TextField("Public article URL", text: $store.upload.url).keyboardType(.URL)
-          .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(
-            .roundedBorder)
-        Button("Choose PDF · up to 4 MB", systemImage: "doc") { picking = true }
-      }
-      options("Language", $store.upload.language, Array(ListenCatalog.languages.dropFirst()))
-      options(
-        "Format", $store.upload.format,
-        ["Two-host podcast", "Executive briefing", "Deep dive", "Single narrator"])
-      options("Depth", $store.upload.depth, ["Simple", "Balanced", "Expert"])
-      options("Minutes", $store.upload.minutes, ["2", "5", "10"])
-      TextField("Optional focus", text: $store.upload.focus, axis: .vertical).textFieldStyle(
-        .roundedBorder)
-      Text(
-        "NexDo uploads your PDF or retrieves the article and sends extracted text to OpenAI. Your account stores the transcript and audio. Uses voice minutes. Up to three podcasts per day."
-      ).font(.footnote).foregroundStyle(.secondary)
-      Button("Generate podcast", systemImage: "waveform") { store.create() }.buttonStyle(
-        .borderedProminent
-      ).disabled(
-        store.upload.focus.count > 300 || (store.pdfName == nil && store.upload.url.isEmpty))
-    }.listenPanel().disabled(store.busy != nil)
-      .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in
-        do {
-          let url = try result.get()
-          let access = url.startAccessingSecurityScopedResource()
-          defer { if access { url.stopAccessingSecurityScopedResource() } }
-          let handle = try FileHandle(forReadingFrom: url)
-          defer { try? handle.close() }
-          guard let data = try handle.read(upToCount: 4_194_305), data.count <= 4_194_304 else {
-            throw APIError.server(400, "Select a PDF up to 4 MB.")
-          }
-          store.upload.pdf = data
-          store.pdfName = url.lastPathComponent
-        } catch { store.message = error.localizedDescription }
-      }
-  }
-  func options(_ title: String, _ selection: Binding<String>, _ values: [String]) -> some View {
-    HStack {
-      Text(title)
-      Spacer()
-      Picker(title, selection: selection) { ForEach(values, id: \.self) { Text($0) } }
-        .labelsHidden()
-    }
   }
 }
