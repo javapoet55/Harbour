@@ -1,3 +1,4 @@
+import { bookmarkAction, videoBookmarks } from '@/server/video-bookmarks';
 import { youtubePicks } from '@/server/youtube-picks';
 import { readSources, sourceRules } from '@/server/interest-sources';
 import { customLimit, isCustom, validInterest, followedInterests, withoutRetiredTopic } from '@/lib/custom-interests';
@@ -20,6 +21,7 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
     return reply({...await discoveryData(id,true),owner:id,dailyMix:clips.map(row=>JSON.parse(row.details)),votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
 });
 const action=z.union([
+  bookmarkAction,
   z.object({action:z.literal('videos'),category:z.string().refine(validInterest)}),
   z.object({action:z.literal('refresh'),category:z.string().refine(validInterest)}),
   z.object({action:z.enum(['preferences','interestSettings']),interests:z.preprocess(withoutRetiredTopic,z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit)),customEditor:z.boolean().optional(),interestSources:sourceRules.optional(),language:z.enum(discoveryLanguages)}),
@@ -51,6 +53,10 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
 
     const a=action.safeParse(await body.json().catch(()=>null)).data;
     if(!a)return reply({error:'Check your topics, public website addresses and keywords. Remove duplicates or restricted phrases.'},400);
+    if (a.action === 'videoBookmarks') {
+      if (a.owner !== userId) return reply({error:'Account changed. Refresh and try again.'},403);
+      return reply(await videoBookmarks(userId, a));
+    }
     if(a.action==='videos'){
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
       if(!followedInterests(prefs?.interests).includes(a.category))return reply({error:'Choose a followed topic.'},400);
