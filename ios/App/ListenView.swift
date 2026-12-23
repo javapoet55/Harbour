@@ -6,8 +6,7 @@ struct ListenView: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
-        ListenChips(
-          items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab)
+        ListenTabs(value: $store.tab)
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 16) {
             ListenNotice(store: store)
@@ -66,6 +65,42 @@ extension View {
       Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
   }
 }
+private struct ListenTabs: View {
+  @Binding var value: String
+  @Environment(\.colorScheme) private var scheme
+  private let tabs = ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"]
+
+  private func buttons(spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
+      ForEach(tabs, id: \.self) { tab in
+        Button { value = tab } label: {
+          Text(tab).font(.subheadline.weight(value == tab ? .bold : .medium))
+            .foregroundStyle(value == tab ? Color.primary : Color.secondary)
+            .fixedSize().frame(minWidth: 44, minHeight: 44)
+            .overlay(alignment: .bottom) {
+              if value == tab {
+                Capsule().fill(scheme == .dark ? Color(red: 0.78, green: 0.68, blue: 1)
+                                               : Color(red: 0.32, green: 0.12, blue: 0.62))
+                  .frame(height: 3)
+              }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(value == tab ? .isSelected : []).id(tab)
+      }
+    }.padding(.horizontal, 10)
+  }
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      buttons(spacing: 18)
+      buttons(spacing: 12)
+      ScrollViewReader { reader in
+        ScrollView(.horizontal, showsIndicators: false) { buttons(spacing: 16) }
+          .onChange(of: value, initial: true) { _, tab in reader.scrollTo(tab, anchor: .center) }
+      }
+    }.padding(.vertical, 4)
+  }
+}
+
 struct ListenChips: View {
   let items: [String]
   @Binding var value: String
