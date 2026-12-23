@@ -114,7 +114,7 @@ it('keeps available videos when the fallback hits quota and retries after five m
   expect(fn.mock.calls.length).toBeGreaterThan(3);
 });
 
-function creatorsMock(rows:ReturnType<typeof row>[]) {
+function creatorsMock(rows:ReturnType<typeof row>[], pair=['JeffSu','LangChain']) {
   vi.stubEnv('YOUTUBE_API_KEY','test-secret');
   const handles = new Set<string>();
   const details:string[] = [];
@@ -126,14 +126,14 @@ function creatorsMock(rows:ReturnType<typeof row>[]) {
       return Response.json({items:[{id,contentDetails:{relatedPlaylists:{uploads:id}}}]});
     }
     if(url.pathname.endsWith('/playlistItems')){
-      const items=rows.filter((_,i)=>p.get('playlistId')===(i%2?'JeffSu':'LangChain'))
+      const items=rows.filter((_,i)=>p.get('playlistId')===pair[i%2])
         .map(v=>({contentDetails:{videoId:v.id,videoPublishedAt:v.snippet.publishedAt}}));
       return Response.json({items});
     }
     if(!url.pathname.endsWith('/videos')) throw Error('Unexpected discovery path');
     const ids=p.get('id')!.split(',');
     details.push(...ids);
-    return Response.json({items:rows.map((v,i)=>({...v,snippet:{channelId:i%2?'JeffSu':'LangChain',...v.snippet}}))
+    return Response.json({items:rows.map((v,i)=>({...v,snippet:{channelId:pair[i%2],...v.snippet}}))
       .filter(v=>ids.includes(v.id))});
   }));
   return {handles,details};
@@ -159,4 +159,28 @@ it('only fills vacant slots from older windows and rejects unrelated channels an
   creatorsMock([...rows,wrong,hindi,older,row(24,200,5000000),row(25,96,17000)]);
   const {videos}=await youtubePicks('tech');
   expect(videos.map(v=>v.id)).toEqual([...rows.reverse(),older].map(v=>v.id));
+});
+
+it('isolates Money & Finance from AI, taking only the ten most viewed recent eligible uploads',async()=>{
+  vi.useFakeTimers();
+  const rows=Array.from({length:14},(_,i)=>row(i,72,20000+i,9000-i));
+  const {handles,details}=creatorsMock([...rows,row(20,73,900000)],['GrahamStephan','GabeBult']);
+  const result=await youtubePicks('money');
+  expect(handles.size).toBe(25);
+  expect(handles.has('TheRamseyShow')).toBe(true);
+  expect(handles.has('JeffSu')).toBe(false);
+  expect(details).toHaveLength(14);
+  expect(result.videos.map(v=>v.id)).toEqual(rows.slice(4).reverse().map(v=>v.id));
+  expect((await youtubePicks('ai')).videos).toEqual([]);
+  expect(await youtubePicks('money')).toEqual(result);
+});
+it('retains recent finance picks and expands only for the missing English slots',async()=>{
+  const rows=Array.from({length:9},(_,i)=>row(i,1,50000+i));
+  const foreign=row(15,1,999999);
+  foreign.snippet.defaultAudioLanguage='hi';
+  const older=row(16,96,100000);
+  const {details}=creatorsMock([...rows,foreign,older,row(17,200,999999)],['ChrisSain','MeetKevin']);
+  const result=await youtubePicks('money');
+  expect(result.videos.map(v=>v.id)).toEqual([older,...rows.reverse()].map(v=>v.id));
+  expect(details).not.toContain(row(17,200).id);
 });

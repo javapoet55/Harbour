@@ -20,10 +20,12 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
     const votes=await prisma.radioEntry.findMany({where:{userId:id,kind:'vote'},select:{key:true,value:true}});
     return reply({...await discoveryData(id,true),owner:id,dailyMix:clips.map(row=>JSON.parse(row.details)),votes:votes.map(row=>({key:row.key,...JSON.parse(row.value)}))});}catch(e){return jsonError(e);}
 });
+// Money & Finance is pinned in Daily Picks independently of radio subscriptions.
+const dailyTopic = z.union([z.literal('money'),z.string().refine(validInterest)]);
 const action=z.union([
   bookmarkAction,
-  z.object({action:z.literal('videos'),category:z.string().refine(validInterest)}),
-  z.object({action:z.literal('refresh'),category:z.string().refine(validInterest)}),
+  z.object({action:z.literal('videos'),category:dailyTopic}),
+  z.object({action:z.literal('refresh'),category:dailyTopic}),
   z.object({action:z.enum(['preferences','interestSettings']),interests:z.preprocess(withoutRetiredTopic,z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit)),customEditor:z.boolean().optional(),interestSources:sourceRules.optional(),language:z.enum(discoveryLanguages)}),
   z.object({action:z.enum(['save','remove','launch']),id:z.string().regex(/^[a-f0-9]{64}$/)})
 ]);
@@ -58,6 +60,7 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
       return reply(await videoBookmarks(userId, a));
     }
     if(a.action==='videos'){
+      if(a.category==='money')return reply(await youtubePicks('money'));
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
       if(!followedInterests(prefs?.interests).includes(a.category))return reply({error:'Choose a followed topic.'},400);
       return reply(await youtubePicks(a.category));
@@ -65,10 +68,10 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
     if(a.action==='refresh'){
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});
       const followed:string[]=followedInterests(prefs?.interests);
-      if(!followed.includes(a.category))return reply({error:'Choose a followed topic.'},400);
+      if(a.category!=='money' && !followed.includes(a.category))return reply({error:'Choose a followed topic.'},400);
       // Same atomic six-hour topic claim as the worker. Repeated refreshes never repeat a paid search.
       const filters=readSources(prefs?.interestSources).find(r=>r.id===a.category);
-      const result=await refreshDiscovery(a.category,userId,filters);
+      const result=await refreshDiscovery(a.category==='money'?'markets':a.category,userId,filters);
       if(result.status==='limit')return reply({error:'Five custom searches already ran this window. New topics will refresh next window.'},429);
       if(isCustom(a.category)&&['UNCERTAIN','FAILED','paused'].includes(result.status))
         return reply({error:'Search is temporarily unavailable. Your topic is saved.'},503);

@@ -87,7 +87,14 @@ async function details(ids:Set<string>, key:string, category:string, now:number,
   return picks.sort((a,b)=>b.likes-a.likes || b.views-a.views || Date.parse(b.publishedAt)-Date.parse(a.publishedAt));
 }
 
-const creators = [
+const moneyCreators = [
+  'GrahamStephan','TheRamseyShow','CalebHammer','andreijikh','grantcardone',
+  'clearvaluetax9382','MinorityMindset','ErikaKullberg','codiesanchezct','MeetKevin',
+  'humphrey','jungernaut','daytradewarrior','theicedcoffeehour','altcoindaily',
+  'craig_percoco','thefinancialdiet','rickygutierrezz','patrickwieland','ChrisSain',
+  'karltondennis','VincentChan','FinancialEducation','RyanScribner','GabeBult'
+];
+const aiCreators = [
   'JeffSu','matthew_berman','aiexplained-official','LangChain','AllAboutAI',
   'indydevdan','nicksaraev','liamottley','mreflow','Deeplearningai','aiadvantage','DavidOndrej',
   'ColeMedin','AIJason','nateherk','GregIsenberg','AlexFinnOfficial','ai-foundations',
@@ -101,7 +108,8 @@ const windows = [72, 7*24, 30*24, 365*24, Infinity];
 const byViews = (a:Pick,b:Pick)=>b.views-a.views || b.likes-a.likes || b.publishedAt.localeCompare(a.publishedAt);
 
 // Use actual uploads rather than matching channel names in free-text search.
-async function creatorPicks(key:string, now:number):Promise<Result> {
+async function creatorPicks(key:string, now:number, topic:'ai'|'money'):Promise<Result> {
+  const creators = topic==='money' ? moneyCreators : aiCreators;
   const owners = new Map<string,string>();
   const published = new Map<string,number>();
   let failed = false;
@@ -157,7 +165,7 @@ async function creatorPicks(key:string, now:number):Promise<Result> {
       const chunk = ids.slice(i,i+50);
       for (const id of chunk) published.delete(id);
       try {
-        batch.push(...await details(new Set(chunk),key,'ai',now,0,maxAge,owners));
+        batch.push(...await details(new Set(chunk),key,topic,now,0,maxAge,owners));
       } catch {
         detailsFailed = failed = true;
         break;
@@ -167,7 +175,7 @@ async function creatorPicks(key:string, now:number):Promise<Result> {
     if (selected.length===10 || detailsFailed) break;
   }
   if (failed) {
-    const entry = cache.get('ai');
+    const entry = cache.get(topic);
     if (entry) entry.until = Date.now()+5*60000;
     if (!selected.length) return {status:'unavailable',videos:[]};
   }
@@ -199,11 +207,9 @@ async function collect(query:string, key:string, category:string, now:number):Pr
 }
 
 export async function youtubePicks(category:string):Promise<Result> {
-  if (!validInterest(category)) throw Error('Invalid topic');
+  if (category!=='money' && !validInterest(category)) throw Error('Invalid topic');
   const key = process.env.YOUTUBE_API_KEY?.trim();
   if (!key) return {status:'disabled',videos:[]};
-  const focused = focusedQueries.get(category);
-  const query = focused ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label);
   const cacheKey = category === 'tech' ? 'ai' : category;
   const now = Date.now();
   for (const [k,v] of cache) if (v.until <= now) cache.delete(k);
@@ -211,7 +217,9 @@ export async function youtubePicks(category:string):Promise<Result> {
   if (!entry) {
     // Bound cold searches and coalesce simultaneous requests per server instance.
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
-    const pending = (cacheKey==='ai' ? creatorPicks(key,now) : collect(query,key,category,now))
+    const pending = (cacheKey==='ai' || cacheKey==='money'
+      ? creatorPicks(key,now,cacheKey)
+      : collect(focusedQueries.get(category) ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label),key,category,now))
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;
