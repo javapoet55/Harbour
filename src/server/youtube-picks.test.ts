@@ -5,7 +5,7 @@ import {topics} from '@/lib/listen-discovery';
 
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();vi.useRealTimers();});
 function row(n:number, hours:number, views=100000, likes=5000){
-  return {id:String(n).padStart(11,'0'),snippet:{defaultAudioLanguage:'en-US',defaultLanguage:'en',title:'New products',channelTitle:'Technology',publishedAt:new Date(Date.now()-hours*3600000).toISOString(),liveBroadcastContent:'none'},
+  return {id:String(n).padStart(11,'0'),snippet:{defaultAudioLanguage:'en-US',defaultLanguage:'en',title:'New products',channelTitle:'Technology '+n,publishedAt:new Date(Date.now()-hours*3600000).toISOString(),liveBroadcastContent:'none'},
     status:{privacyStatus:'public',uploadStatus:'processed'},statistics:{viewCount:String(views),likeCount:String(likes)}};
 }
 function mock(rows:ReturnType<typeof row>[]){
@@ -114,7 +114,14 @@ it('keeps available videos when the fallback hits quota and retries after five m
   expect(fn.mock.calls.length).toBeGreaterThan(3);
 });
 
-function creatorsMock(rows:ReturnType<typeof row>[], pair=['JeffSu','LangChain']) {
+const aiHosts = ['JeffSu','LangChain','AllAboutAI','indydevdan','nicksaraev','liamottley','mreflow',
+  'Deeplearningai','aiadvantage','DavidOndrej','ColeMedin','AIJason','nateherk','GregIsenberg','GodaGo'];
+const financeHosts = ['GrahamStephan','GabeBult','CalebHammer','andreijikh','grantcardone','MeetKevin',
+  'humphrey','jungernaut','daytradewarrior','theicedcoffeehour','altcoindaily','ChrisSain','VincentChan','RyanScribner','ErikaKullberg'];
+const entertainmentHosts = ['Netflix','RottenTomatoesTV','marvel','WIRED','WatchMojo','jimmykimmellive',
+  'RottenTomatoesTRAILERS','FilmTheory','warnerbros','universalpictures','primevideo','ScreenRant',
+  'CinemaSins','EntertainmentTonight','AccessHollywood','Collider','enews'];
+function creatorsMock(rows:ReturnType<typeof row>[], hosts=aiHosts) {
   vi.stubEnv('YOUTUBE_API_KEY','test-secret');
   const handles = new Set<string>();
   const details:string[] = [];
@@ -126,14 +133,14 @@ function creatorsMock(rows:ReturnType<typeof row>[], pair=['JeffSu','LangChain']
       return Response.json({items:[{id,contentDetails:{relatedPlaylists:{uploads:id}}}]});
     }
     if(url.pathname.endsWith('/playlistItems')){
-      const items=rows.filter((_,i)=>p.get('playlistId')===pair[i%2])
+      const items=rows.filter((_,i)=>p.get('playlistId')===hosts[i%hosts.length])
         .map(v=>({contentDetails:{videoId:v.id,videoPublishedAt:v.snippet.publishedAt}}));
       return Response.json({items});
     }
     if(!url.pathname.endsWith('/videos')) throw Error('Unexpected discovery path');
     const ids=p.get('id')!.split(',');
     details.push(...ids);
-    return Response.json({items:rows.map((v,i)=>({...v,snippet:{channelId:pair[i%2],...v.snippet}}))
+    return Response.json({items:rows.map((v,i)=>({...v,snippet:{channelId:hosts[i%hosts.length],...v.snippet}}))
       .filter(v=>ids.includes(v.id))});
   }));
   return {handles,details};
@@ -164,7 +171,7 @@ it('only fills vacant slots from older windows and rejects unrelated channels an
 it('isolates Money & Finance from AI, taking only the ten most viewed recent eligible uploads',async()=>{
   vi.useFakeTimers();
   const rows=Array.from({length:14},(_,i)=>row(i,72,20000+i,9000-i));
-  const {handles,details}=creatorsMock([...rows,row(20,73,900000)],['GrahamStephan','GabeBult']);
+  const {handles,details}=creatorsMock([...rows,row(20,73,900000)],financeHosts);
   const result=await youtubePicks('money');
   expect(handles.size).toBe(25);
   expect(handles.has('TheRamseyShow')).toBe(true);
@@ -179,7 +186,7 @@ it('retains recent finance picks and expands only for the missing English slots'
   const foreign=row(15,1,999999);
   foreign.snippet.defaultAudioLanguage='hi';
   const older=row(16,96,100000);
-  const {details}=creatorsMock([...rows,foreign,older,row(17,200,999999)],['ChrisSain','MeetKevin']);
+  const {details}=creatorsMock([...rows,foreign,older,row(17,200,999999)],financeHosts);
   const result=await youtubePicks('money');
   expect(result.videos.map(v=>v.id)).toEqual([older,...rows.reverse()].map(v=>v.id));
   expect(details).not.toContain(row(17,200).id);
@@ -192,7 +199,7 @@ it('selects the most viewed ten English entertainment uploads from the requested
   dubbed.snippet.defaultAudioLanguage='hi';
   const outsider=row(14,1,900000);
   Object.assign(outsider.snippet,{channelId:'JeffSu'});
-  const {handles,details}=creatorsMock([...recent,dubbed,outsider,row(15,73,999999)],['Netflix','RottenTomatoesTV']);
+  const {handles,details}=creatorsMock([...recent,dubbed,outsider,row(15,73,999999)],entertainmentHosts);
   const result=await youtubePicks('entertainment');
   expect(handles).toEqual(new Set([
     'Netflix','WatchMojo','marvel','jimmykimmellive','RottenTomatoesTRAILERS',
@@ -208,7 +215,7 @@ it('selects the most viewed ten English entertainment uploads from the requested
 it('only expands entertainment when needed and keeps all nine recent qualifiers',async()=>{
   const recent=Array.from({length:9},(_,i)=>row(i,10,20000+i));
   const older=row(10,96,80000);
-  const {details}=creatorsMock([...recent,older,row(11,100,60000),row(12,200,999999)],['WIRED','marvel']);
+  const {details}=creatorsMock([...recent,older,row(11,100,60000),row(12,200,999999)],entertainmentHosts);
   const result=await youtubePicks('entertainment');
   expect(result.videos.map(v=>v.id)).toEqual([older,...recent.reverse()].map(v=>v.id));
   expect(details).not.toContain(row(12,200).id);
@@ -222,29 +229,58 @@ it.each([9,12])('checks all 25 news channels, exhausting recent pages before fal
   const older=row(20,96,40000), foreign=row(21,1,999999), outsider=row(22,1,999998);
   foreign.snippet.defaultAudioLanguage='hi';
   const all=[...recent,older,foreign,outsider];
+  const publishers = new Map<string,string>();
   const channels=new Set<string>(), fetched=new Set<string>();
   vi.stubGlobal('fetch',vi.fn(async(url:URL)=>{
     const params=url.searchParams;
     if(url.pathname.endsWith('/channels')){
       const ids=params.get('id')!.split(',');
+      const others=ids.filter(id=>id!==bbc && id!==france);
+      recent.forEach((v,i)=>publishers.set(v.id,i===n-1?bbc:others[i]));
+      publishers.set(older.id,others[n]);
       return Response.json({items:ids.reverse().map(id=>({id,contentDetails:{relatedPlaylists:{uploads:id}}}))});
     }
     if(url.pathname.endsWith('/playlistItems')){
       const id=params.get('playlistId')!;
       channels.add(id);
       const page=params.get('pageToken');
-      const rows=id===bbc?(page?[recent[n-1],older]:recent.slice(0,-1)):id===france?[foreign,outsider]:[];
+      const rows=id===bbc&&!page?[]:id===france?[foreign,outsider]:all.filter(v=>publishers.get(v.id)===id);
       return Response.json({nextPageToken:id===bbc&&!page?'next':undefined,
         items:rows.map(v=>({contentDetails:{videoId:v.id,videoPublishedAt:v.snippet.publishedAt}}))});
     }
     const ids=params.get('id')!.split(',');
     ids.forEach(id=>fetched.add(id));
     return Response.json({items:all.filter(v=>ids.includes(v.id)).map(v=>({...v,
-      snippet:{...v.snippet,channelId:v===outsider?'other':v===foreign?france:bbc}}))});
+      snippet:{...v.snippet,channelId:v===outsider?'other':v===foreign?france:publishers.get(v.id)}}))});
   }));
   const result=await youtubePicks('news');
   expect(channels.size).toBe(25);
   expect(channels.has(france)).toBe(true);
   expect(fetched.has(older.id)).toBe(n<10);
   expect(result.videos.map(v=>v.id)).toEqual([...recent.reverse(),older].slice(0,10).map(v=>v.id));
+});
+
+it('shows the latest eligible Caleb Hammer upload even if older ones have more views',async()=>{
+  const old=row(1,30,788480), latest=row(2,24,545171), dubbed=row(3,2,999999);
+  dubbed.snippet.defaultAudioLanguage='hi';
+  const archive=row(4,80,3000000);
+  for(const v of [old,latest,dubbed,archive]) v.snippet.channelTitle='Caleb Hammer';
+  creatorsMock([old,latest,dubbed,archive],['CalebHammer']);
+  expect((await youtubePicks('money')).videos.map(v=>v.id)).toEqual([latest.id]);
+});
+it('fills ten distinct publishers after deduplication without repeating a channel in fallback',async()=>{
+  const rows=Array.from({length:9},(_,i)=>row(i,8,50000+i));
+  const older=row(12,74,20000);
+  creatorsMock([...rows,row(10,40,990000),row(11,73,999999),older],
+    [...financeHosts.slice(0,9),financeHosts[0],financeHosts[1],financeHosts[9]]);
+  const {videos}=await youtubePicks('money');
+  expect(videos.map(v=>v.id)).toEqual([...rows.reverse(),older].map(v=>v.id));
+});
+it('keeps a single newest upload for matching creator names or IDs in custom searches',async()=>{
+  const rows=[row(1,24),row(2,2),row(3,8),row(4,96)];
+  rows[0].snippet.channelTitle='NEWS  room';
+  rows[1].snippet.channelTitle='News Room';
+  for(const v of rows.slice(1)) Object.assign(v.snippet,{channelId:'channel'});
+  mock(rows);
+  expect((await youtubePicks('custom:Robotics')).videos.map(v=>v.id)).toEqual([rows[1].id]);
 });
