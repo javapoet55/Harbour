@@ -107,7 +107,35 @@ const entertainmentCreators = [
   'enews','VanityFair','WIRED','TheCriticalDrinker','NewRockstars',
   'JeremyJahns','ChrisStuckmann','heavyspoilers','Collider','RottenTomatoesTV'
 ];
-const creatorGroups = {ai:aiCreators, money:moneyCreators, entertainment:entertainmentCreators};
+// Resolve all news uploads playlists in one request by stable YouTube channel ID.
+const newsChannels = [
+  'UC16niRr50-MSBwiO3YDb3RA', // BBC News
+  'UCupvZG-5ko_eiXAupbDfxWw', // CNN
+  'UCBi2mrWuNuyYy4gbM6fU18Q', // ABC News
+  'UCn8zNIfYAQNdrFRrr8oibKw', // VICE
+  'UCNye-wNBqNL5ZzHSJj3l8Bg', // Al Jazeera English
+  'UCZFMm1mMw0F81Z37aaEzTUA', // NDTV
+  'UCXIJgqnII2ZOINSWNOGFThA', // Fox News
+  'UC9k-yiEpRHMNVOnOi_aQK8w', // Inside Edition
+  'UCeY0bbntWzzVIaj2z3QigXg', // NBC News
+  'UCYPvAwZP8pZhSMW8qs7cVCw', // India Today
+  'UCef1-8eOpJgud7szVPlZQAQ', // CNN-News18
+  'UC_gUM8rL-Lrg6O3adPW9K1g', // WION
+  'UC7fWeaHhqgM4Ry-RMpM2YYw', // TRT World
+  'UCaXkIU1QidjPwiAYu6GcHjg', // MS NOW
+  'UCz8QaiQxApLq8sLNcszYyJw', // Firstpost
+  'UCtFQDgA8J8_iiwc5-KoAQlg', // ANI News
+  'UCHJuQZuzapBh-CuhRYxIZrg', // Insider
+  'UCoMdktPbSTixAyNGwb-UYkQ', // Sky News
+  'UCknLrEdhRCp1aegoMqRaCZg', // DW News
+  'UC8p1vwvWtl6T73JiExfWs1g', // CBS News
+  'UC1yBKRuGpC1tSM73A0ZjYjQ', // The Young Turks
+  'UCHpw8xwDNhU9gdohEcJu4aA', // The Guardian
+  'UCg40OxZ1GYh3u3jBntB6DLg', // Forbes Breaking News
+  'UC83jt4dlz1Gjl58fzQrrKZg', // CNA Channel NewsAsia
+  'UCQfwfsi5VrQ8yKZ-UWmAEFg', // France 24 English
+];
+const creatorGroups = {news:newsChannels, ai:aiCreators, money:moneyCreators, entertainment:entertainmentCreators};
 function isCreatorTopic(id:string):id is keyof typeof creatorGroups {
   return Object.hasOwn(creatorGroups,id);
 }
@@ -125,13 +153,29 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
   const published = new Map<string,number>();
   let failed = false;
   let loaded = 0;
-  const feeds = creators.map(forHandle=>({forHandle,id:'',playlistId:'',token:'',pages:0,oldest:Infinity}));
+  const cursor = {token:'',pages:0,oldest:Infinity};
+  const feeds = creators.map(forHandle=>({forHandle,id:'',playlistId:'',...cursor}));
+  if (topic==='news') {
+    const result = await request('channels',{part:'contentDetails',id:creators.join(','),maxResults:'50',
+      fields:'items(id,contentDetails/relatedPlaylists/uploads)'},key);
+    const playlists = new Map<string,string>();
+    for (const row of result.items) {
+      const source = channel.safeParse(row);
+      if (source.success) playlists.set(source.data.id,source.data.contentDetails.relatedPlaylists.uploads);
+    }
+    for (const feed of feeds) {
+      feed.id = feed.forHandle;
+      feed.playlistId = playlists.get(feed.id) ?? '';
+      if (!feed.playlistId) failed = true;
+    }
+  }
+  const pageLimit = topic==='news' ? 12 : 4;
   const selected:Pick[] = [];
   for (const maxAge of windows) {
     const cutoff = now-maxAge*hour;
     for (let i=0; i<feeds.length; i+=8) {
       await Promise.all(feeds.slice(i,i+8).map(async feed=>{
-        if (feed.pages && !feed.token) return;
+        if ((feed.pages && !feed.token) || (feed.id && !feed.playlistId)) return;
         try {
           if (!feed.id) {
             const result = await request('channels',{part:'contentDetails',forHandle:feed.forHandle,
@@ -141,7 +185,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
             feed.playlistId = source.contentDetails.relatedPlaylists.uploads;
           }
           // Bound quota even for very large archives or repeated page tokens.
-          while (feed.pages<4 && feed.oldest>=cutoff) {
+          while (feed.pages<pageLimit && feed.oldest>=cutoff) {
             const page = await request('playlistItems',{part:'contentDetails',playlistId:feed.playlistId,
               maxResults:'50',fields:'nextPageToken,items(contentDetails(videoId,videoPublishedAt))',
               ...(feed.token ? {pageToken:feed.token} : {})},key);
@@ -163,7 +207,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
           }
         } catch {
           failed = true;
-          feed.pages = 4;
+          feed.pages = pageLimit;
           feed.token = '';
         }
       }));
@@ -172,14 +216,18 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     const ids = [...published].filter(([,time])=>time>=cutoff && time<=now).map(([id])=>id);
     const batch:Pick[] = [];
     let detailsFailed = false;
-    for (let i=0; i<ids.length; i+=50) {
-      const chunk = ids.slice(i,i+50);
-      for (const id of chunk) published.delete(id);
-      try {
-        batch.push(...await details(new Set(chunk),key,topic,now,0,maxAge,owners));
-      } catch {
-        detailsFailed = failed = true;
-        break;
+    // High-volume news channels need several statistics batches per window.
+    const concurrency = topic==='news' ? 6 : 1;
+    for (let i=0; i<ids.length && !detailsFailed; i+=50*concurrency) {
+      const requests:Promise<Pick[]>[] = [];
+      for (let j=i; j<Math.min(ids.length,i+50*concurrency); j+=50) {
+        const chunk = ids.slice(j,j+50);
+        for (const id of chunk) published.delete(id);
+        requests.push(details(new Set(chunk),key,topic,now,0,maxAge,owners));
+      }
+      for (const result of await Promise.allSettled(requests)) {
+        if (result.status==='fulfilled') batch.push(...result.value);
+        else detailsFailed = failed = true;
       }
     }
     selected.push(...batch.sort(byViews).slice(0,10-selected.length));

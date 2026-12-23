@@ -24,7 +24,7 @@ export const GET=healthRoute<[Request]>('GET /api/listen/discovery',async ()=>{
 const dailyTopic = z.union([z.literal('money'),z.string().refine(validInterest)]);
 const action=z.union([
   bookmarkAction,
-  z.object({action:z.literal('videos'),category:z.union([z.literal('entertainment'),dailyTopic])}),
+  z.object({action:z.literal('videos'),category:z.union([z.enum(['entertainment','news']),dailyTopic])}),
   z.object({action:z.literal('refresh'),category:dailyTopic}),
   z.object({action:z.enum(['preferences','interestSettings']),interests:z.preprocess(withoutRetiredTopic,z.array(z.string().refine(validInterest)).min(1).max(topics.length+customLimit)),customEditor:z.boolean().optional(),interestSources:sourceRules.optional(),language:z.enum(discoveryLanguages)}),
   z.object({action:z.enum(['save','remove','launch']),id:z.string().regex(/^[a-f0-9]{64}$/)})
@@ -60,7 +60,7 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
       return reply(await videoBookmarks(userId, a));
     }
     if(a.action==='videos'){
-      if(a.category==='money' || a.category==='entertainment')return reply(await youtubePicks(a.category));
+      if(a.category==='money' || a.category==='entertainment' || a.category==='news')return reply(await youtubePicks(a.category));
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
       if(!followedInterests(prefs?.interests).includes(a.category))return reply({error:'Choose a followed topic.'},400);
       return reply(await youtubePicks(a.category));

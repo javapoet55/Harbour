@@ -213,3 +213,38 @@ it('only expands entertainment when needed and keeps all nine recent qualifiers'
   expect(result.videos.map(v=>v.id)).toEqual([older,...recent.reverse()].map(v=>v.id));
   expect(details).not.toContain(row(12,200).id);
 });
+
+it.each([9,12])('checks all 25 news channels, exhausting recent pages before fallback with %i recent picks',async n=>{
+  vi.useFakeTimers();
+  vi.stubEnv('YOUTUBE_API_KEY','test-secret');
+  const bbc='UC16niRr50-MSBwiO3YDb3RA', france='UCQfwfsi5VrQ8yKZ-UWmAEFg';
+  const recent=Array.from({length:n},(_,i)=>row(i,72,50000+i,3000-i));
+  const older=row(20,96,40000), foreign=row(21,1,999999), outsider=row(22,1,999998);
+  foreign.snippet.defaultAudioLanguage='hi';
+  const all=[...recent,older,foreign,outsider];
+  const channels=new Set<string>(), fetched=new Set<string>();
+  vi.stubGlobal('fetch',vi.fn(async(url:URL)=>{
+    const params=url.searchParams;
+    if(url.pathname.endsWith('/channels')){
+      const ids=params.get('id')!.split(',');
+      return Response.json({items:ids.reverse().map(id=>({id,contentDetails:{relatedPlaylists:{uploads:id}}}))});
+    }
+    if(url.pathname.endsWith('/playlistItems')){
+      const id=params.get('playlistId')!;
+      channels.add(id);
+      const page=params.get('pageToken');
+      const rows=id===bbc?(page?[recent[n-1],older]:recent.slice(0,-1)):id===france?[foreign,outsider]:[];
+      return Response.json({nextPageToken:id===bbc&&!page?'next':undefined,
+        items:rows.map(v=>({contentDetails:{videoId:v.id,videoPublishedAt:v.snippet.publishedAt}}))});
+    }
+    const ids=params.get('id')!.split(',');
+    ids.forEach(id=>fetched.add(id));
+    return Response.json({items:all.filter(v=>ids.includes(v.id)).map(v=>({...v,
+      snippet:{...v.snippet,channelId:v===outsider?'other':v===foreign?france:bbc}}))});
+  }));
+  const result=await youtubePicks('news');
+  expect(channels.size).toBe(25);
+  expect(channels.has(france)).toBe(true);
+  expect(fetched.has(older.id)).toBe(n<10);
+  expect(result.videos.map(v=>v.id)).toEqual([...recent.reverse(),older].slice(0,10).map(v=>v.id));
+});
