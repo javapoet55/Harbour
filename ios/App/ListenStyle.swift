@@ -59,26 +59,35 @@ struct ListenRibbon: View {
   var body: some View {
     let active = player.playing && !player.loading && player.error == nil
       && !player.needsArticlePermission && scene == .active && !reduceMotion
-    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !active)) { tick in
-      let phase = active ? tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4) * .pi / 2 : 0
-      Canvas { context, size in
-        let gradient = Gradient(colors: [.purple, Color(listen: 0xDC99FF), .cyan])
-        let stroke = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero,
-                                                           endPoint: CGPoint(x: size.width, y: 0))
-        for i in 0...18 {
-          let offset = Double(i) / 18
-          var curve = Path()
-          for j in 0...72 {
-            let x = Double(j) / 72
-            let y = 0.5 + 0.44 * sin(.pi * x) * sin(7 * x + offset * 1.8 + phase)
-            let point = CGPoint(x: x * size.width, y: y * size.height)
-            if j == 0 { curve.move(to: point) } else { curve.addLine(to: point) }
-          }
-          context.opacity = 0.28 + offset * 0.62
-          context.stroke(curve, with: stroke, lineWidth: i == 18 ? 2 : 0.8)
+    Group {
+      if active {
+        TimelineView(.animation(minimumInterval: 1.0 / 24)) { tick in
+          ribbon(phase: tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4) * .pi / 2)
         }
+      } else {
+        ribbon(phase: 0)
       }
     }.frame(height: 60).accessibilityHidden(true).allowsHitTesting(false)
+  }
+
+  private func ribbon(phase: Double) -> some View {
+    Canvas { context, size in
+      let gradient = Gradient(colors: [.purple, Color(listen: 0xDC99FF), .cyan])
+      let stroke = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero,
+                                                         endPoint: CGPoint(x: size.width, y: 0))
+      for i in 0...18 {
+        let offset = Double(i) / 18
+        var curve = Path()
+        for j in 0...72 {
+          let x = Double(j) / 72
+          let y = 0.5 + 0.44 * sin(.pi * x) * sin(7 * x + offset * 1.8 + phase)
+          let point = CGPoint(x: x * size.width, y: y * size.height)
+          if j == 0 { curve.move(to: point) } else { curve.addLine(to: point) }
+        }
+        context.opacity = 0.28 + offset * 0.62
+        context.stroke(curve, with: stroke, lineWidth: i == 18 ? 2 : 0.8)
+      }
+    }
   }
 }
 

@@ -111,7 +111,13 @@ struct ListenChips: View {
           }
         }.background(kind == .filter ? Color.listenChip : Color.clear, in: Capsule())
           .padding(.horizontal, 6)
-      }.onChange(of: value, initial: true) { _, v in reader.scrollTo(v, anchor: .center) }
+      }
+      // A lazy row can reappear while its enclosing vertical scroll is decelerating.
+      // Avoid issuing another scroll command for the already visible first option.
+      .onAppear {
+        if value != items.first { reader.scrollTo(value, anchor: .center) }
+      }
+      .onChange(of: value) { _, v in reader.scrollTo(v, anchor: .center) }
     }.padding(.vertical, 5)
   }
 }

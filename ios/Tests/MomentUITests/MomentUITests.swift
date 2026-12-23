@@ -206,8 +206,13 @@ import XCTest
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         add.tap()
         func enter(_ id: String, _ text: String) {
-            let input = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            let input = app.textFields[id]
             XCTAssertTrue(input.waitForExistence(timeout: 5))
+            let keyboard = app.keyboards.firstMatch
+            if keyboard.exists && input.frame.maxY > keyboard.frame.minY {
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(input.isHittable)
             input.tap()
             input.typeText(text)
         }
@@ -263,7 +268,8 @@ import XCTest
         tab.tap()
         let first = app.buttons["listen.article." + String(repeating: "0", count: 64)]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
-        if !first.isHittable { app.swipeUp() }
+        if !first.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(first.isHittable)
         first.tap()
         let now = app.navigationBars["Now playing"]
         XCTAssertTrue(now.waitForExistence(timeout: 4))
@@ -279,7 +285,8 @@ import XCTest
         now.buttons["Close player"].tap()
         XCTAssertTrue(now.waitForNonExistence(timeout: 5))
         let second = app.buttons["listen.article." + String(repeating: "1", count: 64)]
-        if !second.isHittable { app.swipeUp() }
+        if !second.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(second.isHittable)
         second.tap()
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
         allow.tap()
