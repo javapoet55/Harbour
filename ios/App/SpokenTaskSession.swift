@@ -313,18 +313,18 @@ final class SpokenTaskSession: ObservableObject {
         askingForMore = false
         work = Task {
             guard valid(token) else { return }
-            if followUp {
-                switch TaskFollowUpAnswer(text) {
-                case .decline:
-                    await speak("You’re all set.", token: token, closing: true)
-                    return
-                case .accept:
-                    finishAfterSave = false
-                    await speak("Of course. What would you like to add?", token: token)
-                    return
-                case .other:
-                    break
-                }
+            switch TaskFollowUpAnswer(text) {
+            case .decline where followUp:
+                await speak("You’re all set.", token: token, closing: true)
+                return
+            case .next,
+                 .accept where followUp:
+                pending = nil
+                finishAfterSave = false
+                await speak("Of course. What would you like to add?", token: token)
+                return
+            default:
+                break
             }
             Self.log.info("Submitting recognized task")
             do {
@@ -395,9 +395,10 @@ final class SpokenTaskSession: ObservableObject {
             tasks.append(task)
             Self.log.info("Voice task save confirmed")
             let date = task.startAt.flatMap(ServerDate.parse)
-            model.taskQuery.revealCreatedTask(scheduledAt: date, timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
+            let zone = model.profile?.timeZone ?? TimeZone.current.identifier
+            model.taskQuery.revealCreatedTask(scheduledAt: date, timeZone: zone)
             if finishAfterSave { finishSession(); return }
-            let when = date.map { " for " + $0.formatted(date: .abbreviated, time: .shortened) } ?? ""
+            let when = date.map { " for " + SpokenTaskConfirmation.when($0, timeZone: zone) } ?? ""
             let verb = input.taskId == nil ? "added" : "updated"
             if let warnings = result.warnings, !warnings.isEmpty { self.error = warnings.joined(separator: "\n") }
             askingForMore = true

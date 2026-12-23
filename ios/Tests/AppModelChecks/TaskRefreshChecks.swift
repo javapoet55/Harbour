@@ -226,7 +226,7 @@ struct TaskRefreshChecks {
 
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
+        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -286,14 +286,14 @@ struct TaskRefreshChecks {
         expect(MockProtocol.state.count(audio) == 1, "Missing greeting")
         expect(mic.prefersPhone && session.microphone == "iPhone mic", "Use phone by default")
         switch scenario {
-        case "noMore", "doneForNow", "cancelFarewell", "failedFarewell", "yesMore", "secondTask":
+        case "noMore", "doneForNow", "cancelFarewell", "failedFarewell", "yesMore", "nextMore", "secondTask":
             mic.emit(.words("Costco milk", final: true))
             try await wait { session.tasks.count == 1 && session.capturing }
             expect(session.reply == "I’ve added “Costco milk”. Anything else to add?", "Expected the follow-up after a confirmed save")
-            if scenario == "yesMore" {
-                mic.emit(.words("Yes, please!", final: true))
+            if scenario == "yesMore" || scenario == "nextMore" {
+                mic.emit(.words(scenario == "nextMore" ? "Next" : "Yes, please!", final: true))
                 try await wait { session.capturing }
-                expect(!dismissed && session.reply == "Of course. What would you like to add?", "Yes must invite another task")
+                expect(!dismissed && session.reply == "Of course. What would you like to add?", "Yes or Next must invite another task")
             } else if scenario == "secondTask" {
                 mic.emit(.words("Buy bread", final: true))
                 try await wait { session.capturing && session.tasks.count == 2 }

@@ -380,15 +380,16 @@ private struct VoiceConversationView: View {
     }
 
     private var consentCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: taskMode ? .center : .leading, spacing: 12) {
             Text(foodContext != nil ? "Ask about food by voice?" : calendarOnly ? "Use voice to add calendar events?" : "Use voice to manage tasks?")
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
-                 : taskMode ? "Your iPhone transcribes your voice. OpenAI uses your first name for the greeting and the transcript and last task in this session for replies. Clear tasks save automatically. No calls or emails are sent."
+                 : taskMode ? "Your iPhone transcribes your voice.\nOpenAI uses your first name, transcript\nand last task for replies. No calls or emails."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
                 .font(.subheadline)
                 .foregroundStyle(Color.nexdoSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Button("Allow and start") {
                 model.aiConsent = true
                 model.voiceConsent = true
@@ -397,8 +398,9 @@ private struct VoiceConversationView: View {
             .voicePrimary()
             Button("Not now") { dismiss() }.buttonStyle(.borderless)
         }
+        .multilineTextAlignment(taskMode ? .center : .leading)
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: taskMode ? .center : .leading)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 

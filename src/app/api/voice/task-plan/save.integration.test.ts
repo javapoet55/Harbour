@@ -47,6 +47,10 @@ it.each([
     } });
     const replay = await save(request('realtime/tool', payload));
     expect(replay.status).toBe(200);
+    const next = await plan(request('voice/task-plan', {
+      realtime: true, transcript: 'Next', last: { title, durationMin, scheduledAt },
+    }));
+    expect(await next.json()).toMatchObject({ action: 'clarify' });
     const goodbye = await plan(request('voice/task-plan', {
       realtime: true, transcript: "I'm done for now", last: { title, durationMin, scheduledAt },
     }));
