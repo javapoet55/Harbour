@@ -19,6 +19,7 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
         var followed = ["ai"]
         var sources = [[String: Any]]()
         var edition: String?
+        var savedStations = Set<String>()
         func projection(_ project: [String: Any]) -> [String: Any] {
             var result = project
             let members = tasks.filter { ($0["projectId"] as? String) == (project["id"] as? String) && ($0["status"] as? String) != "CANCELLED" }
@@ -36,6 +37,30 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
             }
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if path == "/api/listen/stations" {
+                if method == "POST", let url = request.url,
+                   let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                   let id = query.first(where: { $0.name == "id" })?.value {
+                    if query.contains(URLQueryItem(name: "saved", value: "true")) { savedStations.insert(id) }
+                    else { savedStations.remove(id) }
+                    return (200, ["ok": true])
+                }
+                let picks = [
+                    ("Global shares rise ahead of inflation data", "Reuters"),
+                    ("Researchers test solar energy catalysts", "Nature"),
+                    ("Inside the next wave of AI agents", "The Verge"),
+                    ("Smaller chips, faster AI models", "Wired"),
+                    ("How AI is changing search", "MIT News")
+                ].enumerated().map { index, pair in
+                    ["id": String(repeating: String(index + 1), count: 64), "title": pair.0,
+                     "publisher": pair.1, "url": "https://example.org/story/\(index)",
+                     "kind": "article", "language": "English", "category": "ai", "publishedAt": "2026-12-23"]
+                }
+                var podcast = picks[0]
+                podcast["kind"] = "audio"
+                return (200, ["owner": "projects-preview", "saved": Array(savedStations),
+                              "groups": ["morning": picks, "breaking": [podcast], "weekly": [picks[2]]]])
+            }
             if path == "/api/listen/discovery", method == "POST" {
                 if body["action"] as? String == "interestSettings",
                    let ids = body["interests"] as? [String], let settings = body["interestSources"] as? [[String: Any]] {

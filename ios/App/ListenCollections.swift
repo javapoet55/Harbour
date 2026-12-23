@@ -1,34 +1,5 @@
 import SwiftUI
 
-struct ListenTabs: View {
-  @Binding var value: String
-
-  var body: some View {
-    ViewThatFits(in: .horizontal) {
-      buttons.fixedSize(horizontal: true, vertical: false)
-      ScrollViewReader { reader in
-        ScrollView(.horizontal, showsIndicators: false) { buttons }
-          .onChange(of: value, initial: true) { _, tab in reader.scrollTo(tab, anchor: .center) }
-      }
-    }.frame(maxWidth: .infinity)
-  }
-
-  private var buttons: some View {
-    HStack(spacing: 0) {
-      ForEach(["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], id: \.self) { tab in
-        Button { value = tab } label: {
-          Text(tab).font(.footnote.weight(.semibold))
-            .foregroundStyle(value == tab ? Color.primary : .secondary)
-            .padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
-            .overlay(alignment: .bottom) {
-              if value == tab { Capsule().fill(Color.indigo).frame(height: 3) }
-            }
-        }.buttonStyle(.plain).accessibilityAddTraits(value == tab ? .isSelected : []).id(tab)
-      }
-    }
-  }
-}
-
 enum ListenCollection: String {
   case podcasts = "Podcasts"
   case stations = "Stations & notes"

@@ -2,16 +2,16 @@ import XCTest
 
 final class ListenLibraryTests: XCTestCase {
   @MainActor
-  func testLibraryLight() { checkLibrary("Light") }
+  func testLibraryLight() { checkLibrary("day") }
 
   @MainActor
-  func testLibraryDark() { checkLibrary("Dark") }
+  func testLibraryDark() { checkLibrary("night") }
 
   @MainActor
   private func checkLibrary(_ style: String) {
     continueAfterFailure = false
     let app = XCUIApplication()
-    app.launchArguments = ["-projects-design-preview", "-AppleInterfaceStyle", style]
+    app.launchArguments = ["-projects-design-preview", "-nexdo.appearance", style]
     app.launch()
     defer { app.terminate() }
     let listen = app.buttons["navigation.listen"]
@@ -25,6 +25,10 @@ final class ListenLibraryTests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["Browse Daily Picks"].exists)
     XCTAssertTrue(app.buttons["Find a station"].exists)
+    let capture = XCTAttachment(screenshot: app.screenshot())
+    capture.name = "Library-" + style
+    capture.lifetime = .keepAlways
+    add(capture)
     app.buttons["listen.library.create"].tap()
     XCTAssertTrue(app.textFields["studio.url"].firstMatch.waitForExistence(timeout: 5))
     library.tap()
