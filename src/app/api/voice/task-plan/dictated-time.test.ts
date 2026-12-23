@@ -40,3 +40,14 @@ it('understands spoken clock hours, punctuation and standalone time answers', ()
   expect(resolve('PM', 'Actually make it tomorrow at six')).toBeUndefined();
   expect(resolve('PM', 'Buy milk tomorrow at six AM')).toBeUndefined();
 });
+
+it('keeps simple reading and household tasks local while leaving corrections and compound tasks to the planner', () => {
+  for (const title of ['Read book', 'Read a book', 'Write report', 'Study math', 'Practice piano', 'Clean kitchen', 'Wash car']) {
+    expect(plan(title + ' tomorrow at 11:30 PM')).toMatchObject({
+      action: 'create', title, scheduledAt: '2026-03-09T06:30:00.000Z',
+    });
+  }
+  for (const title of ['Read it', 'Read book and call Sam', 'Read book every day', 'Read book for 20 minutes']) {
+    expect(plan(title + ' tomorrow at 11:30 PM')).toBeUndefined();
+  }
+});
