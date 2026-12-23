@@ -6,8 +6,7 @@ struct ListenView: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
-        ListenChips(
-          items: ["Daily Picks", "My AI Radio", "Stations", "Library", "Create"], value: $store.tab)
+        ListenTabs(value: $store.tab)
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 16) {
             ListenNotice(store: store)

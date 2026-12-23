@@ -4,45 +4,52 @@ struct ListenLibrary: View {
   @ObservedObject var store: ListenStore
   @State private var remove: ListenEpisode?
   @State private var removeEntry: ListenEntry?
+  @State private var section: ListenCollection?
+
+  private func picks() {
+    store.filter = "For You"
+    store.tab = "Daily Picks"
+  }
+
+  private func browse() {
+    store.station = nil
+    store.tab = "Stations"
+  }
+
   var body: some View {
+    let stations = (store.stations?.saved.count ?? 0) + store.entries.count
+    let stories = store.catalog?.saved ?? []
     VStack(alignment: .leading, spacing: 14) {
-      Text("Podcasts · \(store.episodes.count)/20").font(.title2.bold())
-      if store.episodes.isEmpty {
-        Button("Create your first podcast") { store.tab = "Create" }.buttonStyle(.borderedProminent)
-      }
-      ForEach(store.episodes) { e in episode(e) }
-      Text("Saved stations & notes").font(.title3.bold())
-      if let stations = store.stations {
-        ForEach(stations.saved, id: \.self) { id in
-          Button(ListenStationData.names.first { $0.0 == id }?.1 ?? id) {
-            store.station = id
-            store.tab = "Stations"
+      if let section {
+        Button("Library", systemImage: "chevron.left") { self.section = nil }
+          .frame(minHeight: 44).accessibilityIdentifier("listen.library.back")
+        Text(section.rawValue).font(.title.bold()).accessibilityAddTraits(.isHeader)
+        switch section {
+        case .podcasts:
+          Text("\(store.episodes.count) of 20").foregroundStyle(.secondary)
+          if store.episodes.count < 20 {
+            Button("Create podcast", systemImage: "plus") { store.tab = "Create" }.frame(minHeight: 44)
           }
+          ForEach(store.episodes) { e in episode(e) }
+        case .stations:
+          if stations == 0 { Button("Find a station", action: browse) }
+          savedStations
+        case .stories:
+          if stories.isEmpty { Button("Browse Daily Picks", action: picks) }
+          ForEach(stories) { item in ListenCard(store: store, item: item) }
         }
+      } else {
+        ListenCollections(
+          podcasts: store.episodes.count, stations: stations, stories: stories.count,
+          open: { target in
+            if target == .stations && stations == 0 { browse() }
+            else if target == .stories && stories.isEmpty { picks() }
+            else { section = target }
+          }, create: { store.tab = "Create" }, picks: picks, browse: browse)
       }
-      ForEach(store.entries) { entry in
-        VStack(alignment: .leading, spacing: 8) {
-          HStack {
-            Text(entry.title ?? entry.key).font(.headline)
-            Spacer()
-            Button("Remove", systemImage: "trash", role: .destructive) { removeEntry = entry }
-              .labelStyle(.iconOnly)
-          }
-          if let profile = entry.profile {
-            Button("Tune in") {
-              store.profile = profile
-              store.tab = "My AI Radio"
-            }
-          }
-          if let note = entry.note { Text(note).textSelection(.enabled) }
-          if let direction = entry.direction {
-            Text("Show " + direction + " like this").font(.caption)
-          }
-          if let link = entry.url.flatMap(ListenStory.link) { Link("Source", destination: link) }
-        }.listenPanel()
-      }
-      Text("Saved stories").font(.title3.bold())
-      ForEach(store.catalog?.saved ?? []) { item in ListenCard(store: store, item: item) }
+    }
+    .onAppear {
+      if store.busy == "Preparing podcast" || store.busy?.hasPrefix("Recording part") == true { section = .podcasts }
     }
     .confirmationDialog(
       "Permanently delete this podcast, transcript and offline copy?",
@@ -64,6 +71,38 @@ struct ListenLibrary: View {
       }
     }
   }
+  @ViewBuilder private var savedStations: some View {
+    if let stations = store.stations {
+      ForEach(stations.saved, id: \.self) { id in
+        Button(ListenStationData.names.first { $0.0 == id }?.1 ?? id) {
+          store.station = id
+          store.tab = "Stations"
+        }
+      }
+    }
+    ForEach(store.entries) { entry in
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Text(entry.title ?? entry.key).font(.headline)
+          Spacer()
+          Button("Remove", systemImage: "trash", role: .destructive) { removeEntry = entry }
+            .labelStyle(.iconOnly)
+        }
+        if let profile = entry.profile {
+          Button("Tune in") {
+            store.profile = profile
+            store.tab = "My AI Radio"
+          }
+        }
+        if let note = entry.note { Text(note).textSelection(.enabled) }
+        if let direction = entry.direction {
+          Text("Show " + direction + " like this").font(.caption)
+        }
+        if let link = entry.url.flatMap(ListenStory.link) { Link("Source", destination: link) }
+      }.listenPanel()
+    }
+  }
+
   func episode(_ e: ListenEpisode) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
