@@ -284,3 +284,20 @@ it('keeps a single newest upload for matching creator names or IDs in custom sea
   mock(rows);
   expect((await youtubePicks('custom:Robotics')).videos.map(v=>v.id)).toEqual([rows[1].id]);
 });
+
+it('checks a second search page for missing creators before going older',async()=>{
+  const rows=Array.from({length:11},(_,i)=>row(i,i===9?2:20));
+  rows.forEach((v,i)=>Object.assign(v.snippet,{channelId:'channel'+(i===9?0:i)}));
+  const fn=mock(rows);
+  const send=fn.getMockImplementation()!;
+  fn.mockImplementation(async(url,options)=>{
+    if(!url.pathname.endsWith('/search')) return send(url,options);
+    const second=url.searchParams.get('pageToken')==='second';
+    return Response.json({nextPageToken:second?undefined:'second',
+      items:(second?rows.slice(9):rows.slice(0,9)).map(v=>({id:{videoId:v.id}}))});
+  });
+  const result=await youtubePicks('sports');
+  expect(result.selection).toEqual({eligible:11,channels:10,latest:10,complete:true});
+  expect(result.videos.some(v=>v.id===rows[0].id)).toBe(false);
+  expect(fn).toHaveBeenCalledTimes(4);
+});

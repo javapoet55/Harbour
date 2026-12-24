@@ -28,7 +28,7 @@ const video = z.object({
 });
 type Candidate = Pick & {channelId?:string};
 type Pick = {id:string; title:string; channel:string; publishedAt:string; views:number; likes:number};
-type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]};
+type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]; selection?:{eligible:number;channels:number;latest:number;complete:boolean}};
 const cache = new Map<string,{until:number; pending:Promise<Result>}>();
 
 async function request(endpoint:string, params:Record<string,string>, key:string) {
@@ -49,12 +49,12 @@ const focusedQueries = new Map([
 // Match business signals before ranking by popularity.
 const businessSignal = /\b(?:business(?:es)?|companies|company|corporate|brands?|economy|economic|earnings|revenue|profits?|mergers?|acquisitions?|stocks?|markets?|invest\w*|shares?|ceos?|ipos?|finance|financial|banking|inflation|tariffs?|startups?|cnbc|bloomberg|wsj)\b/iu;
 
-async function search(query:string, key:string, category:string, now:number, minAge:number, maxAge:number):Promise<Candidate[]> {
+async function search(query:string, key:string, category:string, now:number, minAge:number, maxAge:number, pageToken?:string) {
   const results = await request('search', {
     part:'snippet', type:'video', order:minAge || focusedQueries.has(category) ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
     ...(Number.isFinite(maxAge) ? {publishedAfter:new Date(now-maxAge*hour).toISOString()} : {}),
     ...(minAge ? {publishedBefore:new Date(now-minAge*hour).toISOString()} : {}),
-    q:query, fields:'items(id/videoId)',
+    q:query, fields:'nextPageToken,items(id/videoId)', ...(pageToken ? {pageToken} : {}),
     relevanceLanguage:'en', regionCode:'US'
   }, key);
   const ids = new Set<string>();
@@ -62,8 +62,7 @@ async function search(query:string, key:string, category:string, now:number, min
     const parsed = z.object({id:z.object({videoId})}).safeParse(row);
     if (parsed.success) ids.add(parsed.data.id.videoId);
   }
-  if (!ids.size) return [];
-  return details(ids,key,category,now,minAge,maxAge);
+  return {rows:ids.size ? await details(ids,key,category,now,minAge,maxAge) : [], next:results.nextPageToken};
 }
 
 async function details(ids:Set<string>, key:string, category:string, now:number, minAge:number, maxAge:number,
@@ -148,10 +147,13 @@ const byViews = (a:Pick,b:Pick)=>b.views-a.views || b.likes-a.likes || b.publish
 
 // Select the newest eligible upload before comparing popularity. Reserve both
 // publisher names and channel IDs across all age windows for this category.
+function creatorName(v:Candidate) {
+  return v.channel.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+}
 function addCreators(selected:Candidate[], batch:Candidate[], rank:(a:Pick,b:Pick)=>number) {
   const ids = new Set<string>(), channels = new Set<string>(), names = new Set<string>();
   function reserve(v:Candidate) {
-    const name = v.channel.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+    const name = creatorName(v);
     if (ids.has(v.id) || names.has(name) || (v.channelId && channels.has(v.channelId))) return false;
     ids.add(v.id);
     names.add(name);
@@ -164,8 +166,14 @@ function addCreators(selected:Candidate[], batch:Candidate[], rank:(a:Pick,b:Pic
   selected.push(...latest.sort(rank).slice(0,10-selected.length));
 }
 
-function ready(selected:Candidate[]):Result {
-  return {status:'ready',videos:selected.map(({id,title,channel,publishedAt,views,likes})=>
+// Independently check the final feed against every eligible candidate seen in this refresh.
+function ready(selected:Candidate[], pool:Candidate[], complete:boolean):Result {
+  const latest = selected.filter(v=>!pool.some(other=>
+    (creatorName(other)===creatorName(v) || (v.channelId && other.channelId===v.channelId))
+    && Date.parse(other.publishedAt)>Date.parse(v.publishedAt))).length;
+  const channels = new Set(selected.map(v=>v.channelId).filter(Boolean)).size;
+  const selection = {eligible:pool.length,channels,latest,complete};
+  return {selection,status:'ready',videos:selected.map(({id,title,channel,publishedAt,views,likes})=>
     ({id,title,channel,publishedAt,views,likes}))};
 }
 
@@ -193,7 +201,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     }
   }
   const pageLimit = topic==='news' ? 12 : 4;
-  const selected:Candidate[] = [];
+  const selected:Candidate[] = [], pool:Candidate[] = [];
   for (const maxAge of windows) {
     const cutoff = now-maxAge*hour;
     for (let i=0; i<feeds.length; i+=8) {
@@ -253,6 +261,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
         else detailsFailed = failed = true;
       }
     }
+    pool.push(...batch);
     addCreators(selected,batch,byViews);
     if (selected.length===10 || detailsFailed) break;
   }
@@ -261,28 +270,41 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     if (entry) entry.until = Date.now()+5*60000;
     if (!selected.length) return {status:'unavailable',videos:[]};
   }
-  return ready(selected.sort(byViews));
+  return ready(selected.sort(byViews),pool,!failed);
 }
 
 // Search disjoint age bands, stopping as soon as ten distinct creators qualify.
 async function collect(query:string, key:string, category:string, now:number):Promise<Result> {
-  const picks:Candidate[] = [];
-  let minAge = 0;
+  const picks:Candidate[] = [], pool:Candidate[] = [];
+  let minAge = 0, complete = true;
+  const rank = (a:Pick,b:Pick)=>b.likes-a.likes || byViews(a,b);
   for (const maxAge of windows) {
-    let batch:Candidate[];
-    try {
-      batch = await search(query,key,category,now,minAge,maxAge);
-    } catch (error) {
-      if (!picks.length) throw error;
-      const current = cache.get(category);
-      if (current) current.until = Date.now()+5*60000;
-      break;
+    const batch:Candidate[] = [];
+    let token:string|undefined;
+    // Try a second page of recent results before spending quota on an older window.
+    for (let page=0; page<2; page++) {
+      try {
+        const result = await search(query,key,category,now,minAge,maxAge,token);
+        batch.push(...result.rows);
+        if (!result.next || result.next===token) break;
+        const preview = [...picks];
+        addCreators(preview,batch,rank);
+        if (preview.length===10) break;
+        token = result.next;
+      } catch (error) {
+        if (!picks.length && !batch.length) throw error;
+        const current = cache.get(category);
+        if (current) current.until = Date.now()+5*60000;
+        complete = false;
+        break;
+      }
     }
-    addCreators(picks,batch,(a,b)=>b.likes-a.likes || byViews(a,b));
-    if (picks.length === 10) break;
+    pool.push(...batch);
+    addCreators(picks,batch,rank);
+    if (picks.length===10 || !complete) break;
     minAge = maxAge;
   }
-  return ready(picks);
+  return ready(picks,pool,complete);
 }
 
 export async function youtubePicks(category:string):Promise<Result> {
