@@ -46,5 +46,34 @@ private final class PhotoProtocol: URLProtocol, @unchecked Sendable {
         try await model.saveProfilePhoto(nil)
         precondition(model.profile?.photo == nil)
         print("PASS: removal persists and updates the avatar")
+
+        PhotoProtocol.handler = { _ in (503, "{}") }
+        let unavailable = await model.refreshVoiceUsage()
+        precondition(!unavailable && model.voiceUsage == nil)
+        PhotoProtocol.handler = { request in
+            precondition(request.url?.path == "/api/voice/usage")
+            return (200, #"{"month":"2026-12","usedSeconds":2640,"remainingSeconds":3360,"limitMinutes":100,"asOf":"2026-12-24T10:00:00Z"}"#)
+        }
+        let refreshed = await model.refreshVoiceUsage()
+        precondition(refreshed && model.voiceUsage?.usedSeconds == 2640 && model.voiceUsage?.remainingSeconds == 3360)
+        PhotoProtocol.handler = { _ in (503, "{}") }
+        let stale = await model.refreshVoiceUsage()
+        precondition(!stale)
+        print("PASS: unavailable usage, successful retry, stale usage detection")
+
+        PhotoProtocol.handler = { request in
+            precondition(request.url?.path == "/api/feedback" && request.httpMethod == "POST")
+            return (200, #"{"ok":true}"#)
+        }
+        try await model.submitFeedback(id: UUID(), title: "Test", description: "Local test", stars: 4)
+        PhotoProtocol.handler = { _ in (400, #"{"error":"Your current password is incorrect."}"#) }
+        do {
+            try await model.changePassword(current: "testold", new: "testnew", confirmation: "testnew")
+            preconditionFailure("Incorrect password must fail")
+        } catch { precondition(model.profile?.id == "owner") }
+        PhotoProtocol.handler = { _ in (503, "{}") }
+        await model.logout()
+        precondition(model.profile == nil && model.voiceUsage == nil && !model.busy)
+        print("PASS: feedback, failed password change retains session, offline sign-out clears account")
     }
 }

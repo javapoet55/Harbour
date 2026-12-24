@@ -40,6 +40,6 @@ PY
   "$check_dir/Shopping.swift" "$check_dir/Stub.swift" "$repo_root/ios/Tests/AppModelChecks/UIKitShim.swift" \
   "$repo_root/ios/App/SpokenTaskSession.swift" \
   "$check_dir/AppModel.swift" "$check_dir/FocusModels.swift" \
-  "$repo_root/ios/Tests/AppModelChecks/TaskRefreshChecks.swift" \
+  "$repo_root/ios/Tests/AppModelChecks/${1:-TaskRefreshChecks}.swift" \
   -o "$check_dir/checks"
 "$check_dir/checks"

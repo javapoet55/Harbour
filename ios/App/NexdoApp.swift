@@ -31,7 +31,17 @@ struct NexdoApp: App {
     @UIApplicationDelegateAdaptor(TaskActionAppDelegate.self) private var actionDelegate
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     var body: some Scene {
-        WindowGroup { RootView().preferredColorScheme(appearance.colorScheme) }
+        WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-account-ui-test") {
+                AccountTestHost()
+            } else {
+                RootView().preferredColorScheme(appearance.colorScheme)
+            }
+            #else
+            RootView().preferredColorScheme(appearance.colorScheme)
+            #endif
+        }
     }
 }
 
@@ -412,6 +422,9 @@ final class AppModel: ObservableObject {
         try await load()
     }
     private func rememberProfileName() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-account-ui-test") { return }
+        #endif
         lastSignedInFirstName = ProfileName.firstName(from: profile?.name ?? "")
         if let lastSignedInFirstName {
             UserDefaults.standard.set(lastSignedInFirstName, forKey: "nexdo.lastSignedInFirstName")
@@ -654,9 +667,12 @@ final class AppModel: ObservableObject {
         return try await api.request("/api/realtime/transcription-session", method: "POST", body: JSONEncoder().encode(["consent": true]), timeout: 25)
     }
 
-    func refreshVoiceUsage() async {
-        let owner=profile?.id
-        if let usage:VoiceUsage=try? await api.request("/api/voice/usage",timeout:15),profile?.id==owner {voiceUsage=usage}
+    func refreshVoiceUsage() async -> Bool {
+        guard let owner = profile?.id,
+              let usage: VoiceUsage = try? await api.request("/api/voice/usage", timeout: 15),
+              profile?.id == owner else { return false }
+        voiceUsage = usage
+        return true
     }
 
     func executionPage(category: String, cursor: String, compact: Bool, analyticsDays: Int = 30) async throws -> ExecutionPage {

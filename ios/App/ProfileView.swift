@@ -68,6 +68,8 @@ struct AccountView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var confirmsSignOut = false
+    @State private var loadingUsage = true
+    @State private var usageFailed = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -88,28 +90,50 @@ struct AccountView: View {
                         Button { BugReportCoordinator.shared.open(from: "settings") } label: { menuRow("Report Bugs", "ladybug") }
                         NavigationLink { ChangePasswordView() } label: { menuRow("Change password", "lock.rotation") }
                     }.padding(8).profileCard()
-                    Button("Sign out", role: .destructive) { confirmsSignOut = true }
-                        .frame(maxWidth: .infinity, minHeight: 46).background(.background, in: RoundedRectangle(cornerRadius: 14))
+                    Button(role: .destructive) { confirmsSignOut = true } label: {
+                        Text("Sign out").frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+                    }
+                        .background(.background, in: RoundedRectangle(cornerRadius: 14))
                         .disabled(model.busy)
                 }.padding(20)
             }
             .background(ProfileBackground()).navigationTitle("My Page").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { closeAccount() }.labelStyle(.iconOnly) } }
-            .confirmationDialog("Sign out of Nexdo?", isPresented: $confirmsSignOut) {
+            .alert("Sign out of Nexdo?", isPresented: $confirmsSignOut) {
+                Button("Cancel", role: .cancel) {}
                 Button("Sign out", role: .destructive) { Task { await model.logout(); if model.profile == nil { dismiss() } } }
             }
             .task {
                 try? await model.reloadProfile()
-                await model.refreshVoiceUsage()
+                await loadUsage()
             }
         }.tint(.nexdoActionForeground).bugReportScreen("settings")
     }
 
-    private var voiceUsageCard:some View {
-        let usage=model.voiceUsage
-        let used=usage?.usedSeconds ?? 0
-        let limit=usage?.limitMinutes ?? 100
-        let remaining=usage?.remainingSeconds ?? limit*60
+    private func loadUsage() async {
+        loadingUsage = true
+        usageFailed = !(await model.refreshVoiceUsage())
+        loadingUsage = false
+    }
+
+    @ViewBuilder private var voiceUsageCard: some View {
+        if let usage = model.voiceUsage, !usageFailed {
+            usageDetails(usage)
+        } else if loadingUsage {
+            ProgressView("Loading voice usage…").padding(16).profileCard()
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Real-time Voice").font(.headline)
+                Text("Monthly usage is unavailable.").foregroundStyle(.secondary)
+                Button("Retry voice usage") { Task { await loadUsage() } }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(16).profileCard()
+        }
+    }
+
+    private func usageDetails(_ usage: VoiceUsage) -> some View {
+        let used = usage.usedSeconds
+        let limit = usage.limitMinutes
+        let remaining = usage.remainingSeconds
         return VStack(alignment:.leading,spacing:14){
             HStack(alignment:.top,spacing:12){
                 Image(systemName:"waveform.circle.fill").font(.title2).foregroundStyle(Color.white)
@@ -121,7 +145,7 @@ struct AccountView: View {
                 Spacer()
                 Text(voiceMinutes(used)).font(.title3.bold()).foregroundStyle(Color.nexdoActionForeground).monospacedDigit()
             }
-            ProgressView(value:usage?.progress ?? 0)
+            ProgressView(value:usage.progress)
                 .tint(.nexdoBlue).scaleEffect(x:1,y:1.8,anchor:.center)
                 .accessibilityLabel("Real-time voice usage")
                 .accessibilityValue("\(voiceMinutes(used)) used out of \(limit) minutes this month")
@@ -131,7 +155,7 @@ struct AccountView: View {
                 Text("\(voiceMinutes(remaining)) remaining")
             }.font(.caption.weight(.medium)).foregroundStyle(Color.nexdoSecondary).monospacedDigit()
             HStack{
-                Label(monthLabel(usage?.month),systemImage:"calendar")
+                Label(VoiceUsage.monthName(usage.month) ?? "Monthly usage",systemImage:"calendar")
                 Spacer()
                 Text("\(limit) min / month")
             }.font(.caption2).foregroundStyle(Color.nexdoSecondary)
@@ -143,11 +167,6 @@ struct AccountView: View {
         if seconds<60{return "<1 min"}
         let minutes=Double(seconds)/60
         return minutes<10 ? String(format:"%.1f min",minutes):"\(Int(minutes.rounded())) min"
-    }
-
-    private func monthLabel(_ month:String?)->String {
-        guard let month, let name = VoiceUsage.monthName(month) else { return "This month · updated today" }
-        return name + " · updated today"
     }
 
     private func closeAccount() {
@@ -192,6 +211,9 @@ private struct ChangePasswordView: View {
             Section {
                 Button("Forgot password?") { showsPasswordReset = true }
                     .accessibilityIdentifier("change-password-forgot")
+            }
+            if !new.isEmpty && new == current {
+                Text("Choose a different new password.").foregroundStyle(.red)
             }
             if !confirmation.isEmpty && new != confirmation {
                 Text("The new passwords do not match.").foregroundStyle(.red)
@@ -248,7 +270,18 @@ struct ProfileSettingsView: View {
     @State private var appleCalendarCount = 0
     @Environment(\.openURL) private var openURL
     @State private var name = ""
-    @State private var zone = ""
+    @State private var originalName = ""
+    @State private var originalPreferences: ProfilePreferences?
+    @State private var originalNext: NextActionPreference?
+    private var hasEdits: Bool {
+        guard let preferences, let originalPreferences else { return false }
+        return name != originalName || preferences != originalPreferences || next != originalNext
+    }
+    private func rememberSavedValues() {
+        originalName = name
+        originalPreferences = preferences
+        originalNext = next
+    }
     @State private var preferences: ProfilePreferences?
     @State private var next = NextActionPreference(enabled: false, switchingThreshold: 10)
     @State private var selectedPhoto: PhotosPickerItem?
@@ -300,8 +333,9 @@ struct ProfileSettingsView: View {
                 Button { saveAndDismiss() } label: {
                     Image(systemName: "chevron.backward").foregroundStyle(Color.nexdoActionForeground)
                 }
-                .accessibilityLabel("Save settings and go back")
-                .disabled(loading || saving || connecting || deletingAccount)
+                .accessibilityLabel(hasEdits ? "Save settings and go back" : "Back")
+                .accessibilityIdentifier("settings.back")
+                .disabled(saving || connecting || deletingAccount)
             }
         }
 
@@ -326,7 +360,7 @@ struct ProfileSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
             Task { await refreshAppleCalendarStatus() }
         }
-        .interactiveDismissDisabled(saving || connecting)
+        .interactiveDismissDisabled(saving || connecting || hasEdits)
         .navigationBarBackButtonHidden(true)
 
     }
@@ -335,6 +369,9 @@ struct ProfileSettingsView: View {
         settingsWithLifecycle
         .alert("Could not update profile", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) { failure = nil }
+            if hasEdits {
+                Button("Discard changes", role: .destructive) { dismiss() }
+            }
         } message: { Text(failure ?? "") }
         .onChange(of: selectedPhoto) { _, item in
             guard let item else { return }
@@ -645,16 +682,16 @@ struct ProfileSettingsView: View {
     private func website(_ path: String) { openURL(AppEnvironment.web(path)) }
     private func load() async {
         loading = true; failure = nil
-        defer { loading = false }
+        defer { loading = false; rememberSavedValues() }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-profile-design-preview") {
-            name = model.profile?.name ?? "Preview"; zone = "America/Los_Angeles"
+            name = model.profile?.name ?? "Preview"
             preferences = try? JSONDecoder().decode(ProfilePreferences.self, from: Data(#"{"workingDays":"0,1,2,3,4,5,6","workStart":"06:00","workEnd":"21:00","quietStart":"21:00","quietEnd":"06:00","confirmationLevel":"CHANGES_AND_DELETES","voiceEnabled":true,"personalizationEnabled":false,"pushEnabled":true,"emailEnabled":true,"smsEnabled":false,"morningSummary":true,"eveningSummary":true}"#.utf8))
             return
         }
         #endif
         await model.loadCalendarConnections()
-        do { try await model.synchronizeDeviceTimeZone(); try await model.reloadProfile(); name = model.profile?.name ?? ""; zone = model.profile?.timeZone ?? ""; preferences = model.profile?.preference; next = model.profile?.nextAction ?? next
+        do { try await model.synchronizeDeviceTimeZone(); try await model.reloadProfile(); name = model.profile?.name ?? ""; preferences = model.profile?.preference; next = model.profile?.nextAction ?? next
             if preferences == nil { failure = "Settings are unavailable. Please retry." }
         } catch { failure = error.localizedDescription }
     }
@@ -666,11 +703,14 @@ struct ProfileSettingsView: View {
         guard let input = settingsInput() else { return }
         run {
             try await model.saveProfileSettings(input)
+            name = input.name
+            rememberSavedValues()
             message = "Settings saved."
         }
     }
 
     private func saveAndDismiss() {
+        guard hasEdits else { dismiss(); return }
         guard let input = settingsInput(), !saving else { return }
         saving = true
         failure = nil
@@ -688,31 +728,13 @@ struct ProfileSettingsView: View {
     private func settingsInput() -> ProfileSettingsInput? {
         guard let preferences else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 80 else { failure = "Enter a display name of 1–80 characters."; return nil }
+        guard !trimmed.isEmpty, trimmed.utf16.count <= 80, trimmed.rangeOfCharacter(from: .controlCharacters) == nil else { failure = "Enter a display name of 1–80 characters."; return nil }
         guard preferences.workStart < preferences.workEnd else { failure = "Working hours must end after they start."; return nil }
-        let phone = normalizePhone(preferences.phoneNumber)
-        guard phone != nil || preferences.phoneNumber?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false else {
-            failure = "Enter a valid phone number, including country code (for example, +15551234567)."
-            return nil
-        }
+        // This screen does not edit the phone. Omit it from the PATCH so a
+        // stale profile cannot replace the number set on another device.
         var normalizedPreferences = preferences
-        normalizedPreferences.phoneNumber = phone
-        self.preferences = normalizedPreferences
+        normalizedPreferences.phoneNumber = nil
         return ProfileSettingsInput(name: trimmed, timeZone: TimeZone.autoupdatingCurrent.identifier, preference: normalizedPreferences, nextAction: next)
-    }
-
-    /// Accept friendly punctuation and US 10-digit numbers, while sending the
-    /// E.164 form required by the server and SMS providers.
-    private func normalizePhone(_ raw: String?) -> String? {
-        let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if value.isEmpty { return nil }
-        let digits = value.filter(\.isNumber)
-        if value.hasPrefix("+") {
-            guard digits.count >= 8, digits.count <= 15, digits.first != "0" else { return nil }
-            return "+" + digits
-        }
-        guard digits.count == 10 else { return nil }
-        return "+1" + digits
     }
 }
 
