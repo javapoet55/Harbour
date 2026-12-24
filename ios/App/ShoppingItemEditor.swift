@@ -186,11 +186,7 @@ struct ShoppingItemEditor:View {
                 : "No new details found. Your entries are unchanged."
         }catch{
             guard generation==run else{return}
-            switch error {
-            case APIError.response(404), APIError.server(404, _):
-                self.error="Photo identification is temporarily unavailable. Your photo is still attached. Enter details manually, or try again later."
-            default: self.error=error.localizedDescription
-            }
+            self.error = ShoppingPhotoDetails.failureMessage(error)
         }
     }
     private func openCamera() async {

@@ -68,7 +68,9 @@ async function recognize(req: Request) {
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return Response.json({ error: 'Invalid photo request.' }, { status: 400, headers }); }
     // Legacy clients send JPEG bytes. Only accept the new on-device observations.
-    if (!body || typeof body !== 'object' || 'imageData' in body || !('labels' in body)) return mediaRefusal();
+    if (!body || typeof body !== 'object' || 'imageData' in body || !('labels' in body)) {
+      return mediaRefusal('Update NexDo to identify items from photos. You can still enter the item name and save it with the photo.');
+    }
     const parsed = input.safeParse(body);
     if (!parsed.success) return Response.json({ error: 'Allow identification and provide product details.' }, { status: 400, headers });
     const { labels, text } = parsed.data;

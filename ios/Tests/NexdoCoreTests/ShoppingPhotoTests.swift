@@ -2,6 +2,16 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func shoppingPhotoRecognitionSendsOnlyObservationsWithConsent() throws {
+    let observations = ShoppingPhotoObservations(labels: ["computer keyboard"], text: [])
+    let data = try JSONEncoder().encode(observations)
+    let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(Set(body.keys) == ["labels", "text", "consent"])
+    #expect(body["labels"] as? [String] == ["computer keyboard"])
+    #expect(body["text"] as? [String] == [])
+    #expect(body["consent"] as? Bool == true)
+}
+
 @Test func shoppingPhotoFillsMissingFieldsWithoutChangingPurchaseCount() throws {
     let json = #"{"name":"Eggs","category":"Dairy & Eggs","brand":"West Farm","size":"12 pack","notes":"Free range","confidence":"high"}"#
     let details = try JSONDecoder().decode(ShoppingPhotoDetails.self, from: Data(json.utf8))
@@ -44,4 +54,15 @@ import Testing
     _ = item.fillMissingDetails(from: mouse)
     #expect(item.name == "Computer mouse")
     #expect(item.brand == nil && item.size.isEmpty)
+}
+
+@Test func shoppingPhotoHandlesLegacyRefusalWithoutMaskingOtherErrors() {
+    let legacy = APIError.server(403, "NexDo can only check text right now. Type your request or use a public article link in Listen.")
+    let message = ShoppingPhotoDetails.failureMessage(legacy)
+    #expect(message.contains("photo is still attached"))
+    #expect(!message.contains("Listen"))
+    for status in [403, 422, 429] {
+        let error = APIError.server(status, "Specific shopping error")
+        #expect(ShoppingPhotoDetails.failureMessage(error) == "Specific shopping error")
+    }
 }
