@@ -46,5 +46,29 @@ describe('profile settings persistence', () => {
     expect(await removed.json()).toEqual({ ok: true, profile: { id: owner, photo: null } });
     expect((await GET()).headers.get('Cache-Control')).toContain('no-store');
   });
+  it('preserves the original opt-in date across unrelated settings saves and clears it on withdrawal', async () => {
+    const preference = () => prisma.userPreference.findUniqueOrThrow({ where: { userId: owner } });
+    expect((await patch({ preference: { personalizationEnabled: true } })).status).toBe(200);
+    expect((await preference()).personalizationConsentAt).toBeInstanceOf(Date);
+    const original = new Date('2025-01-01T00:00:00Z');
+    await prisma.userPreference.update({ where: { userId: owner }, data: { personalizationConsentAt: original } });
+    expect((await patch({ preference: { personalizationEnabled: true, morningSummary: false } })).status).toBe(200);
+    expect((await preference()).personalizationConsentAt).toEqual(original);
+    expect((await patch({ preference: { personalizationEnabled: false } })).status).toBe(200);
+    expect((await preference()).personalizationConsentAt).toBeNull();
+  });
+  it('round trips the native settings form and rejects malformed numbers without changing other fields', async () => {
+    const preference = {
+      workStart: '08:30', workEnd: '17:30', workingDays: '1,3,5', quietStart: '22:00', quietEnd: '07:00',
+      voiceEnabled: true, pushEnabled: false, emailEnabled: false, smsEnabled: false,
+      morningSummary: false, eveningSummary: true, confirmationLevel: 'ROUTINE_AUTO', personalizationEnabled: false,
+    };
+    const nextAction = { enabled: false, switchingThreshold: 5 };
+    expect((await patch({ preference, nextAction })).status).toBe(200);
+    for (const phoneNumber of ['510ABC5551212', '+1+5105551212', '+15551234 ext 567']) {
+      expect((await patch({ preference: { phoneNumber, workStart: '07:00' } })).status).toBe(400);
+    }
+    expect((await (await GET()).json()).user).toMatchObject({ preference, nextAction });
+  });
   it('requires a signed-in session', async () => { session.id = ''; expect((await patch({ name: 'Denied' })).status).toBe(401); });
 });
