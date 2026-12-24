@@ -667,6 +667,7 @@ final class AppModel: ObservableObject {
         return try await api.request("/api/realtime/transcription-session", method: "POST", body: JSONEncoder().encode(["consent": true]), timeout: 25)
     }
 
+    @discardableResult
     func refreshVoiceUsage() async -> Bool {
         guard let owner = profile?.id,
               let usage: VoiceUsage = try? await api.request("/api/voice/usage", timeout: 15),
