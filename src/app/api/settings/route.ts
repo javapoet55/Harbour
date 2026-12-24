@@ -21,6 +21,7 @@ const phoneNumber = z.preprocess((value) => {
   if (typeof value !== 'string') return value;
   const raw = value.trim();
   if (!raw) return null;
+  if (!/^\+?[0-9 ().-]+$/.test(raw)) return raw;
   const digits = raw.replace(/\D/g, '');
   if (!raw.startsWith('+') && digits.length === 10) return `+1${digits}`;
   return raw.startsWith('+') ? `+${digits}` : raw;
@@ -66,7 +67,7 @@ async function healthHandlerPATCH(req: Request) {
         where: { userId: user.id },
         data: {
           ...(data as Parameters<typeof prisma.userPreference.update>[0]['data']),
-          ...('personalizationEnabled' in data ? { personalizationConsentAt: data.personalizationEnabled === true ? new Date() : null } : {}),
+          ...('personalizationEnabled' in data ? { personalizationConsentAt: data.personalizationEnabled === true ? (prefs.personalizationEnabled ? prefs.personalizationConsentAt : new Date()) : null } : {}),
         },
       });
       }

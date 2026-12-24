@@ -2,6 +2,22 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func briefingTodayTaskScopeIncludesDeadlineAndOverlappingWork() throws {
+    let now = try #require(ServerDate.parse("2026-09-14T16:00:00Z"))
+    let tasks = [
+        NexdoTask(id: "due-today", title: "Due today", status: "PLANNED", priority: "NORMAL", durationMin: 30, notes: nil, startAt: "2026-09-13T15:00:00Z", dueAt: "2026-09-14T15:00:00Z"),
+        NexdoTask(id: "overnight", title: "Overnight", status: "PLANNED", priority: "NORMAL", durationMin: 60, notes: nil, startAt: "2026-09-14T06:30:00Z", dueAt: nil),
+        NexdoTask(id: "tomorrow", title: "Tomorrow", status: "PLANNED", priority: "NORMAL", durationMin: 30, notes: nil, startAt: "2026-09-15T15:00:00Z", dueAt: nil),
+        NexdoTask(id: "done", title: "Done", status: "COMPLETED", priority: "NORMAL", durationMin: 30, notes: nil, startAt: "2026-09-14T16:00:00Z", dueAt: nil)
+    ]
+    let query = TaskQuery()
+    let normal = query.snapshot(tasks, timeZone: "America/Los_Angeles", now: now)
+    #expect(normal.tasks.isEmpty)
+    let briefing = query.snapshot(tasks, timeZone: "America/Los_Angeles", now: now, includeTodayCommitments: true)
+    #expect(briefing.tasks.map(\.id) == ["overnight", "due-today"])
+    #expect(briefing.counts[.today] == 2)
+}
+
 private func fixture(_ id: String, due: String?, status: String = "PLANNED", notes: String? = nil) throws -> NexdoTask {
     let data = try JSONSerialization.data(withJSONObject: ["id": id, "title": id, "status": status, "priority": "HIGH", "durationMin": 30, "dueAt": due as Any? ?? NSNull(), "notes": notes as Any? ?? NSNull()])
     return try JSONDecoder().decode(NexdoTask.self, from: data)

@@ -26,6 +26,17 @@ extension AssistantTurn {
 
 /// Legacy prose is not evidence of an actionable task or a schedule conflict.
 public enum BriefContent {
+    /// Only split the exact server-generated Today summary, never arbitrary AI prose.
+    public static func todayCommitmentCounts(title: String, item: String) -> (appointments: Int, tasks: Int)? {
+        guard title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "today at a glance",
+              let pattern = try? NSRegularExpression(pattern: #"^\s*(\d+)\s+calendar appointments?\s*·\s*(\d+)\s+open tasks?\s*$"#, options: .caseInsensitive),
+              let match = pattern.firstMatch(in: item, range: NSRange(item.startIndex..., in: item)),
+              let appointmentsRange = Range(match.range(at: 1), in: item),
+              let tasksRange = Range(match.range(at: 2), in: item),
+              let appointments = Int(item[appointmentsRange]), let tasks = Int(item[tasksRange]) else { return nil }
+        return (appointments, tasks)
+    }
+
     public static func isUseful(_ text: String) -> Bool {
         let value = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "’", with: "'")

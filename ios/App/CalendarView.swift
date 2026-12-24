@@ -3,7 +3,7 @@ import EventKit
 
 struct CalendarView: View {
     private enum Mode: String, CaseIterable { case schedule = "Schedule", week = "Week", month = "Month" }
-    private enum Range: String, CaseIterable { case three = "Next 3 days", seven = "Next 7 days", week = "This week" }
+    private enum Range: String, CaseIterable { case today = "Today", three = "Next 3 days", seven = "Next 7 days", week = "This week" }
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var moments: ImportantMomentsStore
     @Environment(\.colorScheme) private var colorScheme
@@ -68,6 +68,11 @@ struct CalendarView: View {
     @FocusState private var searchFocused: Bool
     private var hasSearch: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    init(briefingAppointmentsOnly: Bool = false) {
+        _range = State(initialValue: briefingAppointmentsOnly ? .today : .three)
+        _showTasks = State(initialValue: !briefingAppointmentsOnly)
+    }
+
     private var zone: String { model.profile?.timeZone ?? model.agenda?.timeZone ?? TimeZone.current.identifier }
     private var dates: CalendarDates { CalendarDates(timeZone: zone) }
     private var visibleDays: [Date] {
@@ -76,7 +81,7 @@ struct CalendarView: View {
         case .month: return dates.month(selected)
         case .schedule:
             if range == .week { return dates.week(selected) }
-            return (0..<(range == .three ? 3 : 7)).map { dates.addingDays($0, to: dates.calendar.startOfDay(for: selected)) }
+            return (0..<(range == .today ? 1 : range == .three ? 3 : 7)).map { dates.addingDays($0, to: dates.calendar.startOfDay(for: selected)) }
         }
     }
     private var requestID: String { "\(model.profile?.id ?? ""):\(zone):\(dates.key(visibleDays[0])):\(visibleDays.count)" }
@@ -632,6 +637,14 @@ struct CalendarView: View {
         }
         return (taskRows + eventRows).sorted { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }
     }
+    private func timelineIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.title3)
+            .foregroundStyle(tint)
+            .frame(width: 32, height: 36)
+            .background(tint.opacity(colorScheme == .dark ? 0.18 : 0.11), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private func timeline(_ row: Row) -> some View {
         let late = row.task.map { overdue($0) } ?? false
         let critical = row.task.map { $0.critical == true || $0.priority == "CRITICAL" } ?? false
@@ -647,10 +660,15 @@ struct CalendarView: View {
                     Image(systemName: moments.moments.first { $0.id == MomentSchedule.momentID(event.id) }?.icon ?? "gift.fill")
                         .font(.title3).foregroundStyle(.pink).frame(width: 32, height: 36)
                         .accessibilityLabel("Moment")
+                } else if event.source?.lowercased() == "harbor" {
+                    timelineIcon("calendar", tint: colorScheme == .dark
+                        ? Color(red: 0.33, green: 0.91, blue: 0.84)
+                        : Color(red: 0.0, green: 0.38, blue: 0.36))
+                        .accessibilityLabel("NexDo Calendar")
                 } else { CalendarEventProviderIcon(source: event.source) }
             } else {
-                Image(systemName: late ? "doc.text" : "checkmark.square").font(.title3).foregroundStyle(color)
-                    .frame(width: 32, height: 36).background(color.opacity(colorScheme == .dark ? 0.18 : 0.11), in: RoundedRectangle(cornerRadius: 10))
+                timelineIcon("checkmark.square", tint: color)
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 7) {
                 Text(row.title).font(.body).fixedSize(horizontal: false, vertical: true)

@@ -176,16 +176,79 @@ private actor Attempts {
     #expect(catalog.interests == ["ai", "business", "tech"])
 }
 
-@Test func listenDailyPicksHideBusinessWithoutChangingSubscriptionsOrBookmarks() {
-    let interests = ["business", "sports", "custom:Business news"]
-    var c = ListenCatalog(owner: "a", feeds: [], interests: interests, language: "English",
-        saved: [story("bookmark", "business")], dailyMix: nil, radioProfile: nil, votes: nil, trending: nil)
-    #expect(ListenCatalog.dailySelection("business", in: interests) == "sports")
-    #expect(ListenCatalog.dailySelection("custom:Business news", in: interests) == "custom:Business news")
-    #expect(c.picks("sports", "Saved").map(\.id) == ["bookmark"])
-    #expect(c.dailyTopics == ["sports", "custom:Business news"])
+@Test func listenSaveMixOnlyWhenChanged() {
+    let saved = ListenProfile(topics: ["ai"], language: "English")
+    var draft = saved
+    draft.mode = "Driving"
+    #expect(draft.effectiveMix != saved.effectiveMix)
+    draft.mode = "Everyday"
+    draft.daily = true
+    draft.format = "headline"
+    draft.count = 5
+    #expect(draft.effectiveMix == saved.effectiveMix)
+    draft.daily = false
+    #expect(draft.effectiveMix != saved.effectiveMix)
+}
+
+@Test func listenLineupLabelsKeepOriginalAndMatchArtwork() {
+    let item = story("best tech gifts for travel fans — from headphones to cameras")
+    #expect(item.compactTitle == "Topic best tech gifts for travel fans")
+    #expect(item.title.hasSuffix("cameras"))
+    #expect(item.lineupTile == 4)
+    #expect(story("talk to your doctor").lineupTile == 5)
+    #expect(story("Dune and AI").lineupTile == 7)
+    #expect(story("OpenAI").lineupTile == 0)
+}
+
+@Test func listenHeadlineRejectsChangedClaims() {
+    let whoop = story("Whoop wants its AI agent to talk to your doctor – here’s how")
+    #expect(!whoop.acceptsHeadline("Whoop will integrate AI with telehealth."))
+    #expect(!whoop.acceptsHeadline("Whoop AI agent to talk to doctor"))
+    #expect(whoop.acceptsHeadline("Whoop wants AI to talk to your doctor"))
+    #expect(!story("Plan may not reach 10 cities").acceptsHeadline("Plan may reach 10 cities"))
+}
+
+@Test func listenMergedDailyTopicsPreserveSubscriptions() {
+    var c = ListenCatalog(owner:"a",feeds:[
+        .init(category:"ai",items:[story("1"),story("2")],views:nil,day:nil),
+        .init(category:"tech",items:[story("1","tech"),story("3","tech")],views:nil,day:nil)
+    ],interests:["tech","business","ai"],language:"Any language",saved:[story("4")],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
+    #expect(c.dailyTopics == ["tech","money"])
+    #expect(c.dailyPicks("tech","For You").map(\.id) == ["1","3","2"])
+    #expect(c.dailyPicks("tech","Saved").map(\.id) == ["4"])
+    #expect(c.interests == ["tech","business","ai"])
+    for source in ["ai","tech"] {
+        c.interests = [source]
+        #expect(c.dailyTopics == [source,"money"])
+        #expect(c.dailySources(source) == [source])
+        #expect(ListenCatalog.dailyLabel(source) == "AI & Technology")
+    }
+}
+
+@Test func listenMoneyAfterMergingAIAndHidingBusiness() {
+    let interests = ["ai","business","tech","startups","markets","custom:Pro basketball"]
+    let c = ListenCatalog(owner:"a",feeds:[
+        .init(category:"markets",items:[story("finance","markets")],views:nil,day:nil)
+    ],interests:interests,language:"Any language",saved:[story("bookmark")],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
+    #expect(c.dailyTopics == ["ai","money","startups","markets","custom:Pro basketball"])
+    #expect(ListenCatalog.dailyLabel(c.dailyTopics[1]) == "Money & Finance")
+    #expect(c.dailyPicks("money","For You").map(\.id) == ["finance"])
+    #expect(c.dailyPicks("money","Saved").map(\.id) == ["bookmark"])
     #expect(c.interests == interests)
-    c.interests = ["business"]
-    #expect(ListenCatalog.dailySelection("business", in: c.interests) == c.dailyTopics.first)
-    #expect(c.dailyTopics == ["ai"])
+}
+
+@Test func listenEntertainmentAndNewsAreVideoOnly() {
+    let interests = ["ai","business","tech","startups","custom:Pro basketball"]
+    var c = ListenCatalog(owner:"a",feeds:[],interests:interests,language:"English",saved:[],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
+    #expect(c.videoTopics == ["ai","money","entertainment","news","startups","custom:Pro basketball"])
+    #expect(ListenCatalog.dailyLabel(c.videoTopics[2]) == "Entertainment")
+    #expect(!c.dailyTopics.contains("entertainment"))
+    #expect(ListenCatalog.dailyLabel(c.videoTopics[3]) == "News")
+    #expect(!c.dailyTopics.contains("news"))
+    #expect(c.interests == interests)
+    c.interests = ["ai","tech","startups","health"]
+    #expect(c.dailyTopics == ["ai","startups","money","health"])
+    #expect(c.videoTopics == ["ai","startups","money","entertainment","news","health"])
+    c.interests = ["ai"]
+    #expect(c.videoTopics == ["ai","money","entertainment","news"])
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ProfilePreferences: Codable, Sendable {
+public struct ProfilePreferences: Codable, Sendable, Equatable {
     public var workingDays: String?
     public var workStart: String
     public var workEnd: String
@@ -16,7 +16,7 @@ public struct ProfilePreferences: Codable, Sendable {
     public var eveningSummary: Bool
     public var phoneNumber: String?
 }
-public struct NextActionPreference: Codable, Sendable {
+public struct NextActionPreference: Codable, Sendable, Equatable {
     public var enabled: Bool
     public var switchingThreshold: Int
 }

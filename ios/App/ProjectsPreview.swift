@@ -27,6 +27,22 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
             result["completedTaskCount"] = members.filter { $0["status"] as? String == "COMPLETED" }.count
             return result
         }
+        private func silentAudio(seconds: UInt32) -> Data {
+            // Silent PCM fixture for pause, resume and seek on slow simulators. No network access or synthesized speech.
+            var audio = Data("RIFF".utf8)
+            func append(_ n: UInt32) {
+                var little = n.littleEndian
+                withUnsafeBytes(of: &little) { audio.append(contentsOf: $0) }
+            }
+            let size: UInt32 = seconds * 16000
+            append(36 + size)
+            audio.append(contentsOf: "WAVEfmt ".utf8)
+            append(16); append(0x00010001); append(8000); append(16000); append(0x00100002)
+            audio.append(contentsOf: "data".utf8)
+            append(size)
+            audio.append(Data(count: Int(size)))
+            return audio
+        }
         func respond(_ request: URLRequest) -> (Int, Any) {
             lock.lock(); defer { lock.unlock() }
             let path = request.url!.path; let method = request.httpMethod ?? "GET"
@@ -62,6 +78,27 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                               "groups": ["morning": picks, "breaking": [podcast], "weekly": [picks[2]]]])
             }
             if path == "/api/listen/discovery", method == "POST" {
+                if body["action"] as? String == "videoBookmarks" {
+                    let key = "projects-preview.videoBookmarks"
+                    var saved = UserDefaults.standard.array(forKey: key) as? [[String: Any]] ?? []
+                    let operation = body["operation"] as? String
+                    if operation == "remove" { saved.removeAll { $0["id"] as? String == body["videoId"] as? String } }
+                    let additions = (body["videos"] as? [[String: Any]]) ?? [body["video"] as? [String: Any]].compactMap { $0 }
+                    for item in additions where !saved.contains(where: { $0["id"] as? String == item["id"] as? String }) {
+                        saved.insert(item, at: 0)
+                    }
+                    UserDefaults.standard.set(saved, forKey: key)
+                    return (200, ["owner": "projects-preview", "videos": saved])
+                }
+                if body["action"] as? String == "videos", body["category"] as? String == "ai" {
+                    return (200, ["status": "ready", "videos": [[
+                        "id": "sample00001", "title": "A closer look at AI chips", "channel": "Sample News",
+                        "views": 95000, "likes": 4200, "publishedAt": Date().addingTimeInterval(-432000).ISO8601Format()
+                    ], [
+                        "id": "sample00002", "title": "SEBI सबको खुश कर दिया", "channel": "Sample News",
+                        "views": 95000, "likes": 4200, "publishedAt": Date().addingTimeInterval(-3600).ISO8601Format()
+                    ]]])
+                }
                 if body["action"] as? String == "interestSettings",
                    let ids = body["interests"] as? [String], let settings = body["interestSources"] as? [[String: Any]] {
                     followed = ids
@@ -75,7 +112,14 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 return (400, ["error": "Invalid settings"])
             }
             if path == "/api/listen/discovery", method == "GET" {
-                let stories = ["A morning walk in the park", "The city opens a new garden"].enumerated().map { index, title in
+                let titles = ProcessInfo.processInfo.arguments.contains("-lineup-long-headlines")
+                    ? ["Whoop wants its AI agent to talk to your doctor – here’s how",
+                       "The best tech gifts for travel fans — from headphones to instant cameras to smarter charging",
+                       "What Frank Herbert’s Dune warns about AI’s founder-kings and the future of the industry",
+                       "OpenAI Public Benefit Impact Report 2026",
+                       "Robotics startups introduce new tools for industrial manufacturing"]
+                    : ["A morning walk in the park", "The city opens a new garden"]
+                let stories = titles.enumerated().map { index, title in
                     ["id": String(repeating: String(index), count: 64), "title": title,
                      "publisher": "Sample News", "url": "https://example.org/story/\(index)",
                      "kind": "article", "language": "English", "category": "ai", "publishedAt": "2026-12-20"]
@@ -101,20 +145,12 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
                 return (200, ["owner": "projects-preview", "text": String(repeating: "The new garden is open to the public. ", count: 14)])
             }
             if path == "/api/speech", method == "POST", body["text"] as? String == String(repeating: "The new garden is open to the public. ", count: 14).trimmingCharacters(in: .whitespaces) {
-                // Silent 12-second PCM fixture. No network access or synthesized speech.
-                var audio = Data("RIFF".utf8)
-                func append(_ n: UInt32) {
-                    var little = n.littleEndian
-                    withUnsafeBytes(of: &little) { audio.append(contentsOf: $0) }
-                }
-                let size: UInt32 = 12 * 16000
-                append(36 + size)
-                audio.append(contentsOf: "WAVEfmt ".utf8)
-                append(16); append(0x00010001); append(8000); append(16000); append(0x00100002)
-                audio.append(contentsOf: "data".utf8)
-                append(size)
-                audio.append(Data(count: Int(size)))
-                return (200, audio)
+                return (200, silentAudio(seconds: 45))
+            }
+            if path == "/api/listen/reader", method == "POST", body["mode"] as? String == "brief",
+               body["seconds"] as? Int == 60, body["id"] as? String == String(repeating: "1", count: 64) {
+                return (200, ["owner": "projects-preview", "text": "Travel tech roundup.",
+                              "seconds": 60, "mp3": silentAudio(seconds: 60).base64EncodedString()])
             }
             if path == "/api/realtime/task-session", method == "POST" {
                 return (503, ["error": "Voice service unavailable in the simulator test."])

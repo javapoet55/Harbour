@@ -175,6 +175,97 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Speak your task"].waitForExistence(timeout: 5))
     }
 
+    func testListenCompactRadio() {
+        app.terminate()
+        app.launchArguments = ["-projects-design-preview", "-lineup-long-headlines", "-nexdo.appearance", "day"]
+        app.launch()
+        let tab = app.buttons["navigation.listen"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let radio = app.buttons["My AI Radio"]
+        XCTAssertTrue(radio.waitForExistence(timeout: 8))
+        // Notification banners can cover the tab. Use the equivalent card shortcut if intercepted.
+        if radio.isHittable { radio.tap() }
+        if !waitUntilSelected(radio, timeout: 2) {
+            let lineup = app.buttons["See lineup"]
+            XCTAssertTrue(lineup.waitForExistence(timeout: 5))
+            lineup.tap()
+        }
+        XCTAssertTrue(waitUntilSelected(radio))
+        let first = app.buttons["listen.lineup.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "listen.personalize").count, 1)
+        XCTAssertTrue(app.buttons["listen.saveMix"].isHittable)
+        XCTAssertFalse(app.buttons["listen.saveMix"].isEnabled)
+        for index in 0..<3 {
+            let story = app.buttons["listen.lineup.\(index)"]
+            XCTAssertTrue(story.waitForExistence(timeout: 5))
+            XCTAssertLessThanOrEqual(story.frame.height, 84)
+            XCTAssertTrue(story.label.contains("up to 2 min"))
+        }
+        if app.frame.width >= 430 && app.frame.height >= 930 {
+            let fifth = app.buttons["listen.lineup.4"]
+            XCTAssertTrue(fifth.waitForExistence(timeout: 5))
+            XCTAssertLessThanOrEqual(fifth.frame.maxY, tab.frame.minY)
+            // Exercise the full viewport without the isolated-preview banner.
+            if app.buttons["Dismiss"].firstMatch.isHittable { app.buttons["Dismiss"].firstMatch.tap() }
+            let centers = (0..<5).map { app.buttons["listen.lineup.\($0)"].frame.midY }
+            let pitch = (centers[4] - centers[0]) / 4
+            for index in 1..<5 {
+                XCTAssertEqual(centers[index] - centers[index - 1], pitch, accuracy: 2)
+            }
+            XCTAssertLessThanOrEqual(tab.frame.minY - centers[4] - pitch / 2, 20)
+            XCTAssertLessThanOrEqual(fifth.frame.maxY, tab.frame.minY)
+        }
+        XCTAssertTrue(first.label.contains("here’s how"))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Compact lineup"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let brief = app.buttons["listen.quickBrief.1"]
+        XCTAssertTrue(brief.isHittable)
+        XCTAssertGreaterThanOrEqual(brief.frame.height, 44)
+        brief.tap()
+        let now = app.navigationBars["Now playing"]
+        XCTAssertTrue(now.waitForExistence(timeout: 5))
+        let elapsed = app.staticTexts["listen.elapsed"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        XCTAssertTrue(elapsed.label.hasSuffix(" / 1:00"))
+        XCTAssertTrue(app.buttons["pause.circle.fill"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Up next"].exists)
+        now.buttons["Close player"].tap()
+        XCTAssertTrue(now.waitForNonExistence(timeout: 5))
+        app.buttons["listen.mode"].tap()
+        app.buttons["Driving"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["listen.saveMix"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        app.buttons["listen.mode"].tap()
+        app.buttons["Everyday"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["listen.saveMix"].wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        app.buttons["listen.playlist"].tap()
+        app.buttons["Custom"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["listen.saveMix"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        app.buttons["listen.studio"].tap()
+        XCTAssertTrue(app.switches["listen.artwork"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testListenPersonalizeAtAccessibilitySize() {
+        app.terminate()
+        app.launchArguments = ["-projects-design-preview", "-nexdo.appearance", "night",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        let tab = app.buttons["navigation.listen"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let personalize = app.buttons["listen.personalize"]
+        XCTAssertTrue(personalize.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["listen.interests"].exists)
+        XCTAssertGreaterThanOrEqual(personalize.frame.height, 44)
+        XCTAssertTrue(personalize.isHittable)
+        personalize.tap()
+        XCTAssertTrue(app.navigationBars["Personalize radio"].waitForExistence(timeout: 5))
+    }
+
     func testListenCustomInterestSources() {
         app.terminate()
         app.launchArguments = ["-projects-design-preview"]
@@ -189,8 +280,14 @@ import XCTest
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         add.tap()
         func enter(_ id: String, _ text: String) {
-            let input = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            let input = app.textFields[id]
             XCTAssertTrue(input.waitForExistence(timeout: 5))
+            let keyboard = app.keyboards.firstMatch
+            if keyboard.exists && input.frame.maxY > keyboard.frame.minY - 50 {
+                app.buttons["Hide keyboard"].firstMatch.tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            }
+            XCTAssertTrue(input.isHittable)
             input.tap()
             input.typeText(text)
         }
@@ -201,7 +298,14 @@ import XCTest
         draft.name = "Interest editor"
         draft.lifetime = .keepAlways
         self.add(draft)
-        app.buttons["interest.done"].tap()
+        // An incoming banner can temporarily cover the navigation bar on a phone.
+        let done = app.buttons["interest.done"]
+        if app.keyboards.firstMatch.exists {
+            app.buttons["Hide keyboard"].firstMatch.tap()
+        }
+        done.tap()
+        if !done.waitForNonExistence(timeout: 5) && done.isHittable { done.tap() }
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         let row = app.buttons["interest.edit.custom:Space travel"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         let overview = XCTAttachment(screenshot: app.screenshot())
@@ -237,7 +341,117 @@ import XCTest
         XCTAssertFalse(row.exists)
     }
 
-    func testDailyPicksListenOpensPlayerAndReadsAvailableText() {
+    func testDailyPicksCompactDark() {
+        app.terminate()
+        app.launchArguments = ["-projects-design-preview", "-lineup-long-headlines", "-nexdo.appearance", "night",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXL"]
+        app.launch()
+        let tab = app.buttons["navigation.listen"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tab.tap()
+        XCTAssertTrue(app.buttons["listen.personalize"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["AI & Technology"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Money & Finance"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Entertainment"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["News"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Artificial intelligence"].exists)
+        XCTAssertFalse(app.buttons["Technology"].exists)
+        XCTAssertFalse(app.staticTexts["Whoop wants its AI agent to talk to your doctor – here’s how"].exists)
+        let info = app.buttons["listen.picks.info"]
+        let update = app.buttons["listen.picks.update"]
+        let notice = "OpenAI receives story text and preferences. New audio uses voice minutes."
+        XCTAssertTrue(info.waitForExistence(timeout: 5))
+        XCTAssertEqual(info.frame.midY, update.frame.midY, accuracy: 2)
+        XCTAssertLessThan(info.frame.maxX, update.frame.minX)
+        XCTAssertFalse(app.staticTexts[notice].exists)
+        let header = XCTAttachment(screenshot: app.screenshot())
+        header.name = "Daily Picks header"
+        header.lifetime = .keepAlways
+        add(header)
+        info.tap()
+        let alert = app.alerts["AI playback"]
+        XCTAssertTrue(alert.staticTexts[notice].waitForExistence(timeout: 4))
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+        let videos = app.buttons["Videos"]
+        XCTAssertTrue(videos.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(videos.frame.minX, app.buttons["Articles"].frame.minX)
+        let articlesFrame = app.buttons["Articles"].frame
+        let savedFrame = app.buttons["Saved"].firstMatch.frame
+        XCTAssertEqual(videos.frame.width, articlesFrame.width, accuracy: 2)
+        XCTAssertEqual(videos.frame.width, savedFrame.width, accuracy: 2)
+        XCTAssertEqual(savedFrame.maxX, update.frame.maxX, accuracy: 2)
+        XCTAssertEqual(videos.frame.minX, app.frame.maxX - savedFrame.maxX, accuracy: 2)
+        XCTAssertTrue(videos.isSelected)
+        let video = app.descendants(matching: .any)["listen.youtube.sample00001"]
+        XCTAssertTrue(video.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["listen.youtube.sample00002"].exists)
+        XCTAssertTrue(app.staticTexts["listen.videoCount"].label.contains("Includes older picks"))
+        let videoShot = XCTAttachment(screenshot: app.screenshot())
+        videoShot.name = "YouTube Daily Picks"
+        videoShot.lifetime = .keepAlways
+        add(videoShot)
+        for hidden in ["For You", "Trending", "Latest", "Listen Only"] {
+            XCTAssertFalse(app.buttons[hidden].exists)
+        }
+        let bookmark = app.buttons["listen.saveVideo.sample00001"]
+        if !bookmark.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(bookmark.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        if !bookmark.isSelected { bookmark.tap() }
+        XCTAssertTrue(waitUntilSelected(bookmark))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tab.tap()
+        let saved = app.buttons["Saved"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        saved.tap()
+        XCTAssertTrue(app.staticTexts["Saved videos"].waitForExistence(timeout: 5))
+        XCTAssertTrue(video.exists)
+        if !bookmark.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(bookmark.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(bookmark.isSelected)
+        bookmark.tap()
+        XCTAssertTrue(video.waitForNonExistence(timeout: 4))
+        if !videos.isHittable { app.swipeDown(velocity: .slow) }
+        videos.tap()
+        XCTAssertTrue(video.waitForExistence(timeout: 8))
+        XCTAssertFalse(bookmark.isSelected)
+        app.buttons["Articles"].tap()
+        XCTAssertTrue(video.waitForNonExistence(timeout: 4))
+        update.tap()
+        XCTAssertTrue(update.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.staticTexts["Invalid settings"].exists)
+        let id = String(repeating: "1", count: 64)
+        let listen = app.buttons["listen.article." + id]
+        let brief = app.buttons["listen.pickBrief." + id]
+        for _ in 0..<4 {
+            if brief.exists && brief.isHittable && brief.frame.maxY < tab.frame.minY - 80 { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.51)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(brief.isHittable)
+        XCTAssertEqual(listen.frame.midY, brief.frame.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(brief.frame.minX - listen.frame.maxX, 21)
+        let headline = app.staticTexts["listen.pickHeadline." + id]
+        XCTAssertTrue(headline.label.contains("instant cameras"))
+        XCTAssertLessThanOrEqual(headline.frame.height, 50)
+        XCTAssertEqual(app.staticTexts["listen.pickMetadata." + id].label, "2026-12-20")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Daily Picks dark"
+        shot.lifetime = .keepAlways
+        add(shot)
+        if !brief.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(brief.isHittable)
+        brief.tap()
+        XCTAssertTrue(app.navigationBars["Now playing"].waitForExistence(timeout: 5))
+        let elapsed = app.staticTexts["listen.elapsed"]
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        XCTAssertTrue(elapsed.label.hasSuffix(" / 1:00"))
+    }
+
+    func testDailyPicksListenOpensPlayerAndReadsAvailableText() throws {
         app.terminate()
         app.launchArguments = ["-projects-design-preview"]
         app.launch()
@@ -245,8 +459,24 @@ import XCTest
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         tab.tap()
         let first = app.buttons["listen.article." + String(repeating: "0", count: 64)]
+        XCTAssertTrue(app.buttons["listen.personalize"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Videos"].isSelected)
+        app.buttons["Articles"].tap()
+        // Lazy cards below the viewport may not exist in the device accessibility tree yet.
+        for _ in 0..<2 {
+            if first.exists && first.isHittable { break }
+            app.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(first.waitForExistence(timeout: 8))
-        if !first.isHittable { app.swipeUp() }
+        XCTAssertTrue(first.isHittable)
+        let brief = app.buttons["listen.pickBrief." + String(repeating: "0", count: 64)]
+        XCTAssertTrue(brief.isHittable)
+        XCTAssertEqual(first.frame.midY, brief.frame.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(brief.frame.height.rounded(), 44)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Daily Picks compact actions"
+        shot.lifetime = .keepAlways
+        add(shot)
         first.tap()
         let now = app.navigationBars["Now playing"]
         XCTAssertTrue(now.waitForExistence(timeout: 4))
@@ -262,13 +492,15 @@ import XCTest
         now.buttons["Close player"].tap()
         XCTAssertTrue(now.waitForNonExistence(timeout: 5))
         let second = app.buttons["listen.article." + String(repeating: "1", count: 64)]
-        if !second.isHittable { app.swipeUp() }
+        if !second.exists || !second.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(second.isHittable)
         second.tap()
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
         allow.tap()
         XCTAssertTrue(app.staticTexts["OpenAI narration"].waitForExistence(timeout: 5))
-        let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " / 0:12")).firstMatch
+        let progress = app.staticTexts["listen.elapsed"]
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertTrue(progress.label.hasSuffix(" / 0:45"))
         let pause = app.buttons["pause.circle.fill"]
         pause.tap()
         let play = app.buttons["play.circle.fill"]
@@ -276,12 +508,23 @@ import XCTest
         let paused = progress.label
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 4))
-        let advanced = expectation(for: NSPredicate(format: "label != %@", paused), evaluatedWith: progress)
-        XCTAssertEqual(XCTWaiter().wait(for: [advanced], timeout: 4), .completed)
+        let advanced = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label != %@ AND label ENDSWITH %@",
+            "listen.elapsed", paused, " / 0:45")).firstMatch
+        XCTAssertTrue(advanced.waitForExistence(timeout: 4))
+        XCTAssertGreaterThan(progress.label, paused)
         pause.tap()
         XCTAssertTrue(play.waitForExistence(timeout: 4))
-        app.buttons["gobackward.15"].tap()
-        XCTAssertTrue(app.staticTexts["0:00 / 0:12"].waitForExistence(timeout: 3))
+        // A slow simulator can take more than 15 seconds to perform the gestures.
+        let beforeSeek = try XCTUnwrap(Int(progress.label.prefix(4).suffix(2)))
+        XCTAssertGreaterThan(beforeSeek, 0)
+        var seconds = beforeSeek
+        repeat {
+            app.buttons["gobackward.15"].tap()
+            seconds = max(0, seconds - 15)
+            let expected = String(format: "0:%02d / 0:45", seconds)
+            XCTAssertTrue(progress.wait(for: \.label, toEqual: expected, timeout: 3))
+        } while seconds > 0
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 4))
         now.buttons["Close player"].tap()

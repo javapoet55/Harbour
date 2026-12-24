@@ -2,6 +2,19 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func todayBriefingCountsOnlyMatchExactSummary() {
+    let counts = BriefContent.todayCommitmentCounts(title: "Today At A Glance", item: "1 calendar appointments · 5 open tasks")
+    #expect(counts?.appointments == 1)
+    #expect(counts?.tasks == 5)
+    let zero = BriefContent.todayCommitmentCounts(title: "Today at a glance", item: "0 calendar appointments · 0 open tasks")
+    #expect(zero?.appointments == 0)
+    #expect(zero?.tasks == 0)
+    #expect(BriefContent.todayCommitmentCounts(title: "Today at a glance", item: "1 calendar appointment · 1 open task")?.tasks == 1)
+    #expect(BriefContent.todayCommitmentCounts(title: "Tomorrow at a glance", item: "1 calendar appointments · 5 open tasks") == nil)
+    #expect(BriefContent.todayCommitmentCounts(title: "Today at a glance", item: "416 free minutes within your remaining working hours") == nil)
+    #expect(BriefContent.todayCommitmentCounts(title: "Today at a glance", item: "Review 1 calendar appointments · 5 open tasks") == nil)
+}
+
 @Test func preservesGroundedSectionOrderAndCounts() throws {
     let data = Data(#"{"spoken":"Briefing","visual":{"summary":"Your 5-day plan is ready.","sections":[{"title":"At a glance","items":["Today: 2 Calendar appointments and 3 tasks.","Next 5 days: 4 Calendar appointments and 6 open tasks."]},{"title":"Deadlines & schedule","items":["No conflicts."]},{"title":"Top 3 focus items","items":["1. Review proposal"]},{"title":"Overdue","items":["Nothing overdue."]}]}}"#.utf8)
     let turn = try JSONDecoder().decode(AssistantTurn.self, from: data)

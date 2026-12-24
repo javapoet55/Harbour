@@ -176,3 +176,18 @@ it('retires India politics for new accounts, legacy accounts and older clients',
   expect((await post({action:'preferences',interests:['india','tech'],language:'English'})).status).toBe(200);
   expect((await read()).interests).toEqual(['tech']);
 });
+
+it('uses only the signed-in owner’s saved rules for custom YouTube searches',async()=>{
+  vi.stubEnv('YOUTUBE_API_KEY','mock-key');
+  const search=vi.fn(async(url:URL)=>Response.json({items:[],kind:url.pathname}));
+  vi.stubGlobal('fetch',search);
+  expect((await post(preferences)).status).toBe(200);
+  const request={action:'videos',category:id};
+  const result=await (await post(request)).json();
+  expect(result.selection).toMatchObject({keywords:2,websites:2});
+  expect(search.mock.calls[0][0].searchParams.get('q')).toContain('Artemis|Lunar lander|nasa news');
+  search.mockClear();
+  mock.user.mockResolvedValue({id:other,timeZone:'UTC'});
+  expect((await post(request)).status).toBe(400);
+  expect(search).not.toHaveBeenCalled();
+});

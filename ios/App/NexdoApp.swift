@@ -31,7 +31,17 @@ struct NexdoApp: App {
     @UIApplicationDelegateAdaptor(TaskActionAppDelegate.self) private var actionDelegate
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     var body: some Scene {
-        WindowGroup { RootView().preferredColorScheme(appearance.colorScheme) }
+        WindowGroup {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-account-ui-test") {
+                AccountTestHost()
+            } else {
+                RootView().preferredColorScheme(appearance.colorScheme)
+            }
+            #else
+            RootView().preferredColorScheme(appearance.colorScheme)
+            #endif
+        }
     }
 }
 
@@ -412,6 +422,9 @@ final class AppModel: ObservableObject {
         try await load()
     }
     private func rememberProfileName() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-account-ui-test") { return }
+        #endif
         lastSignedInFirstName = ProfileName.firstName(from: profile?.name ?? "")
         if let lastSignedInFirstName {
             UserDefaults.standard.set(lastSignedInFirstName, forKey: "nexdo.lastSignedInFirstName")
