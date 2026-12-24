@@ -654,9 +654,13 @@ final class AppModel: ObservableObject {
         return try await api.request("/api/realtime/transcription-session", method: "POST", body: JSONEncoder().encode(["consent": true]), timeout: 25)
     }
 
-    func refreshVoiceUsage() async {
-        let owner=profile?.id
-        if let usage:VoiceUsage=try? await api.request("/api/voice/usage",timeout:15),profile?.id==owner {voiceUsage=usage}
+    @discardableResult
+    func refreshVoiceUsage() async -> Bool {
+        guard let owner = profile?.id,
+              let usage: VoiceUsage = try? await api.request("/api/voice/usage", timeout: 15),
+              profile?.id == owner else { return false }
+        voiceUsage = usage
+        return true
     }
 
     func executionPage(category: String, cursor: String, compact: Bool, analyticsDays: Int = 30) async throws -> ExecutionPage {

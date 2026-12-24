@@ -37,6 +37,7 @@ final class SpokenTaskSession: ObservableObject {
     private var generation = UUID()
     private let playback = VoicePlayback()
     private let input: any TaskSpeechInput
+    private var askMode = false
     private var finishAfterSave = false
     private var waitingForFinal = false
     private var deadline: Task<Void, Never>?
@@ -70,10 +71,11 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
-    func start(model: AppModel, executor: any VoiceToolExecuting, onFinish: @escaping () -> Void) async {
+    func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, onFinish: @escaping () -> Void) async {
         guard phase == .idle, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
         self.model = model
         self.owner = owner
+        self.askMode = askMode
         self.executor = executor
         self.onFinish = onFinish
         error = nil
@@ -92,7 +94,22 @@ final class SpokenTaskSession: ObservableObject {
         guard valid(token) else { return }
         guard authorized else {
             needsSettings = true
-            fail("Allow Speech Recognition for NexDo in Settings to dictate tasks.")
+            fail(askMode ? "Allow Speech Recognition for NexDo in Settings to ask by voice." : "Allow Speech Recognition for NexDo in Settings to dictate tasks.")
+            return
+        }
+        if askMode {
+            // The realtime credential endpoint rejects unscreened audio. Ask AI
+            // uses local dictation and the same screened assistant as typed questions.
+            do { try await model.synchronizeDeviceTimeZone() }
+            catch { if valid(token) { fail(error.localizedDescription) }; return }
+            guard valid(token) else { return }
+            let refreshed = await model.refreshVoiceUsage()
+            guard valid(token) else { return }
+            guard refreshed, model.voiceUsage != nil else {
+                fail("Couldn’t check voice usage. Please try again.")
+                return
+            }
+            listen()
             return
         }
         guard let greeting = welcome.take(profileName: model.profile?.name ?? "") else {
@@ -160,6 +177,11 @@ final class SpokenTaskSession: ObservableObject {
         transcript = ""
         microphone = ""
         phase = .connecting
+        if askMode, let usage = model?.voiceUsage, usage.remainingSeconds == 0 {
+            limitReached = true
+            fail("You’ve used all \(usage.limitMinutes) voice minutes this month. You can still type your questions.")
+            return
+        }
         if model?.profile?.preference?.voiceEnabled == false {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
@@ -306,7 +328,7 @@ final class SpokenTaskSession: ObservableObject {
             reply = ""
             if finishAfterSave && !tasks.isEmpty { finishSession() }
             else {
-                fail("I didn’t catch a task. Try again or dictate with the keyboard below.")
+                fail(askMode ? "I didn’t catch your question. Please try again." : "I didn’t catch a task. Try again or dictate with the keyboard below.")
                 canUseKeyboard = true
             }
             return
@@ -322,6 +344,19 @@ final class SpokenTaskSession: ObservableObject {
         askingForMore = false
         work = Task {
             guard valid(token) else { return }
+            if askMode {
+                guard await model.ask(text), let turn = model.turn else {
+                    if valid(token) { fail("Nexdo couldn’t answer that question. Please try again.") }
+                    return
+                }
+                guard valid(token) else { return }
+                // Return proposals to AskResponseView for explicit review. Never
+                // turn a spoken follow-up into automatic approval.
+                if finishAfterSave { finishSession(); return }
+                let answer = turn.spoken.isEmpty ? turn.visual.summary : turn.spoken
+                await speak(answer, token: token, closing: turn.confirmation != nil)
+                return
+            }
             switch TaskFollowUpAnswer(text) {
             case .decline where followUp:
                 await speak("You’re all set.", token: token, closing: true)
@@ -419,7 +454,7 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
-    private func speak(_ message: String, token: UUID, spoken: String? = nil, closing: Bool = false) async {
+    private func speak(_ message: String, token: UUID, spoken: String? = nil, closing: Bool = false, chunk: Int = 0) async {
         guard valid(token), let model else { return }
         reply = message
         phase = closing ? .closing : .assistantSpeaking
@@ -428,13 +463,21 @@ final class SpokenTaskSession: ObservableObject {
             return
         }
         do {
-            let audio = try await model.spokenTaskAudio(for: spoken ?? message)
+            let parts = askMode ? SpeechText.chunks(message) : [spoken ?? message]
+            guard parts.indices.contains(chunk) else { throw APIError.invalidResponse }
+            let audio: Data
+            if askMode { audio = try await model.speechAudio(for: parts[chunk]) }
+            else { audio = try await model.spokenTaskAudio(for: parts[chunk]) }
             guard valid(token) else { return }
             playback.play(audio) { [weak self] success in
                 guard let self, self.valid(token) else { return }
+                if success && chunk + 1 < parts.count {
+                    self.work = Task { await self.speak(message, token: token, closing: closing, chunk: chunk + 1) }
+                    return
+                }
                 if closing {
                     if success {
-                        Self.log.info("Task farewell playback finished")
+                        if !self.askMode { Self.log.info("Task farewell playback finished") }
                         self.finishSession()
                     } else { self.showFarewellThenClose(token) }
                     return
@@ -443,7 +486,9 @@ final class SpokenTaskSession: ObservableObject {
                 self.listen()
             }
         } catch {
-            guard valid(token), !stopIfLimited(error) else { return }
+            guard valid(token) else { return }
+            if closing && askMode { finishSession(); return }
+            guard !stopIfLimited(error) else { return }
             if closing { showFarewellThenClose(token); return }
             self.error = "OpenAI audio is unavailable. Your reply is shown below."
             listen()

@@ -224,11 +224,87 @@ struct TaskRefreshChecks {
         await batch.reset()
         print("PASS: bulk conflicts and recovery from partial failure")
 
+        try await checkAskMicrophone()
         try await checkAssistantSession()
         try await checkSpokenTask()
         for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "fragmentPause", "repeatTask", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
             try await checkVoiceTurn(scenario)
         }
+    }
+
+    @MainActor static func checkAskMicrophone() async throws {
+        let account = try model()
+        account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: TimeZone.autoupdatingCurrent.identifier)
+        account.aiConsent = true
+        let mic = SpeechFixture()
+        let session = SpokenTaskSession(input: mic)
+        var dismissed = false
+        func wait(_ until: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if until() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            preconditionFailure("Ask mic stalled at \(session.status)")
+        }
+        MockProtocol.state.configure { request in
+            switch request.url?.path {
+            case "/api/voice/usage":
+                return Reply(body: #"{"month":"2026-12","usedSeconds":15,"limitMinutes":100,"remainingSeconds":5985,"asOf":"2026-12-24"}"#)
+            case "/api/assistant":
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+                if payload["transcript"] == "What is due today?" {
+                    return Reply(body: #"{"spoken":"One task.","visual":{"summary":"One task."},"contextActionId":"ctx"}"#)
+                }
+                expect(payload == ["transcript": "Move it to tomorrow", "contextActionId": "ctx"], "Follow-up lost context or approved a change")
+                return Reply(body: #"{"spoken":"Review this change.","visual":{"summary":"Review"},"confirmation":{"actionId":"plan","prompt":"Move it?"}}"#)
+            case "/api/speech":
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+                expect(["One task.", "Review this change."].contains(payload["text"]), "Unexpected speech request")
+                return Reply(body: "hold-farewell", headers: ["Content-Type": "audio/mpeg"])
+            default: preconditionFailure("Ask microphone used an unexpected route: \(request.url!.path)")
+            }
+        }
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) { dismissed = true }
+        expect(session.phase == .idle && MockProtocol.state.count("/api/voice/usage") == 0, "Voice requires consent")
+        account.voiceConsent = true
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) { dismissed = true }
+        try await wait { session.capturing }
+        mic.emit(.words("What is due today?", final: true))
+        mic.emit(.words("What is due today?", final: true))
+        try await wait { VoicePlayback.heldFarewell != nil }
+        expect(!session.capturing && session.reply == "One task.", "Never record the spoken answer")
+        VoicePlayback.heldFarewell?(true)
+        VoicePlayback.heldFarewell = nil
+        try await wait { session.capturing }
+        mic.emit(.words("Move it to tomorrow", final: true))
+        try await wait { VoicePlayback.heldFarewell != nil }
+        VoicePlayback.heldFarewell?(true)
+        expect(dismissed && !session.capturing && account.turn?.confirmation?.actionId == "plan", "Return proposal for review")
+        expect(MockProtocol.state.count("/api/assistant") == 2 && MockProtocol.state.count("/api/speech") == 2, "Duplicate turn")
+        // A playback error must leave the answer visible. Closing during a
+        // subsequent reply must invalidate both playback and dictation callbacks.
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
+        try await wait { session.capturing }
+        mic.emit(.words("What is due today?", final: true))
+        try await wait { VoicePlayback.heldFarewell != nil }
+        VoicePlayback.heldFarewell?(false)
+        VoicePlayback.heldFarewell = nil
+        try await wait { session.capturing }
+        expect(session.reply == "One task." && session.error != nil, "Failed audio lost the text answer")
+        mic.emit(.words("What is due today?", final: true))
+        try await wait { VoicePlayback.heldFarewell != nil }
+        let stalePlayback = VoicePlayback.heldFarewell
+        session.stop()
+        stalePlayback?(true)
+        mic.emit(.words("Move it to tomorrow", final: true))
+        expect(session.phase == .idle && MockProtocol.state.count("/api/assistant") == 4, "Closed voice session restarted")
+        MockProtocol.state.configure { _ in
+            Reply(body: #"{"month":"2026-12","usedSeconds":6000,"limitMinutes":100,"remainingSeconds":0,"asOf":"2026-12-24"}"#)
+        }
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
+        expect(session.limitReached && !session.capturing, "Ask must respect the monthly voice allowance")
+        await account.reset()
+        print("PASS: Ask AI mic consent, local dictation, screened turns, playback, follow-up, approval and voice allowance")
     }
 
     @MainActor static func checkVoiceTurn(_ scenario: String) async throws {
