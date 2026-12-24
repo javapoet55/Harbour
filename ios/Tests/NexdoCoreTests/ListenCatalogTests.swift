@@ -213,7 +213,7 @@ private actor Attempts {
         .init(category:"ai",items:[story("1"),story("2")],views:nil,day:nil),
         .init(category:"tech",items:[story("1","tech"),story("3","tech")],views:nil,day:nil)
     ],interests:["tech","business","ai"],language:"Any language",saved:[story("4")],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
-    #expect(c.dailyTopics == ["tech","business","money"])
+    #expect(c.dailyTopics == ["tech","money"])
     #expect(c.dailyPicks("tech","For You").map(\.id) == ["1","3","2"])
     #expect(c.dailyPicks("tech","Saved").map(\.id) == ["4"])
     #expect(c.interests == ["tech","business","ai"])
@@ -225,27 +225,30 @@ private actor Attempts {
     }
 }
 
-@Test func listenMoneyThirdAfterMergingAITopics() {
+@Test func listenMoneyAfterMergingAIAndHidingBusiness() {
     let interests = ["ai","business","tech","startups","markets","custom:Pro basketball"]
     let c = ListenCatalog(owner:"a",feeds:[
         .init(category:"markets",items:[story("finance","markets")],views:nil,day:nil)
     ],interests:interests,language:"Any language",saved:[story("bookmark")],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
-    #expect(c.dailyTopics == ["ai","business","money","startups","markets","custom:Pro basketball"])
-    #expect(ListenCatalog.dailyLabel(c.dailyTopics[2]) == "Money & Finance")
+    #expect(c.dailyTopics == ["ai","money","startups","markets","custom:Pro basketball"])
+    #expect(ListenCatalog.dailyLabel(c.dailyTopics[1]) == "Money & Finance")
     #expect(c.dailyPicks("money","For You").map(\.id) == ["finance"])
     #expect(c.dailyPicks("money","Saved").map(\.id) == ["bookmark"])
     #expect(c.interests == interests)
 }
 
-@Test func listenEntertainmentIsFourthForVideosOnly() {
+@Test func listenEntertainmentAndNewsAreVideoOnly() {
     let interests = ["ai","business","tech","startups","custom:Pro basketball"]
     var c = ListenCatalog(owner:"a",feeds:[],interests:interests,language:"English",saved:[],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
-    #expect(c.videoTopics == ["ai","business","money","entertainment","news","startups","custom:Pro basketball"])
-    #expect(ListenCatalog.dailyLabel(c.videoTopics[3]) == "Entertainment")
+    #expect(c.videoTopics == ["ai","money","entertainment","news","startups","custom:Pro basketball"])
+    #expect(ListenCatalog.dailyLabel(c.videoTopics[2]) == "Entertainment")
     #expect(!c.dailyTopics.contains("entertainment"))
-    #expect(ListenCatalog.dailyLabel(c.videoTopics[4]) == "News")
+    #expect(ListenCatalog.dailyLabel(c.videoTopics[3]) == "News")
     #expect(!c.dailyTopics.contains("news"))
     #expect(c.interests == interests)
+    c.interests = ["ai","tech","startups","health"]
+    #expect(c.dailyTopics == ["ai","startups","money","health"])
+    #expect(c.videoTopics == ["ai","startups","money","entertainment","news","health"])
     c.interests = ["ai"]
     #expect(c.videoTopics == ["ai","money","entertainment","news"])
 }
