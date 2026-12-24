@@ -114,23 +114,23 @@ it('keeps available videos when the fallback hits quota and retries after five m
   expect(fn.mock.calls.length).toBeGreaterThan(3);
 });
 
-const aiHosts = ['JeffSu','LangChain','AllAboutAI','indydevdan','nicksaraev','liamottley','mreflow',
-  'Deeplearningai','aiadvantage','DavidOndrej','ColeMedin','AIJason','nateherk','GregIsenberg','GodaGo'];
-const financeHosts = ['GrahamStephan','GabeBult','CalebHammer','andreijikh','grantcardone','MeetKevin',
-  'humphrey','jungernaut','daytradewarrior','theicedcoffeehour','altcoindaily','ChrisSain','VincentChan','RyanScribner','ErikaKullberg'];
-const entertainmentHosts = ['Netflix','RottenTomatoesTV','marvel','WIRED','WatchMojo','jimmykimmellive',
-  'RottenTomatoesTRAILERS','FilmTheory','warnerbros','universalpictures','primevideo','ScreenRant',
-  'CinemaSins','EntertainmentTonight','AccessHollywood','Collider','enews'];
+const aiHosts = ['UCwAnu01qlnVg1Ai2AbtTMaA','UCC-lyoTfSrcJzA1ab3APAgw','UCR9j1jqqB5Rse69wjUnbYwA','UC_x36zCEGilGpB1m-V4gmjg','UCbo-KbSjJDG6JWQ_MTZ_rNA','UCui4jxDaMb53Gdh-AZUTPAg','UChpleBmo18P08aKCIgti38g',
+  'UCcIXc5mJsHVYTZR1maL5l9w','UCHhYXsLBEVVnbvsq57n1MTQ','UCPGrgwfbkjTIgPoOh2q1BAg','UCMwVTLZIRRUyyVrkjDpn4pA','UCPsOEI7VUdlJ1k8LtyUQ51Q','UC2ojq-nuP8ceeHqiroeKhBA','UCPjNBjflYl0-HQtUvOx0Ibw','UCrWUuwQOvfBYi0JQzigbr_g'];
+const financeHosts = ['UCV6KDgJskWaEckne5aPA0aQ','UC3F3zZFiRElw2GLwzndp05A','UCLe_q9axMaeTbjN0hy1Z9xA','UCGy7SkBjcIAgTiwkXEtPnYg','UCdlNK1xcy-Sn8liq7feNxWw','UCUvvj5lwue7PspotMDjk5UA',
+  'UCFBpVaKCC0ajGps1vf0AgBg','UCQglaVhGOBI0BR5S6IJnQPg','UCBayuhgYpKNbhJxfExYkPfA','UCMSYZVlQmyG8_2MkIKzg0kw','UCbLhGKVY-bJPcawebgtNfbw','UCrTFPf6rq5OUSWb7ILW9trg','UCPa0bvFsR1mbBpk5mIPFGLA','UC3mjMoJuFnjYRBLon_6njbQ','UCoSw1rKMkCbwzKpkC0OjRKA'];
+const entertainmentHosts = ['UCWOA1ZGywLbqmigxE4Qlvuw','UCz1GPotHecuLngiLuY739QQ','UCvC4D8onUfXzvjTOM-dBfEA','UCftwRNsjfRo08xYE31tkiyw','UCaWd5_7JhbQBe4dknZhsHJg','UCa6vGFO9ty8v5KZJXQxdhaw',
+  'UCi8e0iOVk1fEOogdfu4YgfA','UC3sznuotAs2ohg_U__Jzj_Q','UCjmJDM5pRKbUlVIzDYYWb6g','UCq0OueAsdxH6b8nyAspwViw','UCQJWtTnAHhEG5w4uN0udnUQ','UC2iUwfYi_1FCGGqhOUNx-iA',
+  'UCYUQQgogVeQY8cMQamhHJcg','UCdtXPiqI2cLorKaPrfpKc4g','UCiKGMZZmZXK-RpbKJGXgH3Q','UC5hX0jtOEAobccb2dvSnYbw','UCjDsbbzHgTrGc4Ff26TJtsA'];
 function creatorsMock(rows:ReturnType<typeof row>[], hosts=aiHosts) {
   vi.stubEnv('YOUTUBE_API_KEY','test-secret');
-  const handles = new Set<string>();
+  const channelIds = new Set<string>();
   const details:string[] = [];
   vi.stubGlobal('fetch',vi.fn(async(url:URL)=>{
     const p=url.searchParams;
     if(url.pathname.endsWith('/channels')){
-      const id=p.get('forHandle')!;
-      handles.add(id);
-      return Response.json({items:[{id,contentDetails:{relatedPlaylists:{uploads:id}}}]});
+      const ids=p.get('id')!.split(',');
+      ids.forEach(id=>channelIds.add(id));
+      return Response.json({items:ids.reverse().map(id=>({id,contentDetails:{relatedPlaylists:{uploads:id}}}))});
     }
     if(url.pathname.endsWith('/playlistItems')){
       const items=rows.filter((_,i)=>p.get('playlistId')===hosts[i%hosts.length])
@@ -143,16 +143,16 @@ function creatorsMock(rows:ReturnType<typeof row>[], hosts=aiHosts) {
     return Response.json({items:rows.map((v,i)=>({...v,snippet:{channelId:hosts[i%hosts.length],...v.snippet}}))
       .filter(v=>ids.includes(v.id))});
   }));
-  return {handles,details};
+  return {channelIds,details};
 }
 it('shares all 25 creators across AI and tech, ranking recent uploads by views, not likes',async()=>{
   vi.useFakeTimers();
   const rows=Array.from({length:12},(_,i)=>row(i,72,10000+i,1200-i));
-  const {handles,details}=creatorsMock([...rows,row(15,73,900000)]);
+  const {channelIds,details}=creatorsMock([...rows,row(15,73,900000)]);
   const [ai,tech]=await Promise.all([youtubePicks('ai'),youtubePicks('tech')]);
   expect(ai).toEqual(tech);
-  expect(handles.size).toBe(25);
-  expect(handles.has('borntoDev')).toBe(true);
+  expect(channelIds.size).toBe(25);
+  expect(channelIds.has('UCDSn4Ql7fuyjxsSNOws81iQ')).toBe(true);
   expect(details).toHaveLength(12);
   expect(ai.videos.map(v=>v.id)).toEqual(rows.slice(2).reverse().map(v=>v.id));
 });
@@ -171,11 +171,11 @@ it('only fills vacant slots from older windows and rejects unrelated channels an
 it('isolates Money & Finance from AI, taking only the ten most viewed recent eligible uploads',async()=>{
   vi.useFakeTimers();
   const rows=Array.from({length:14},(_,i)=>row(i,72,20000+i,9000-i));
-  const {handles,details}=creatorsMock([...rows,row(20,73,900000)],financeHosts);
+  const {channelIds,details}=creatorsMock([...rows,row(20,73,900000)],financeHosts);
   const result=await youtubePicks('money');
-  expect(handles.size).toBe(25);
-  expect(handles.has('TheRamseyShow')).toBe(true);
-  expect(handles.has('JeffSu')).toBe(false);
+  expect(channelIds.size).toBe(25);
+  expect(channelIds.has('UC7eBNeDW1GQf2NJQ6G6gAxw')).toBe(true);
+  expect(channelIds.has('UCwAnu01qlnVg1Ai2AbtTMaA')).toBe(false);
   expect(details).toHaveLength(14);
   expect(result.videos.map(v=>v.id)).toEqual(rows.slice(4).reverse().map(v=>v.id));
   expect((await youtubePicks('ai')).videos).toEqual([]);
@@ -198,15 +198,15 @@ it('selects the most viewed ten English entertainment uploads from the requested
   const dubbed=row(13,1,999999);
   dubbed.snippet.defaultAudioLanguage='hi';
   const outsider=row(14,1,900000);
-  Object.assign(outsider.snippet,{channelId:'JeffSu'});
-  const {handles,details}=creatorsMock([...recent,dubbed,outsider,row(15,73,999999)],entertainmentHosts);
+  Object.assign(outsider.snippet,{channelId:'UCwAnu01qlnVg1Ai2AbtTMaA'});
+  const {channelIds,details}=creatorsMock([...recent,dubbed,outsider,row(15,73,999999)],entertainmentHosts);
   const result=await youtubePicks('entertainment');
-  expect(handles).toEqual(new Set([
-    'Netflix','WatchMojo','marvel','jimmykimmellive','RottenTomatoesTRAILERS',
-    'FilmTheory','warnerbros','universalpictures','primevideo','ScreenRant',
-    'CinemaSins','EntertainmentTonight','AccessHollywood','emergencyawesome','ScreenJunkies',
-    'enews','VanityFair','WIRED','TheCriticalDrinker','NewRockstars',
-    'JeremyJahns','ChrisStuckmann','heavyspoilers','Collider','RottenTomatoesTV'
+  expect(channelIds).toEqual(new Set([
+    'UCWOA1ZGywLbqmigxE4Qlvuw','UCaWd5_7JhbQBe4dknZhsHJg','UCvC4D8onUfXzvjTOM-dBfEA','UCa6vGFO9ty8v5KZJXQxdhaw','UCi8e0iOVk1fEOogdfu4YgfA',
+    'UC3sznuotAs2ohg_U__Jzj_Q','UCjmJDM5pRKbUlVIzDYYWb6g','UCq0OueAsdxH6b8nyAspwViw','UCQJWtTnAHhEG5w4uN0udnUQ','UC2iUwfYi_1FCGGqhOUNx-iA',
+    'UCYUQQgogVeQY8cMQamhHJcg','UCdtXPiqI2cLorKaPrfpKc4g','UCiKGMZZmZXK-RpbKJGXgH3Q','UCDiFRMQWpcp8_KD4vwIVicw','UCOpcACMWblDls9Z6GERVi1A',
+    'UCjDsbbzHgTrGc4Ff26TJtsA','UCIsbLox_y9dCIMLd8tdC6qg','UCftwRNsjfRo08xYE31tkiyw','UCSJPFQdZwrOutnmSFYtbstA','UC7yRILFFJ2QZCykymr8LPwA',
+    'UC7v3-2K1N84V67IF-WTRG-Q','UCCqEeDAUf4Mg0GgEN658tkA','UCq3hT5JPPKy87JGbDls_5BQ','UC5hX0jtOEAobccb2dvSnYbw','UCz1GPotHecuLngiLuY739QQ'
   ]));
   expect(details).toHaveLength(14);
   expect(result.videos.map(v=>v.id)).toEqual(recent.slice(2).reverse().map(v=>v.id));
@@ -265,7 +265,7 @@ it('shows the latest eligible Caleb Hammer upload even if older ones have more v
   dubbed.snippet.defaultAudioLanguage='hi';
   const archive=row(4,80,3000000);
   for(const v of [old,latest,dubbed,archive]) v.snippet.channelTitle='Caleb Hammer';
-  creatorsMock([old,latest,dubbed,archive],['CalebHammer']);
+  creatorsMock([old,latest,dubbed,archive],['UCLe_q9axMaeTbjN0hy1Z9xA']);
   expect((await youtubePicks('money')).videos.map(v=>v.id)).toEqual([latest.id]);
 });
 it('fills ten distinct publishers after deduplication without repeating a channel in fallback',async()=>{

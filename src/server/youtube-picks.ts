@@ -86,25 +86,87 @@ async function details(ids:Set<string>, key:string, category:string, now:number,
   return picks;
 }
 
+// Stable IDs keep the selected creators when handles change.
 const moneyCreators = [
-  'GrahamStephan','TheRamseyShow','CalebHammer','andreijikh','grantcardone',
-  'clearvaluetax9382','MinorityMindset','ErikaKullberg','codiesanchezct','MeetKevin',
-  'humphrey','jungernaut','daytradewarrior','theicedcoffeehour','altcoindaily',
-  'craig_percoco','thefinancialdiet','rickygutierrezz','patrickwieland','ChrisSain',
-  'karltondennis','VincentChan','FinancialEducation','RyanScribner','GabeBult'
+  'UCV6KDgJskWaEckne5aPA0aQ', // GrahamStephan
+  'UC7eBNeDW1GQf2NJQ6G6gAxw', // TheRamseyShow
+  'UCLe_q9axMaeTbjN0hy1Z9xA', // CalebHammer
+  'UCGy7SkBjcIAgTiwkXEtPnYg', // andreijikh
+  'UCdlNK1xcy-Sn8liq7feNxWw', // grantcardone
+  'UCigUBIf-zt_DA6xyOQtq2WA', // clearvaluetax9382
+  'UCT3EznhW_CNFcfOlyDNTLLw', // MinorityMindset
+  'UCoSw1rKMkCbwzKpkC0OjRKA', // ErikaKullberg
+  'UC5fI3kxC-ewZ6ZXEYgznM7g', // codiesanchezct
+  'UCUvvj5lwue7PspotMDjk5UA', // MeetKevin
+  'UCFBpVaKCC0ajGps1vf0AgBg', // humphrey
+  'UCQglaVhGOBI0BR5S6IJnQPg', // jungernaut
+  'UCBayuhgYpKNbhJxfExYkPfA', // daytradewarrior
+  'UCMSYZVlQmyG8_2MkIKzg0kw', // theicedcoffeehour
+  'UCbLhGKVY-bJPcawebgtNfbw', // altcoindaily
+  'UCL-QLzGmf468WAL1U-9g0qA', // craig_percoco
+  'UCSPYNpQ2fHv9HJ-q6MIMaPw', // thefinancialdiet
+  'UCtlAFoYl2aWb6pMiHCctQHA', // rickygutierrezz
+  'UCTovmBbgOEgi4iXqSH3IxjQ', // patrickwieland
+  'UCrTFPf6rq5OUSWb7ILW9trg', // ChrisSain
+  'UCEc3bAbOtPEUIgpNkViF_PQ', // karltondennis
+  'UCPa0bvFsR1mbBpk5mIPFGLA', // VincentChan
+  'UCnMn36GT_H0X-w5_ckLtlgQ', // FinancialEducation
+  'UC3mjMoJuFnjYRBLon_6njbQ', // RyanScribner
+  'UC3F3zZFiRElw2GLwzndp05A', // GabeBult
 ];
 const aiCreators = [
-  'JeffSu','matthew_berman','aiexplained-official','LangChain','AllAboutAI',
-  'indydevdan','nicksaraev','liamottley','mreflow','Deeplearningai','aiadvantage','DavidOndrej',
-  'ColeMedin','AIJason','nateherk','GregIsenberg','AlexFinnOfficial','ai-foundations',
-  'HostingerAcademy','TechWithTim','kodekloud','RileyBrownAI','GodaGo','intheworldofai','borntoDev'
+  'UCwAnu01qlnVg1Ai2AbtTMaA', // JeffSu
+  'UCawZsQWqfGSbCI5yjkdVkTA', // matthew_berman
+  'UCNJ1Ymd5yFuUPtn21xtRbbw', // aiexplained-official
+  'UCC-lyoTfSrcJzA1ab3APAgw', // LangChain
+  'UCR9j1jqqB5Rse69wjUnbYwA', // AllAboutAI
+  'UC_x36zCEGilGpB1m-V4gmjg', // indydevdan
+  'UCbo-KbSjJDG6JWQ_MTZ_rNA', // nicksaraev
+  'UCui4jxDaMb53Gdh-AZUTPAg', // liamottley
+  'UChpleBmo18P08aKCIgti38g', // mreflow
+  'UCcIXc5mJsHVYTZR1maL5l9w', // Deeplearningai
+  'UCHhYXsLBEVVnbvsq57n1MTQ', // aiadvantage
+  'UCPGrgwfbkjTIgPoOh2q1BAg', // DavidOndrej
+  'UCMwVTLZIRRUyyVrkjDpn4pA', // ColeMedin
+  'UCPsOEI7VUdlJ1k8LtyUQ51Q', // AIJason
+  'UC2ojq-nuP8ceeHqiroeKhBA', // nateherk
+  'UCPjNBjflYl0-HQtUvOx0Ibw', // GregIsenberg
+  'UCfQNB91qRP_5ILeu_S_bSkg', // AlexFinnOfficial
+  'UCWZwfV3ICOt3uEPpW6hYK4g', // ai-foundations
+  'UCbNIC-svDbtUOH2qsLnPQPg', // HostingerAcademy
+  'UC4JX40jDee_tINbkjycV4Sg', // TechWithTim
+  'UCSWj8mqQCcrcBlXPi4ThRDQ', // kodekloud
+  'UCMcoud_ZW7cfxeIugBflSBw', // RileyBrownAI
+  'UCrWUuwQOvfBYi0JQzigbr_g', // GodaGo
+  'UC2WmuBuFq6gL08QYG-JjXKw', // intheworldofai
+  'UCDSn4Ql7fuyjxsSNOws81iQ', // borntoDev
 ];
 const entertainmentCreators = [
-  'Netflix','WatchMojo','marvel','jimmykimmellive','RottenTomatoesTRAILERS',
-  'FilmTheory','warnerbros','universalpictures','primevideo','ScreenRant',
-  'CinemaSins','EntertainmentTonight','AccessHollywood','emergencyawesome','ScreenJunkies',
-  'enews','VanityFair','WIRED','TheCriticalDrinker','NewRockstars',
-  'JeremyJahns','ChrisStuckmann','heavyspoilers','Collider','RottenTomatoesTV'
+  'UCWOA1ZGywLbqmigxE4Qlvuw', // Netflix
+  'UCaWd5_7JhbQBe4dknZhsHJg', // WatchMojo
+  'UCvC4D8onUfXzvjTOM-dBfEA', // marvel
+  'UCa6vGFO9ty8v5KZJXQxdhaw', // jimmykimmellive
+  'UCi8e0iOVk1fEOogdfu4YgfA', // RottenTomatoesTRAILERS
+  'UC3sznuotAs2ohg_U__Jzj_Q', // FilmTheory
+  'UCjmJDM5pRKbUlVIzDYYWb6g', // warnerbros
+  'UCq0OueAsdxH6b8nyAspwViw', // universalpictures
+  'UCQJWtTnAHhEG5w4uN0udnUQ', // primevideo
+  'UC2iUwfYi_1FCGGqhOUNx-iA', // ScreenRant
+  'UCYUQQgogVeQY8cMQamhHJcg', // CinemaSins
+  'UCdtXPiqI2cLorKaPrfpKc4g', // EntertainmentTonight
+  'UCiKGMZZmZXK-RpbKJGXgH3Q', // AccessHollywood
+  'UCDiFRMQWpcp8_KD4vwIVicw', // emergencyawesome
+  'UCOpcACMWblDls9Z6GERVi1A', // ScreenJunkies
+  'UCjDsbbzHgTrGc4Ff26TJtsA', // enews
+  'UCIsbLox_y9dCIMLd8tdC6qg', // VanityFair
+  'UCftwRNsjfRo08xYE31tkiyw', // WIRED
+  'UCSJPFQdZwrOutnmSFYtbstA', // TheCriticalDrinker
+  'UC7yRILFFJ2QZCykymr8LPwA', // NewRockstars
+  'UC7v3-2K1N84V67IF-WTRG-Q', // JeremyJahns
+  'UCCqEeDAUf4Mg0GgEN658tkA', // ChrisStuckmann
+  'UCq3hT5JPPKy87JGbDls_5BQ', // heavyspoilers
+  'UC5hX0jtOEAobccb2dvSnYbw', // Collider
+  'UCz1GPotHecuLngiLuY739QQ', // RottenTomatoesTV
 ];
 // Resolve all news uploads playlists in one request by stable YouTube channel ID.
 const newsChannels = [
@@ -185,8 +247,8 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
   let failed = false;
   let loaded = 0;
   const cursor = {token:'',pages:0,oldest:Infinity};
-  const feeds = creators.map(forHandle=>({forHandle,id:'',playlistId:'',...cursor}));
-  if (topic==='news') {
+  const feeds = creators.map(id=>({id,playlistId:'',...cursor}));
+  {
     const result = await request('channels',{part:'contentDetails',id:creators.join(','),maxResults:'50',
       fields:'items(id,contentDetails/relatedPlaylists/uploads)'},key);
     const playlists = new Map<string,string>();
@@ -195,7 +257,6 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
       if (source.success) playlists.set(source.data.id,source.data.contentDetails.relatedPlaylists.uploads);
     }
     for (const feed of feeds) {
-      feed.id = feed.forHandle;
       feed.playlistId = playlists.get(feed.id) ?? '';
       if (!feed.playlistId) failed = true;
     }
@@ -208,13 +269,6 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
       await Promise.all(feeds.slice(i,i+8).map(async feed=>{
         if ((feed.pages && !feed.token) || (feed.id && !feed.playlistId)) return;
         try {
-          if (!feed.id) {
-            const result = await request('channels',{part:'contentDetails',forHandle:feed.forHandle,
-              fields:'items(id,contentDetails/relatedPlaylists/uploads)'},key);
-            const source = channel.parse(result.items[0]);
-            feed.id = source.id;
-            feed.playlistId = source.contentDetails.relatedPlaylists.uploads;
-          }
           // Bound quota even for very large archives or repeated page tokens.
           while (feed.pages<pageLimit && feed.oldest>=cutoff) {
             const page = await request('playlistItems',{part:'contentDetails',playlistId:feed.playlistId,
