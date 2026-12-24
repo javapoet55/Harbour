@@ -49,9 +49,9 @@ const focusedQueries = new Map([
 // Match business signals before ranking by popularity.
 const businessSignal = /\b(?:business(?:es)?|companies|company|corporate|brands?|economy|economic|earnings|revenue|profits?|mergers?|acquisitions?|stocks?|markets?|invest\w*|shares?|ceos?|ipos?|finance|financial|banking|inflation|tariffs?|startups?|cnbc|bloomberg|wsj)\b/iu;
 
-async function search(query:string, key:string, category:string, now:number, minAge:number, maxAge:number, pageToken?:string) {
+async function search(query:string, key:string, category:string, now:number, minAge:number, maxAge:number, pageToken?:string, focused=false) {
   const results = await request('search', {
-    part:'snippet', type:'video', order:minAge || focusedQueries.has(category) ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
+    part:'snippet', type:'video', order:focused || minAge || focusedQueries.has(category) ? 'relevance' : 'viewCount', maxResults:'50', safeSearch:'strict',
     ...(Number.isFinite(maxAge) ? {publishedAfter:new Date(now-maxAge*hour).toISOString()} : {}),
     ...(minAge ? {publishedBefore:new Date(now-minAge*hour).toISOString()} : {}),
     q:query, fields:'nextPageToken,items(id/videoId)', ...(pageToken ? {pageToken} : {}),
@@ -374,34 +374,55 @@ function customQueries(category:string, rule?:InterestSources) {
   return queries.length ? queries : [label];
 }
 
+// A broad view-count search often exhausts its first pages on unrelated
+// Shorts. Try narrower searches inside the current band before going older.
+function searchPlan(category:string, rule?:InterestSources) {
+  if (category==='health') return {
+    extra:['nutrition health','fitness workout','sleep longevity','mental health'],
+    signal:/\b(?:health\w*|wellness|nutri\w*|diet\w*|protein|fitness|exercise\w*|workouts?|sleep\w*|longevity|weight loss|fat loss|metaboli\w*|muscle\w*|cardio|strength training|stress|anxiety|blood pressure|blood sugar|diabetes|cholesterol|heart disease|gut microbiome|meditation)\b/i
+  };
+  if (isCustom(category) && rule?.id===category && /^pro basketball$/i.test(labelOf(category))) {
+    const league = rule.keywords.find(k=>/^nba$/i.test(k));
+    if (league || rule.urls.some(url=>new URL(url).hostname==='nba.com')) return {
+      extra:['NBA','NBA highlights','NBA news','NBA basketball analysis'],
+      signal:/\b(?:nba\w*|wnba|basketball|hoops|lakers|celtics|chicago bulls|golden state warriors|lebron|steph curry|jokic|doncic|wembanyama)\b/i
+    };
+  }
+}
+
 // Search disjoint age bands, stopping as soon as ten distinct creators qualify.
-async function collect(queries:string[], key:string, category:string, now:number):Promise<Result> {
+async function collect(queries:string[], key:string, category:string, now:number, cacheKey:string, rule?:InterestSources):Promise<Result> {
   const picks:Candidate[] = [], pool:Candidate[] = [];
+  const plan=searchPlan(category,rule);
   let minAge = 0, complete = true;
   const rank = (a:Pick,b:Pick)=>b.likes-a.likes || byViews(a,b);
   for (const maxAge of windows) {
     const batch:Candidate[] = [];
-    for (const query of queries) {
-      let token:string|undefined;
-      // Try a second page of recent results before spending quota on an older window.
-      for (let page=0; page<2; page++) {
-        try {
-          const result = await search(query,key,category,now,minAge,maxAge,token);
-          batch.push(...result.rows);
-          if (!result.next || result.next===token) break;
-          const preview = [...picks];
-          addCreators(preview,batch,rank);
-          if (preview.length===10) break;
-          token = result.next;
-        } catch (error) {
-          if (!picks.length && !batch.length) throw error;
-          const current = cache.get(category);
-          if (current) current.until = Date.now()+5*60000;
-          complete = false;
-          break;
+    const enough=()=>{
+      const preview=[...picks];
+      addCreators(preview,batch,rank);
+      return preview.length===10;
+    };
+    const queue=queries.map(query=>({query,token:undefined as string|undefined}));
+    if (plan) {
+      // Bound the extra search quota to four recent probes and one per older band.
+      for (const query of plan.extra.slice(0,minAge ? 1 : 4)) queue.push({query,token:undefined});
+    }
+    for (const [index,{query,token}] of queue.entries()) {
+      if (index>=queries.length && enough()) break;
+      try {
+        const result=await search(query,key,category,now,minAge,maxAge,token,!!plan);
+        batch.push(...result.rows.filter(v=>!plan || plan.signal.test(v.title+' '+v.channel)));
+        if (!token && result.next && (!plan || index<queries.length)) {
+          queue.push({query,token:result.next});
         }
+      } catch (error) {
+        if (!picks.length && !batch.length) throw error;
+        const current = cache.get(cacheKey);
+        if (current) current.until = Date.now()+5*60000;
+        complete = false;
+        break;
       }
-      if (!complete) break;
     }
     const unique = [...new Map(batch.map(v=>[v.id,v])).values()];
     pool.push(...unique);
@@ -426,7 +447,7 @@ export async function youtubePicks(category:string, rule?:InterestSources):Promi
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
     const pending = (isCreatorTopic(cacheKey)
       ? creatorPicks(key,now,cacheKey)
-      : collect(queries.length ? queries : [focusedQueries.get(category) ?? topics.find(t=>t.id===category)!.label],key,cacheKey,now))
+      : collect(queries.length ? queries : [focusedQueries.get(category) ?? topics.find(t=>t.id===category)!.label],key,category,now,cacheKey,rule))
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;

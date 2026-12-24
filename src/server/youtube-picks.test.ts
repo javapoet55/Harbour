@@ -40,7 +40,7 @@ it('supports every topic and custom categories without sending a user ID',async(
   for(const t of topics.filter(t=>!['ai','tech'].includes(t.id))) expect((await youtubePicks(t.id)).status).toBe('ready');
   await youtubePicks('custom:Pro basketball');
   expect(fn.mock.calls.at(-1)?.[0].searchParams.get('q')).toBe('Pro basketball');
-  expect(fn.mock.calls).toHaveLength((topics.length-1)*5);
+  expect(fn.mock.calls).toHaveLength((topics.length-1)*5 + 8); // Additional health queries
   for (const [url] of fn.mock.calls) expect(url.searchParams.get('relevanceLanguage')).toBe('en');
   await expect(youtubePicks('bad')).rejects.toThrow();
 });
@@ -303,7 +303,11 @@ it('checks a second search page for missing creators before going older',async()
 });
 
 it('uses saved keywords and website sections and isolates same-name custom feeds',async()=>{
-  const fn=mock(Array.from({length:10},(_,i)=>row(i,2)));
+  const fn=mock(Array.from({length:10},(_,i)=>{
+    const v=row(i,2);
+    v.snippet.title='NBA basketball highlights';
+    return v;
+  }));
   const id='custom:Pro basketball';
   const rule={id,keywords:['Chicago Bulls','NBA'],urls:['https://espn.com/nba','https://nba.com']};
   await youtubePicks(id,rule);
@@ -334,4 +338,28 @@ it('recovers an unavailable uploads playlist using only that creator and recheck
   const result=await youtubePicks('ai');
   expect(result.selection?.complete).toBe(true);
   expect(result.videos.map(v=>v.id)).toContain(rows[0].id);
+});
+
+it.each(['health','custom:Pro basketball'])('finds ten recent channels before widening %s',async id=>{
+  const health=id==='health';
+  const rows=Array.from({length:13},(_,i)=>{
+    const v=row(i,i===10?1:24);
+    v.snippet.title=health?'Nutrition and healthy habits':'NBA highlights';
+    Object.assign(v.snippet,{channelId:'c'+(i===10?0:i)});
+    return v;
+  });
+  rows[11].snippet.defaultAudioLanguage='hi';
+  rows[12].snippet.title='Funny animal compilation';
+  const fn=mock(rows);
+  const send=fn.getMockImplementation()!;
+  fn.mockImplementation(async(url,options)=>{
+    if(!url.pathname.endsWith('/search')) return send(url,options);
+    const extra=url.searchParams.get('q')===(health?'nutrition health':'NBA');
+    return Response.json({items:(extra?rows.slice(1):[rows[0]]).map(v=>({id:{videoId:v.id}}))});
+  });
+  const result=await youtubePicks(id,{id,keywords:['NBA'],urls:['https://espn.com/nba']});
+  expect(result.selection).toMatchObject({channels:10,latest:10,complete:true});
+  expect(result.videos.map(v=>v.id).sort()).toEqual(rows.slice(1,11).map(v=>v.id));
+  expect(fn.mock.calls).toHaveLength(4);
+  for(const [u] of fn.mock.calls) expect(u.searchParams.has('publishedBefore')).toBe(false);
 });
