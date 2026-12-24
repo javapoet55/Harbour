@@ -55,8 +55,12 @@ import XCTest
         XCTAssertTrue(app.textViews["bug.description"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["bug.primary"].isEnabled)
         app.navigationBars["Report app issue"].buttons["Close"].tap()
-        open("Change password")
-        XCTAssertTrue(app.secureTextFields["Current password"].exists)
+        XCTAssertTrue(app.navigationBars["Report app issue"].waitForNonExistence(timeout: 6))
+        // The report is presented over the settings sheet. Wait for UIKit to restore hit testing.
+        let password = app.buttons["Change password"].firstMatch
+        XCTAssertTrue(password.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        password.tap()
+        XCTAssertTrue(app.secureTextFields["Current password"].waitForExistence(timeout: 5))
         open("change-password-forgot")
         XCTAssertTrue(app.navigationBars["Reset password"].waitForExistence(timeout: 5))
         open("Cancel")
