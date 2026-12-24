@@ -365,11 +365,11 @@ it.each(['health','custom:Pro basketball'])('finds ten recent channels before wi
   for(const [u] of fn.mock.calls) expect(u.searchParams.has('publishedBefore')).toBe(false);
 });
 
-it.each(['health','custom:Pro basketball'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
+it.each(['health','custom:Pro basketball','markets'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
   vi.stubEnv('YOUTUBE_API_KEY','test');
   const rows=Array.from({length:12},(_,i)=>{
     const v=row(i,i>=9?100:2);
-    v.snippet.title=id==='health'?'Nutrition tips':'NBA highlights';
+    v.snippet.title=id==='health'?'Nutrition tips':id==='markets'?'Stock market earnings':'NBA highlights';
     if(i===9) v.snippet.defaultAudioLanguage='hi';
     return v;
   });
