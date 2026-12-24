@@ -31,11 +31,13 @@ type Pick = {id:string; title:string; channel:string; publishedAt:string; views:
 type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]; selection?:{eligible:number;channels:number;latest:number;complete:boolean;keywords?:number;websites?:number}};
 const cache = new Map<string,{until:number; pending:Promise<Result>}>();
 
+class SearchLimit extends Error {}
 async function request(endpoint:string, params:Record<string,string>, key:string) {
   const url = new URL('https://www.googleapis.com/youtube/v3/' + endpoint);
   url.search = new URLSearchParams(params).toString();
   const res = await fetch(url, {headers:{'X-Goog-Api-Key':key}, redirect:'error',
     cache:'no-store', signal:AbortSignal.timeout(6000)});
+  if (endpoint==='search' && (res.status===403 || res.status===429)) throw new SearchLimit();
   if (!res.ok) throw Error('Video discovery unavailable');
   return z.object({items:z.array(z.unknown()).max(50),nextPageToken:z.string().optional()}).parse(await res.json());
 }
@@ -196,6 +198,36 @@ const newsChannels = [
   'UC83jt4dlz1Gjl58fzQrrKZg', // CNA Channel NewsAsia
   'UCQfwfsi5VrQ8yKZ-UWmAEFg', // France 24 English
 ];
+const basketballChannels = [
+  'UCWJ2lWNubArHWmf3FIHbfcQ', // NBA
+  'UCVSSpcmZD2PwPBqb8yKQKBA', // NBAonESPN
+  'UCFw3-5NBx1XJTaF0TPcK8iQ', // NBAonNBC
+  'UCelJn8OI283lFpgqRHoj7sg', // NBAonPrime
+  'UCgZgm6v8ENPzFTgzLjgipRQ', // NBATV
+  'UCB6qesFydFv5mMdQzKqC0cQ', // NBACanada
+  'UCZkd1SsoIdSY-8FEvvwRyEw', // LockedOnNBA
+  'UCvZi1jVVZ2yq0k5kkjzmuGw', // chicagobulls
+  'UCeYc_OjHs3QNxIjti2whKzg', // warriors
+  'UC8CSt-oVqy8pUAoKSApTxQw', // Lakers
+  'UCMfT9dr6xC_RIWoA9hI0meQ', // Celtics
+  'UCpXdQhy6kb5CTD8hKlmOL3w', // OKCThunder
+  'UC3HPbvB6f58X_7SMIp6OPYw', // ThinkingBasketball
+  'UCw8h_jH2gB20wcZTJiaQNCA', // HoopsTonight
+  'UCoDfZzwJNFJ2lVgF41tUX0A', // GoldenHoopsProduction
+  'UCJ3u2OkwClq8-dxDVDa2fBg', // HoopReports
+  'UC3L9XPe0_FGfRG-CMGtBvFg', // JxmyHighroller
+  'UCqQo7ewe87aYAe7ub5UqXMw', // Houseofhighlights
+  'UC9-OpMMVoNP5o10_Iyq7Ndw', // BleacherReport
+  'UCiWLfSweyRNmLpgEHekhoAg', // espn
+  'UCja8sZ2T4ylIqjggA1Zuukg', // CBSSports
+  'UCi9ACGG8NptsQhaMyezITEw', // YahooSports
+  'UCPAt6z5uX_c5Eo_cSNROzYw', // SportsIllustrated
+  'UCatlyoGLwmdnidMJZTJnSbg', // TheScore
+  'UCWre6ryuk_CnWwx4uZCKuAw', // SportingNews
+  'UCrKucnER_1PdAw7Fc-4-nrA', // SportsCenter
+  'UCCl9GMgbh3IbMwyMcU3YLjA', // TheAthletic
+  'UCqZQlzSHbVJrwrn5XvzrzcA', // NBCSports
+];
 const creatorGroups = {news:newsChannels, ai:aiCreators, money:moneyCreators, entertainment:entertainmentCreators};
 function isCreatorTopic(id:string):id is keyof typeof creatorGroups {
   return Object.hasOwn(creatorGroups,id);
@@ -240,8 +272,9 @@ function ready(selected:Candidate[], pool:Candidate[], complete:boolean):Result 
 }
 
 // Use actual uploads rather than matching channel names in free-text search.
-async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups):Promise<Result> {
-  const creators = creatorGroups[topic];
+async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups|'basketball',
+  pool:Candidate[]=[], signal?:RegExp):Promise<Result> {
+  const creators = topic==='basketball' ? basketballChannels : creatorGroups[topic];
   const owners = new Map<string,string>();
   const published = new Map<string,number>();
   let failed = false;
@@ -262,8 +295,8 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
 
     }
   }
-  const pageLimit = topic==='news' ? 12 : 4;
-  const selected:Candidate[] = [], pool:Candidate[] = [];
+  const pageLimit = topic==='news' ? 12 : topic==='basketball' ? 1 : 4;
+  const selected:Candidate[] = [];
   for (const maxAge of windows) {
     const cutoff = now-maxAge*hour;
     for (let i=0; i<feeds.length; i+=8) {
@@ -324,7 +357,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     const batch:Candidate[] = [];
     let detailsFailed = false;
     // High-volume news channels need several statistics batches per window.
-    const concurrency = topic==='news' ? 6 : 1;
+    const concurrency = topic==='news' || topic==='basketball' ? 6 : 1;
     for (let i=0; i<ids.length && !detailsFailed; i+=50*concurrency) {
       const requests:Promise<Candidate[]>[] = [];
       for (let j=i; j<Math.min(ids.length,i+50*concurrency); j+=50) {
@@ -333,7 +366,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
         requests.push(details(new Set(chunk),key,topic,now,0,maxAge,owners));
       }
       for (const result of await Promise.allSettled(requests)) {
-        if (result.status==='fulfilled') batch.push(...result.value);
+        if (result.status==='fulfilled') batch.push(...result.value.filter(v=>!signal || signal.test(v.title+' '+v.channel)));
         else detailsFailed = failed = true;
       }
     }
@@ -384,7 +417,7 @@ function searchPlan(category:string, rule?:InterestSources) {
   if (isCustom(category) && rule?.id===category && /^pro basketball$/i.test(labelOf(category))) {
     const league = rule.keywords.find(k=>/^nba$/i.test(k));
     if (league || rule.urls.some(url=>new URL(url).hostname==='nba.com')) return {
-      extra:['NBA','NBA highlights','NBA news','NBA basketball analysis'],
+      extra:['NBA','NBA highlights'],
       signal:/\b(?:nba\w*|wnba|basketball|hoops|lakers|celtics|chicago bulls|golden state warriors|lebron|steph curry|jokic|doncic|wembanyama)\b/i
     };
   }
@@ -394,10 +427,18 @@ function searchPlan(category:string, rule?:InterestSources) {
 async function collect(queries:string[], key:string, category:string, now:number, cacheKey:string, rule?:InterestSources):Promise<Result> {
   const picks:Candidate[] = [], pool:Candidate[] = [];
   const plan=searchPlan(category,rule);
+  const uploads:Candidate[]=[];
+  let searched=false;
+  let blocked=false;
+  let searchFailed=false;
+  let uploadsComplete=false;
   let minAge = 0, complete = true;
   const rank = (a:Pick,b:Pick)=>b.likes-a.likes || byViews(a,b);
   for (const maxAge of windows) {
-    const batch:Candidate[] = [];
+    const batch=uploads.filter(v=>{
+      const age=now-Date.parse(v.publishedAt);
+      return age>=minAge*hour && age<=maxAge*hour;
+    });
     const enough=()=>{
       const preview=[...picks];
       addCreators(preview,batch,rank);
@@ -409,14 +450,21 @@ async function collect(queries:string[], key:string, category:string, now:number
       for (const query of plan.extra.slice(0,minAge ? 1 : 4)) queue.push({query,token:undefined});
     }
     for (const [index,{query,token}] of queue.entries()) {
-      if (index>=queries.length && enough()) break;
+      if (blocked || ((minAge || index>=queries.length) && enough())) break;
       try {
         const result=await search(query,key,category,now,minAge,maxAge,token,!!plan);
+        searched=true;
         batch.push(...result.rows.filter(v=>!plan || plan.signal.test(v.title+' '+v.channel)));
         if (!token && result.next && (!plan || index<queries.length)) {
           queue.push({query,token:result.next});
         }
       } catch (error) {
+        if (plan) {
+          // Keep other searches and older bands available after an isolated error.
+          searchFailed=true;
+          if (error instanceof SearchLimit) blocked=true;
+          continue;
+        }
         if (!picks.length && !batch.length) throw error;
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;
@@ -424,13 +472,28 @@ async function collect(queries:string[], key:string, category:string, now:number
         break;
       }
     }
+    if (!minAge && plan && isCustom(category) && !enough()) {
+      // Search can run out of quota separately from uploads. Reuse the
+      // channel ownership and language checks, and retain the age bands.
+      try {
+        const result=await creatorPicks(key,now,'basketball',uploads,plan.signal);
+        uploadsComplete=result.selection?.complete===true;
+        if (uploadsComplete) searched=true;
+      } catch { /* Continue with the search results. */ }
+      batch.push(...uploads.filter(v=>now-Date.parse(v.publishedAt)<=maxAge*hour));
+    }
     const unique = [...new Map(batch.map(v=>[v.id,v])).values()];
     pool.push(...unique);
     addCreators(picks,unique,rank);
     if (picks.length===10 || !complete) break;
     minAge = maxAge;
   }
-  return ready(picks,pool,complete);
+  if (!searched && !picks.length) throw Error('No successful video lookup');
+  if (plan && picks.length<10) {
+    const entry=cache.get(cacheKey);
+    if (entry) entry.until=Date.now()+5*60000;
+  }
+  return ready(picks,pool,complete && searched && (!searchFailed || (uploadsComplete && picks.length===10)));
 }
 
 export async function youtubePicks(category:string, rule?:InterestSources):Promise<Result> {

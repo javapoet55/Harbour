@@ -363,3 +363,32 @@ it.each(['health','custom:Pro basketball'])('finds ten recent channels before wi
   expect(fn.mock.calls).toHaveLength(4);
   for(const [u] of fn.mock.calls) expect(u.searchParams.has('publishedBefore')).toBe(false);
 });
+
+it('keeps unique NBA uploads in age order when search is rate limited',async()=>{
+  const id='custom:Pro basketball';
+  vi.stubEnv('YOUTUBE_API_KEY','test');
+  const rows=Array.from({length:12},(_,i)=>{
+    const v=row(i,i>=9?100:2);
+    v.snippet.title='NBA highlights';
+    if(i===9) v.snippet.defaultAudioLanguage='hi';
+    return v;
+  });
+  let hosts:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:URL)=>{
+    const p=url.searchParams;
+    if(url.pathname.endsWith('/search')) return new Response(null,{status:429});
+    if(url.pathname.endsWith('/channels')){
+      hosts=p.get('id')!.split(',');
+      return Response.json({items:hosts.map(id=>({id,contentDetails:{relatedPlaylists:{uploads:id}}}))});
+    }
+    if(url.pathname.endsWith('/playlistItems')){
+      const v=rows[hosts.indexOf(p.get('playlistId')!)];
+      return Response.json({items:v?[{contentDetails:{videoId:v.id,videoPublishedAt:v.snippet.publishedAt}}]:[]});
+    }
+    return Response.json({items:rows.map((v,i)=>({...v,snippet:{...v.snippet,channelId:hosts[i]}}))});
+  }));
+  const result=await youtubePicks(id,{id,keywords:['NBA'],urls:[]});
+  expect(result.selection).toMatchObject({channels:10,latest:10});
+  expect(result.videos.slice(0,9).every(v=>rows.slice(0,9).some(r=>r.id===v.id))).toBe(true);
+  expect(result.videos[9].id).not.toBe(rows[9].id);
+});
