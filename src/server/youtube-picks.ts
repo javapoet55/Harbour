@@ -35,8 +35,13 @@ class SearchLimit extends Error {}
 async function request(endpoint:string, params:Record<string,string>, key:string) {
   const url = new URL('https://www.googleapis.com/youtube/v3/' + endpoint);
   url.search = new URLSearchParams(params).toString();
-  const res = await fetch(url, {headers:{'X-Goog-Api-Key':key}, redirect:'error',
+  const send = () => fetch(url, {headers:{'X-Goog-Api-Key':key}, redirect:'error',
     cache:'no-store', signal:AbortSignal.timeout(6000)});
+  let res = await send().catch(error=>{
+    if (endpoint==='playlistItems' && error?.name==='TimeoutError') return send();
+    throw error;
+  });
+  if (endpoint==='playlistItems' && res.status>=500) res=await send();
   if (endpoint==='search' && (res.status===403 || res.status===429)) throw new SearchLimit();
   if (!res.ok) throw Error('Video discovery unavailable');
   return z.object({items:z.array(z.unknown()).max(50),nextPageToken:z.string().optional()}).parse(await res.json());
@@ -203,7 +208,6 @@ const basketballChannels = [
   'UCVSSpcmZD2PwPBqb8yKQKBA', // NBAonESPN
   'UCFw3-5NBx1XJTaF0TPcK8iQ', // NBAonNBC
   'UCelJn8OI283lFpgqRHoj7sg', // NBAonPrime
-  'UCgZgm6v8ENPzFTgzLjgipRQ', // NBATV
   'UCB6qesFydFv5mMdQzKqC0cQ', // NBACanada
   'UCZkd1SsoIdSY-8FEvvwRyEw', // LockedOnNBA
   'UCvZi1jVVZ2yq0k5kkjzmuGw', // chicagobulls
@@ -227,6 +231,53 @@ const basketballChannels = [
   'UCrKucnER_1PdAw7Fc-4-nrA', // SportsCenter
   'UCCl9GMgbh3IbMwyMcU3YLjA', // TheAthletic
   'UCqZQlzSHbVJrwrn5XvzrzcA', // NBCSports
+];
+const wellnessChannels = [
+  'UCHCZnC9akNA9pBP7aJGNKdg', // Doctorly
+  'UCfQgsKhHjSyRLOp9mnffqVg', // RenaissancePeriodization
+  'UCnxmUrGMtpQT844Yd_l7Zyg', // DrDrayzday
+  'UC0QHWhjbe5fGJEPz3sVb6nw', // DoctorMike
+  'UC2D2CMWXMOVWx7giW1n3LIg', // HubermanLab
+  'UC8fQzKHIhSoZeSq3bwQx4mw', // MayoClinic
+  'UCddn8dUxYdgJz3Qr5mjADtA', // NutritionFactsOrg
+  'UCxyiSz4m161Z6frOsFxJpgw', // ClevelandClinic
+  'UC8kGsMa0LygSX9nkBcBH1Sg', // PeterAttiaMD
+  'UC07-dOwgza1IguKA86jqxNA', // WHO
+  'UCATNzbTbfeoMhNonZGZmrhA', // JohnsHopkinsMedicine
+  'UCzaH06jOrwGOgzbXwS_ga_w', // WebMD
+  'UC3JhfsgFPLSLNEROQCdj-GQ', // Headspace
+  'UCFKE7WVJfvaHW5q283SxchA', // YogaWithAdriene
+  'UCkJEpR7JmS36tajD34Gp4VA', // Psych2go
+  'UCL2QpphEeZFYwk6-WXD6hpA', // DrTraceyMarks
+  'UCpuqYFKLkcEryEieomiAv3Q', // TherapyinaNutshell
+  'UCERm5yFZ1SptUEU4wZ2vJvw', // JeremyEthier
+  'UCeJFgNahi--FKs0oJyeRDEw', // HybridCalisthenics
+  'UCyPYQTT20IgzVw92LDvtClw', // SquatUniversity
+  'UC68TLK0mAEzUyHx5x5k-S1Q', // JeffNippard
+  'UCiP6wD_tYlYLYh3agzbByWQ', // FitnessBlender
+  'UCe0TLA0EsQbE-MjuHXevj2A', // ATHLEANX
+  'UCov2EYNc8kokXIhqSTRGDyA', // DrKaranRajan
+  'UC9HQXWbt14wTdr_Tzc8ZE0A', // DoctorYoun
+  'UCWF8SqJVNlx-ctXbLswcTcA', // FoundMyFitness
+  'UCS-gN7Jui5cJIAMOF7yoqPw', // ThomasDeLauer
+  'UCmTe0LsfEbpkDpgrxKAWbRA', // BobandBrad
+  'UCosmc75v-B2Dk7GWyEyFFMw', // NutritionMadeSimple
+  'UCgRBRE1DUP2w7HTH9j_L4OQ', // MedlifeCrisis
+  'UCMSsLqxqvZsNXi0Z-VjN89A', // DoctorMikeHansen
+  'UCdZmX-f3TDaRhnhM4KLM4SQ', // DoctorER
+  'UCoaI5is-bILT3XVctKl5hpA', // TheBentist
+  'UC2A6IJQ6AZaK_f_r24his6g', // DrSermedMezher
+  'UCZUUZFex6AaIU4QTopFudYA', // growwithjo
+  'UCpQ34afVgk8cRQBjSJ1xuJQ', // MadFit
+  'UCiPW7OlzTfQjR_vLlkYPZCg', // DrCellini
+  'UC-_aWEhUBpH86D1VR0OhVrw', // MedicalCentric
+  'UCG-iSMVtWbbwDDXgXXypARQ', // MedCram
+  'UCPyMN8DzkFl2__xnTEiGZ1w', // RegisteredNurseRN
+  'UCtK6jT1J2qSkjrJN5dqTNRA', // DoctorHoeflinger
+  'UC6QYFutt9cluQ3uSM963_KQ', // NinjaNerdOfficial
+  'UCl8TEoIOnMq_5ntJOYMq-Zg', // DrJulie
+  'UCkq9D1zjzszGX8Q-kI_hFCA', // DrAlexGeorge
+  'UCREeA-1pswf4RTeYIKdAoBg', // DrWilliamLi
 ];
 const creatorGroups = {news:newsChannels, ai:aiCreators, money:moneyCreators, entertainment:entertainmentCreators};
 function isCreatorTopic(id:string):id is keyof typeof creatorGroups {
@@ -272,9 +323,9 @@ function ready(selected:Candidate[], pool:Candidate[], complete:boolean):Result 
 }
 
 // Use actual uploads rather than matching channel names in free-text search.
-async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups|'basketball',
+async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups|'basketball'|'wellness',
   pool:Candidate[]=[], signal?:RegExp):Promise<Result> {
-  const creators = topic==='basketball' ? basketballChannels : creatorGroups[topic];
+  const creators = topic==='basketball' ? basketballChannels : topic==='wellness' ? wellnessChannels : creatorGroups[topic];
   const owners = new Map<string,string>();
   const published = new Map<string,number>();
   let failed = false;
@@ -290,12 +341,13 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
       const source = channel.safeParse(row);
       if (source.success) playlists.set(source.data.id,source.data.contentDetails.relatedPlaylists.uploads);
     }
+    if (signal && !playlists.size) throw Error('No topic playlists available');
     for (const feed of feeds) {
       feed.playlistId = playlists.get(feed.id) ?? '';
 
     }
   }
-  const pageLimit = topic==='news' ? 12 : topic==='basketball' ? 1 : 4;
+  const pageLimit = topic==='news' ? 12 : signal ? 1 : 4;
   const selected:Candidate[] = [];
   for (const maxAge of windows) {
     const cutoff = now-maxAge*hour;
@@ -357,7 +409,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     const batch:Candidate[] = [];
     let detailsFailed = false;
     // High-volume news channels need several statistics batches per window.
-    const concurrency = topic==='news' || topic==='basketball' ? 6 : 1;
+    const concurrency = topic==='news' || signal ? 6 : 1;
     for (let i=0; i<ids.length && !detailsFailed; i+=50*concurrency) {
       const requests:Promise<Candidate[]>[] = [];
       for (let j=i; j<Math.min(ids.length,i+50*concurrency); j+=50) {
@@ -412,7 +464,7 @@ function customQueries(category:string, rule?:InterestSources) {
 function searchPlan(category:string, rule?:InterestSources) {
   if (category==='health') return {
     extra:['nutrition health','fitness workout','sleep longevity','mental health'],
-    signal:/\b(?:health\w*|wellness|nutri\w*|diet\w*|protein|fitness|exercise\w*|workouts?|sleep\w*|longevity|weight loss|fat loss|metaboli\w*|muscle\w*|cardio|strength training|stress|anxiety|blood pressure|blood sugar|diabetes|cholesterol|heart disease|gut microbiome|meditation)\b/i
+    signal:/\b(?:health\w*|wellness|wellbeing|doctor\w*|dr|medicine|medical|hospital|clinic|yoga|anatomy|calisthenics|therapy|skincare|mental health|hydration|running|mobility|lifting|nutri\w*|diet\w*|protein|fitness|exercise\w*|workouts?|sleep\w*|longevity|weight loss|fat loss|metaboli\w*|muscle\w*|cardio|strength training|stress|anxiety|blood pressure|blood sugar|diabetes|cholesterol|heart disease|gut microbiome|meditation)\b/i
   };
   if (isCustom(category) && rule?.id===category && /^pro basketball$/i.test(labelOf(category))) {
     const league = rule.keywords.find(k=>/^nba$/i.test(k));
@@ -472,11 +524,11 @@ async function collect(queries:string[], key:string, category:string, now:number
         break;
       }
     }
-    if (!minAge && plan && isCustom(category) && !enough()) {
+    if (!minAge && plan && !enough()) {
       // Search can run out of quota separately from uploads. Reuse the
       // channel ownership and language checks, and retain the age bands.
       try {
-        const result=await creatorPicks(key,now,'basketball',uploads,plan.signal);
+        const result=await creatorPicks(key,now,category==='health'?'wellness':'basketball',uploads,plan.signal);
         uploadsComplete=result.selection?.complete===true;
         if (uploadsComplete) searched=true;
       } catch { /* Continue with the search results. */ }

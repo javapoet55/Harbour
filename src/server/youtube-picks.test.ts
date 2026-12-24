@@ -40,8 +40,9 @@ it('supports every topic and custom categories without sending a user ID',async(
   for(const t of topics.filter(t=>!['ai','tech'].includes(t.id))) expect((await youtubePicks(t.id)).status).toBe('ready');
   await youtubePicks('custom:Pro basketball');
   expect(fn.mock.calls.at(-1)?.[0].searchParams.get('q')).toBe('Pro basketball');
-  expect(fn.mock.calls).toHaveLength((topics.length-1)*5 + 8); // Additional health queries
-  for (const [url] of fn.mock.calls) expect(url.searchParams.get('relevanceLanguage')).toBe('en');
+  const searches=fn.mock.calls.filter(([url])=>url.pathname.endsWith('/search'));
+  expect(searches).toHaveLength((topics.length-1)*5 + 8); // Additional health queries
+  for (const [url] of searches) expect(url.searchParams.get('relevanceLanguage')).toBe('en');
   await expect(youtubePicks('bad')).rejects.toThrow();
 });
 it('distinguishes configuration and upstream failures from empty results',async()=>{
@@ -364,12 +365,11 @@ it.each(['health','custom:Pro basketball'])('finds ten recent channels before wi
   for(const [u] of fn.mock.calls) expect(u.searchParams.has('publishedBefore')).toBe(false);
 });
 
-it('keeps unique NBA uploads in age order when search is rate limited',async()=>{
-  const id='custom:Pro basketball';
+it.each(['health','custom:Pro basketball'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
   vi.stubEnv('YOUTUBE_API_KEY','test');
   const rows=Array.from({length:12},(_,i)=>{
     const v=row(i,i>=9?100:2);
-    v.snippet.title='NBA highlights';
+    v.snippet.title=id==='health'?'Nutrition tips':'NBA highlights';
     if(i===9) v.snippet.defaultAudioLanguage='hi';
     return v;
   });
