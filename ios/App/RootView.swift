@@ -208,6 +208,8 @@ private struct NexdoTabShell: View {
     @State private var listen: ListenStore?
     @State private var showingAsk = false
     @State private var askPrompt = ""
+    @State private var briefingDestination: NexdoTab?
+    @State private var briefingNavigationID = UUID()
     @State private var showingPomodoro = false
     @State private var showingWellness = false
     @State private var wellnessChoice: NexdoTab?
@@ -223,9 +225,9 @@ private struct NexdoTabShell: View {
                 switch selection {
                 case .today:
                     TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
-                case .tasks: TasksView()
+                case .tasks: TasksView(briefingToday: briefingDestination == .tasks)
                 case .askAI: TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
-                case .calendar: CalendarView()
+                case .calendar: CalendarView(briefingAppointmentsOnly: briefingDestination == .calendar)
                 case .listen:
                     if let listen, listen.owner == model.profile?.id {
                         ListenView(store: listen)
@@ -233,6 +235,7 @@ private struct NexdoTabShell: View {
                 }
             }
             .id(selection)
+            .id(briefingNavigationID)
             .bugReportScreen(selection.rawValue)
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
         }
@@ -240,7 +243,7 @@ private struct NexdoTabShell: View {
         .clipped()
         .blur(radius: showingAsk ? 2 : 0)
         .fullScreenCover(isPresented: $showingAsk, onDismiss: { openPomodoroNotification() }) {
-            AskNexdoView(initialPrompt: askPrompt).bugReportScreen("askAI")
+            AskNexdoView(initialPrompt: askPrompt, openBriefModule: openBriefModule).bugReportScreen("askAI")
                 .presentationDetents([.fraction(0.84)])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -257,6 +260,7 @@ private struct NexdoTabShell: View {
                 FocusSessionStrip()
                 NexdoTabBar(activeTab: activeTab, onSelect: { tab in
                     if tab == .askAI { showingAsk = true; return }
+                    if tab != selection { briefingDestination = nil }
                     if tab == .tasks && selection != .tasks { model.taskQuery.date = .today }
                     selection = tab
                 }, onWellness: { showingWellness = true })
@@ -276,6 +280,9 @@ private struct NexdoTabShell: View {
             if !allowed { listen?.player.withdrawArticlePermission() }
         }
         .onDisappear { listen?.end() }
+        .onChange(of: selection) { _, tab in
+            if briefingDestination != tab { briefingDestination = nil }
+        }
         .onAppear { openPomodoroNotification() }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {
@@ -295,6 +302,18 @@ private struct NexdoTabShell: View {
             }
         }
     }
+    private func openBriefModule(_ tab: NexdoTab) {
+        guard tab == .tasks || tab == .calendar else { return }
+        if tab == .tasks {
+            // Clears any old search, status and priority filters.
+            model.taskQuery.revealCreatedTask(timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
+        }
+        briefingDestination = tab
+        briefingNavigationID = UUID()
+        selection = tab
+        showingAsk = false
+    }
+
     private func openPomodoroNotification() {
         guard let pending = pomodoroRoute.owner, let owner = model.profile?.id else { return }
         guard pending == TaskActionCoordinator.ownerKey(owner) else { pomodoroRoute.owner = nil; return }
@@ -1859,6 +1878,8 @@ struct TodayBackdrop: View {
 }
 
 struct TasksView: View {
+    let briefingToday: Bool
+    init(briefingToday: Bool = false) { self.briefingToday = briefingToday }
     @EnvironmentObject var model: AppModel
     @EnvironmentObject private var moments: ImportantMomentsStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1895,7 +1916,8 @@ struct TasksView: View {
         let displayedTasks = model.tasks.map { task in
             completingTask?.id == task.id ? completingTask! : task
         }
-        let snapshot = model.taskQuery.snapshot(displayedTasks + (momentTasksKey == momentsKey ? momentTasks : []), timeZone: zone)
+        let includeMoments = (!briefingToday || model.taskQuery.date != .today) && momentTasksKey == momentsKey
+        let snapshot = model.taskQuery.snapshot(displayedTasks + (includeMoments ? momentTasks : []), timeZone: zone, includeTodayCommitments: briefingToday)
         NavigationStack {
             ZStack {
                 // Light: the original lilac-to-pink wash. Dark: the same tints over the system background, so

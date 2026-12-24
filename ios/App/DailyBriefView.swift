@@ -27,6 +27,8 @@ struct DailyBriefView: View {
     let voice: () -> Void
     let stopVoiceReply: () -> Void
     let voiceReplyError: String?
+    var openBriefModule: ((NexdoTab) -> Void)? = nil
+    @State private var pendingModule: NexdoTab?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedSection: SectionRoute?
     /// Keyed by the section's title, not its position: completing the last task a section names removes it from
@@ -106,11 +108,18 @@ struct DailyBriefView: View {
                 if ProcessInfo.processInfo.arguments.contains("-open-brief-detail"), !visibleSections.isEmpty { selectedSection = SectionRoute(id: visibleSections[0].title) }
                 #endif
             }
-            .fullScreenCover(item: $selectedSection) { route in
+            .fullScreenCover(item: $selectedSection, onDismiss: {
+                guard let destination = pendingModule else { return }
+                pendingModule = nil
+                openBriefModule?(destination)
+            }) { route in
                 // A section that has emptied keeps its page: the title, "Nothing to report here today." and Back.
                 let items = visibleSections.first { $0.title == route.id }?.items ?? []
                 BriefSectionDetailView(title: style(route.id).0, items: items, ask: ask,
-                    stopVoiceReply: stopVoiceReply)
+                    stopVoiceReply: stopVoiceReply, openModule: openBriefModule == nil ? nil : { destination in
+                        pendingModule = destination
+                        selectedSection = nil
+                    })
             }
     }
 

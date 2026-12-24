@@ -83,13 +83,15 @@ struct AskNexdoView: View {
     private let startWithVoice: Bool
     private let textPage: Bool
     private let shoppingContext:ShoppingRecommendationContext?
+    private let openBriefModule: ((NexdoTab) -> Void)?
     @FocusState private var composerFocused: Bool
 
-    init(initialPrompt: String = "", startWithVoice: Bool = false, textPage: Bool = false, shoppingContext:ShoppingRecommendationContext? = nil) {
+    init(initialPrompt: String = "", startWithVoice: Bool = false, textPage: Bool = false, shoppingContext:ShoppingRecommendationContext? = nil, openBriefModule: ((NexdoTab) -> Void)? = nil) {
         _prompt = State(initialValue: initialPrompt)
         self.startWithVoice = startWithVoice
         self.textPage = textPage
         self.shoppingContext=shoppingContext
+        self.openBriefModule = openBriefModule
     }
 
     private let policyRefusal = "I can’t help with political, violent, sexual, or general-knowledge questions. I can help with your tasks, calendar, and scheduling questions instead."
@@ -235,7 +237,7 @@ struct AskNexdoView: View {
                                 model.lastAssistantPrompt = nil
                             },
                             ask: { request($0) }, voice: { openVoice() },
-                            stopVoiceReply: stopSpeech, voiceReplyError: voiceError ?? playback.error)
+                            stopVoiceReply: stopSpeech, voiceReplyError: voiceError ?? playback.error, openBriefModule: openBriefModule)
                     } else {
                         if let query = model.lastAssistantPrompt {
                             Label {

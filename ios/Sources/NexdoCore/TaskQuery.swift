@@ -109,7 +109,7 @@ public struct TaskQuery {
     }
 
     /// Parse each date once and sort only the selected list, never the badge counts.
-    public func snapshot(_ tasks: [NexdoTask], timeZone: String, now: Date = Date(), calendar supplied: Calendar = Calendar(identifier: .gregorian)) -> TaskListSnapshot {
+    public func snapshot(_ tasks: [NexdoTask], timeZone: String, now: Date = Date(), calendar supplied: Calendar = Calendar(identifier: .gregorian), includeTodayCommitments: Bool = false) -> TaskListSnapshot {
         var calendar = supplied
         calendar.timeZone = TimeZone(identifier: timeZone) ?? .current
         calendar.firstWeekday = 2
@@ -133,12 +133,25 @@ public struct TaskQuery {
                   term.isEmpty || task.title.localizedStandardContains(term) || (task.notes?.localizedStandardContains(term) ?? false) else { continue }
             let scheduled = (task.startAt ?? task.dueAt).flatMap { fractional.date(from: $0) ?? standard.date(from: $0) } ?? .distantFuture
             for (filter, interval) in intervals {
-                let inHistory = scheduled >= interval.start && scheduled < interval.end
+                var placement = scheduled
+                // Today's briefing counts tasks due today or scheduled work overlapping today.
+                // Only the briefing entry point opts into that definition.
+                if includeTodayCommitments && filter == .today && !task.isDone {
+                    let start = task.startAt.flatMap { fractional.date(from: $0) ?? standard.date(from: $0) }
+                    let due = task.dueAt.flatMap { fractional.date(from: $0) ?? standard.date(from: $0) }
+                    if let start, start < interval.end,
+                       start.addingTimeInterval(Double(max(1, task.durationMin == 0 ? 30 : task.durationMin)) * 60) > interval.start {
+                        placement = max(start, interval.start)
+                    } else if let due, due >= interval.start && due < interval.end {
+                        placement = due
+                    }
+                }
+                let inHistory = placement >= interval.start && placement < interval.end
                 let upcomingOpen = filter == .all && historyRange != .thisMonth && !task.isDone && scheduled >= tomorrow
                 let allDateSearch = filter == .all && (historyRange == .allTime || !term.isEmpty)
                 guard inHistory || upcomingOpen || allDateSearch else { continue }
                 counts[filter, default: 0] += 1
-                if filter == date { selected.append((task, scheduled)) }
+                if filter == date { selected.append((task, placement)) }
             }
         }
         selected.sort { lhs, rhs in
