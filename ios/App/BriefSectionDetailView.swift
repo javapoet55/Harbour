@@ -9,6 +9,7 @@ struct BriefSectionDetailView: View {
     let items: [String]
     let ask: (String) -> Void
     let stopVoiceReply: () -> Void
+    var openModule: ((NexdoTab) -> Void)? = nil
     @StateObject private var speech = BriefSectionSpeech()
     @State private var taskSection: TaskDetailsView.InitialSection?
     @State private var selectedTask: NexdoTask?
@@ -66,7 +67,9 @@ struct BriefSectionDetailView: View {
                         .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white, lineWidth: 1.5))
                     if let message = speech.error { ReadAloudError(message: message) }
                     ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                        if let task = task(for: item) { taskCard(task, context: item, index: index) }
+                        if let openModule, let counts = BriefContent.todayCommitmentCounts(title: title, item: item) {
+                            commitmentCard(appointments: counts.appointments, tasks: counts.tasks, openModule: openModule)
+                        } else if let task = task(for: item) { taskCard(task, context: item, index: index) }
                         else { insightCard(item, index: index) }
                     }
                     if items.isEmpty { Text("Nothing to report here today.").foregroundStyle(secondary).padding() }
@@ -161,6 +164,47 @@ struct BriefSectionDetailView: View {
                 .foregroundStyle(color).background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
         }.disabled(model.busy)
     }
+    private func commitmentCard(appointments: Int, tasks: Int, openModule: @escaping (NexdoTab) -> Void) -> some View {
+        VStack(spacing: 0) {
+            commitmentRow("\(appointments) calendar appointment\(appointments == 1 ? "" : "s")",
+                          icon: "calendar", color: .blue, tab: .calendar, openModule: openModule)
+            Divider().padding(.leading, 58)
+            commitmentRow("\(tasks) open task\(tasks == 1 ? "" : "s")",
+                          icon: "checkmark.circle", color: .purple, tab: .tasks, openModule: openModule)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .indigo.opacity(0.10), radius: 10, x: 0, y: 5)
+    }
+
+    private func commitmentRow(_ label: String, icon: String, color: Color, tab: NexdoTab,
+                               openModule: @escaping (NexdoTab) -> Void) -> some View {
+        Button {
+            speech.stop()
+            stopVoiceReply()
+            openModule(tab)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title2.weight(.semibold))
+                    .foregroundStyle(color).frame(width: 44, height: 44)
+                    .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                Text(label).font(.headline).foregroundStyle(Color.nexdoInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.nexdoSecondary).accessibilityHidden(true)
+            }
+            .padding(.vertical, 6).frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityHint(tab == .calendar ? "Open today's calendar appointments" : "Open today's open tasks")
+        .accessibilityIdentifier(tab == .calendar ? "brief-today-calendar" : "brief-today-tasks")
+    }
+
     private func insightCard(_ item: String, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {

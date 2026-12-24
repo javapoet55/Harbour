@@ -3,7 +3,7 @@ import EventKit
 
 struct CalendarView: View {
     private enum Mode: String, CaseIterable { case schedule = "Schedule", week = "Week", month = "Month" }
-    private enum Range: String, CaseIterable { case three = "Next 3 days", seven = "Next 7 days", week = "This week" }
+    private enum Range: String, CaseIterable { case today = "Today", three = "Next 3 days", seven = "Next 7 days", week = "This week" }
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var moments: ImportantMomentsStore
     @Environment(\.colorScheme) private var colorScheme
@@ -68,6 +68,11 @@ struct CalendarView: View {
     @FocusState private var searchFocused: Bool
     private var hasSearch: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    init(briefingAppointmentsOnly: Bool = false) {
+        _range = State(initialValue: briefingAppointmentsOnly ? .today : .three)
+        _showTasks = State(initialValue: !briefingAppointmentsOnly)
+    }
+
     private var zone: String { model.profile?.timeZone ?? model.agenda?.timeZone ?? TimeZone.current.identifier }
     private var dates: CalendarDates { CalendarDates(timeZone: zone) }
     private var visibleDays: [Date] {
@@ -76,7 +81,7 @@ struct CalendarView: View {
         case .month: return dates.month(selected)
         case .schedule:
             if range == .week { return dates.week(selected) }
-            return (0..<(range == .three ? 3 : 7)).map { dates.addingDays($0, to: dates.calendar.startOfDay(for: selected)) }
+            return (0..<(range == .today ? 1 : range == .three ? 3 : 7)).map { dates.addingDays($0, to: dates.calendar.startOfDay(for: selected)) }
         }
     }
     private var requestID: String { "\(model.profile?.id ?? ""):\(zone):\(dates.key(visibleDays[0])):\(visibleDays.count)" }
