@@ -139,8 +139,8 @@ ${body ? `<tr><td style="padding-top:24px;">${body}</td></tr>` : ''}
 </td></tr>
 <tr><td style="padding:24px 32px 0;">
 ${paragraph(input.footerNote, `${footerText}margin-bottom:8px;`)}${input.ignoreNote ? paragraph(input.ignoreNote, `${footerText}margin-bottom:8px;`) : ''}
-<p style="margin:16px 0 4px;font-family:${fontStack};font-size:14px;line-height:20px;font-weight:700;color:${colors.heading};">Nexdo</p>
-${input.productFooter ? `<p style="${footerText}">${escapeHtml(input.productFooter.mailingAddress)} · <a href="${escapeHtml(input.productFooter.unsubscribeUrl)}" style="color:${colors.primary};text-decoration:underline;">Unsubscribe from product emails</a></p>` : ''}
+<p style="margin:16px 0 4px;font-family:${fontStack};font-size:14px;line-height:20px;font-weight:700;color:${colors.heading};">Nexdo</p>${input.productFooter ? `
+<p style="${footerText}">${escapeHtml(input.productFooter.mailingAddress)} · <a href="${escapeHtml(input.productFooter.unsubscribeUrl)}" style="color:${colors.primary};text-decoration:underline;">Unsubscribe from product emails</a></p>` : ''}
 ${support ? `<p style="margin:0;${footerText}">Questions? <a href="mailto:${escapeHtml(support)}" style="color:${colors.primary};text-decoration:underline;">${escapeHtml(support)}</a></p>` : ''}
 </td></tr>
 </table>
