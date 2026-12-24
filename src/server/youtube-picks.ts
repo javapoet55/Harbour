@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { topics } from '@/lib/listen-discovery';
+import { topics, type InterestSources } from '@/lib/listen-discovery';
 import { isCustom, labelOf, validInterest } from '@/lib/custom-interests';
 import { blockedInput } from '@/lib/prompt-policy';
 
@@ -28,7 +28,7 @@ const video = z.object({
 });
 type Candidate = Pick & {channelId?:string};
 type Pick = {id:string; title:string; channel:string; publishedAt:string; views:number; likes:number};
-type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]; selection?:{eligible:number;channels:number;latest:number;complete:boolean}};
+type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]; selection?:{eligible:number;channels:number;latest:number;complete:boolean;keywords?:number;websites?:number}};
 const cache = new Map<string,{until:number; pending:Promise<Result>}>();
 
 async function request(endpoint:string, params:Record<string,string>, key:string) {
@@ -273,45 +273,75 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
   return ready(selected.sort(byViews),pool,!failed);
 }
 
+// Search YouTube using public publisher names and section terms. Never
+// retrieve the supplied sites or forward raw URLs, query strings or user IDs.
+function customQueries(category:string, rule?:InterestSources) {
+  const label = labelOf(category);
+  if (!rule || rule.id!==category) return [label];
+  const publishers = rule.urls.map(raw=>{
+    const {hostname,pathname} = new URL(raw);
+    const brand = hostname.replace(/^www\./,'').split('.')[0];
+    const section = pathname.replace(/[^a-zA-Z0-9]+/g,' ').trim().slice(0,40);
+    return [brand,section].filter(Boolean).join(' ');
+  });
+  const terms = [...new Set([...rule.keywords,...publishers])];
+  const queries:string[] = [];
+  let group = '';
+  for (const term of terms) {
+    if (group && group.length + term.length > 180) {
+      queries.push(label+' '+group);
+      group = '';
+    }
+    group += (group ? '|' : '') + term;
+  }
+  if (group) queries.push(label+' '+group);
+  return queries.length ? queries : [label];
+}
+
 // Search disjoint age bands, stopping as soon as ten distinct creators qualify.
-async function collect(query:string, key:string, category:string, now:number):Promise<Result> {
+async function collect(queries:string[], key:string, category:string, now:number):Promise<Result> {
   const picks:Candidate[] = [], pool:Candidate[] = [];
   let minAge = 0, complete = true;
   const rank = (a:Pick,b:Pick)=>b.likes-a.likes || byViews(a,b);
   for (const maxAge of windows) {
     const batch:Candidate[] = [];
-    let token:string|undefined;
-    // Try a second page of recent results before spending quota on an older window.
-    for (let page=0; page<2; page++) {
-      try {
-        const result = await search(query,key,category,now,minAge,maxAge,token);
-        batch.push(...result.rows);
-        if (!result.next || result.next===token) break;
-        const preview = [...picks];
-        addCreators(preview,batch,rank);
-        if (preview.length===10) break;
-        token = result.next;
-      } catch (error) {
-        if (!picks.length && !batch.length) throw error;
-        const current = cache.get(category);
-        if (current) current.until = Date.now()+5*60000;
-        complete = false;
-        break;
+    for (const query of queries) {
+      let token:string|undefined;
+      // Try a second page of recent results before spending quota on an older window.
+      for (let page=0; page<2; page++) {
+        try {
+          const result = await search(query,key,category,now,minAge,maxAge,token);
+          batch.push(...result.rows);
+          if (!result.next || result.next===token) break;
+          const preview = [...picks];
+          addCreators(preview,batch,rank);
+          if (preview.length===10) break;
+          token = result.next;
+        } catch (error) {
+          if (!picks.length && !batch.length) throw error;
+          const current = cache.get(category);
+          if (current) current.until = Date.now()+5*60000;
+          complete = false;
+          break;
+        }
       }
+      if (!complete) break;
     }
-    pool.push(...batch);
-    addCreators(picks,batch,rank);
+    const unique = [...new Map(batch.map(v=>[v.id,v])).values()];
+    pool.push(...unique);
+    addCreators(picks,unique,rank);
     if (picks.length===10 || !complete) break;
     minAge = maxAge;
   }
   return ready(picks,pool,complete);
 }
 
-export async function youtubePicks(category:string):Promise<Result> {
+export async function youtubePicks(category:string, rule?:InterestSources):Promise<Result> {
   if (!isCreatorTopic(category) && !validInterest(category)) throw Error('Invalid topic');
   const key = process.env.YOUTUBE_API_KEY?.trim();
   if (!key) return {status:'disabled',videos:[]};
-  const cacheKey = category === 'tech' ? 'ai' : category;
+  const queries = isCustom(category) ? customQueries(category,rule) : [];
+  const cacheKey = isCustom(category) ? JSON.stringify([category,queries]) : category === 'tech' ? 'ai' : category;
   const now = Date.now();
   for (const [k,v] of cache) if (v.until <= now) cache.delete(k);
   let entry = cache.get(cacheKey);
@@ -320,7 +350,7 @@ export async function youtubePicks(category:string):Promise<Result> {
     if (cache.size >= 100) return {status:'unavailable',videos:[]};
     const pending = (isCreatorTopic(cacheKey)
       ? creatorPicks(key,now,cacheKey)
-      : collect(focusedQueries.get(category) ?? (isCustom(category) ? labelOf(category) : topics.find(t=>t.id===category)!.label),key,category,now))
+      : collect(queries.length ? queries : [focusedQueries.get(category) ?? topics.find(t=>t.id===category)!.label],key,cacheKey,now))
       .catch(():Result=>{
         const current = cache.get(cacheKey);
         if (current) current.until = Date.now()+5*60000;
@@ -329,5 +359,9 @@ export async function youtubePicks(category:string):Promise<Result> {
     entry = {until:now+6*hour,pending};
     cache.set(cacheKey,entry);
   }
-  return entry.pending;
+  const result = await entry.pending;
+  if (queries.length && rule?.id===category && result.selection) {
+    return {...result,selection:{...result.selection,keywords:rule.keywords.length,websites:rule.urls.length}};
+  }
+  return result;
 }

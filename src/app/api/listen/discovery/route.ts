@@ -61,9 +61,10 @@ export const POST=healthRoute('POST /api/listen/discovery',async(req:Request)=>{
     }
     if(a.action==='videos'){
       if(a.category==='money' || a.category==='entertainment' || a.category==='news')return reply(await youtubePicks(a.category));
-      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true}});
+      const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});
       if(!followedInterests(prefs?.interests).includes(a.category))return reply({error:'Choose a followed topic.'},400);
-      return reply(await youtubePicks(a.category));
+      const rule=isCustom(a.category) ? readSources(prefs?.interestSources).find(r=>r.id===a.category) : undefined;
+      return reply(await youtubePicks(a.category,rule));
     }
     if(a.action==='refresh'){
       const prefs=await prisma.listenDiscoveryPreference.findUnique({where:{userId},select:{interests:true,interestSources:true}});

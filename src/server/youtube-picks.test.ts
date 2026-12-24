@@ -301,3 +301,16 @@ it('checks a second search page for missing creators before going older',async()
   expect(result.videos.some(v=>v.id===rows[0].id)).toBe(false);
   expect(fn).toHaveBeenCalledTimes(4);
 });
+
+it('uses saved keywords and website sections and isolates same-name custom feeds',async()=>{
+  const fn=mock(Array.from({length:10},(_,i)=>row(i,2)));
+  const id='custom:Pro basketball';
+  const rule={id,keywords:['Chicago Bulls','NBA'],urls:['https://espn.com/nba','https://nba.com']};
+  await youtubePicks(id,rule);
+  await youtubePicks(id,rule);
+  await youtubePicks(id,{...rule,keywords:['Warriors']});
+  await youtubePicks(id,{...rule,urls:['https://cbssports.com']});
+  const queries=fn.mock.calls.filter(([u])=>u.pathname.endsWith('/search')).map(([u])=>u.searchParams.get('q'));
+  expect(queries).toEqual(['Pro basketball Chicago Bulls|NBA|espn nba|nba','Pro basketball Warriors|espn nba|nba','Pro basketball Chicago Bulls|NBA|cbssports']);
+  for(const [u] of fn.mock.calls) expect(u.hostname).toBe('www.googleapis.com');
+});
