@@ -16,7 +16,7 @@ struct ShoppingItemEditor:View {
     @State private var error:String?
     @State private var aiConsent=false
     @State private var imageDetails=""
-    @State private var recognitionConsent=false
+    @State private var recognitionJPEG:Data?
     @State private var showingRecognitionConsent=false
     @State private var recognizing=false
     @State private var pendingPhotoRecognition=false
@@ -31,6 +31,8 @@ struct ShoppingItemEditor:View {
     var body:some View {
         NavigationStack {
             Form {
+                if let recognitionNotice {Text(recognitionNotice).font(.caption).foregroundStyle(.secondary)}
+                if let error {Text(error).foregroundStyle(.red)}
                 Section {
                     TextField("Item name",text:$initial.name)
                         .textInputAutocapitalization(.sentences)
@@ -54,7 +56,7 @@ struct ShoppingItemEditor:View {
                                 .accessibilityLabel("Enlarge item image")
                                 .accessibilityHint("Opens a full-screen photo with zoom controls")
                                 .accessibilityIdentifier("shopping.photo.preview")
-                            Button("Remove Image",role:.destructive){initial.imageData=nil;recognitionNotice=nil}
+                            Button("Remove Image",role:.destructive){initial.imageData=nil;recognitionJPEG=nil;recognitionNotice=nil;error=nil}
                             Button("Fill details from photo with AI"){requestRecognition()}
                                 .accessibilityIdentifier("shopping.photo.identify")
                         }else {
@@ -71,8 +73,6 @@ struct ShoppingItemEditor:View {
                             .disabled(!aiConsent || initial.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     }
                 }.disabled(busy)
-                if let recognitionNotice {Text(recognitionNotice).font(.caption).foregroundStyle(.secondary)}
-                if let error {Text(error).foregroundStyle(.red)}
             }
             .disabled(busy)
             .overlay {
@@ -81,7 +81,7 @@ struct ShoppingItemEditor:View {
                         Color.black.opacity(0.08)
                         VStack(spacing:16) {
                             ProgressView().controlSize(.large).tint(.nexdoIndigo)
-                            Text("I’m working…").font(.headline).foregroundStyle(Color.nexdoInk)
+                            Text(recognizing ? "Identifying item…" : "I’m working…").font(.headline).foregroundStyle(Color.nexdoInk)
                         }
                         .padding(28)
                         .background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
@@ -112,9 +112,9 @@ struct ShoppingItemEditor:View {
                 await openCamera()
             }
             .alert("Identify this photo with AI?",isPresented:$showingRecognitionConsent){
-                Button("Fill Details"){recognitionConsent=true;Task{await identify()}}
+                Button("Fill Details"){Task{await identify()}}
                 Button("Enter Manually",role:.cancel){}
-            }message:{Text("Send this photo to OpenAI to suggest the item name and visible brand. Review the details before saving.")}
+            }message:{Text("Your iPhone reads the photo. Send detected text and object labels, not the image, to OpenAI to suggest missing details. Review before saving.")}
             .alert("Camera access is off",isPresented:$cameraDenied){
                 Button("Open Settings"){if let url=URL(string:UIApplication.openSettingsURLString){UIApplication.shared.open(url)}}
                 Button("Cancel",role:.cancel){}
@@ -141,43 +141,54 @@ struct ShoppingItemEditor:View {
     }
     @discardableResult private func attach(_ image:UIImage)->Bool{
         recognitionNotice=nil
-        // Redraw to normalize orientation and strip camera location/EXIF metadata.
-        let ratio=min(1,480/max(image.size.width,image.size.height))
-        let size=CGSize(width:max(1,image.size.width*ratio),height:max(1,image.size.height*ratio))
-        let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
-        let rendered=UIGraphicsImageRenderer(size:size,format:format).image{context in
-            UIColor.white.setFill();context.fill(CGRect(origin:.zero,size:size));image.draw(in:CGRect(origin:.zero,size:size))
-        }
+        let rendered = resized(image, maxEdge: 480)
         for quality in [0.8,0.6,0.4,0.2] {
-            if let data=rendered.jpegData(compressionQuality:quality),data.count<=67000 {initial.imageData=data.base64EncodedString();error=nil;return true}
+            if let data=rendered.jpegData(compressionQuality:quality),data.count<=67000 {
+                initial.imageData=data.base64EncodedString()
+                // Keep a sharper copy for local label reading only, never in the saved item.
+                recognitionJPEG=resized(image, maxEdge: 1440).jpegData(compressionQuality:0.85)
+                error=nil
+                return true
+            }
         }
         error="This image is too detailed. Choose a simpler or cropped photo."
         return false
     }
+    private func resized(_ image:UIImage, maxEdge:CGFloat) -> UIImage {
+        // Redraw to normalize orientation and strip camera location/EXIF metadata.
+        let ratio=min(1,maxEdge/max(image.size.width,image.size.height))
+        let size=CGSize(width:max(1,image.size.width*ratio),height:max(1,image.size.height*ratio))
+        let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
+        return UIGraphicsImageRenderer(size:size,format:format).image{context in
+            UIColor.white.setFill();context.fill(CGRect(origin:.zero,size:size));image.draw(in:CGRect(origin:.zero,size:size))
+        }
+    }
     private func requestRecognition(){
         guard initial.imageData != nil else{return}
-        if recognitionConsent {Task{await identify()}} else {showingRecognitionConsent=true}
+        showingRecognitionConsent=true
     }
     @MainActor private func identify() async {
-        guard let imageData=initial.imageData,recognitionConsent else{return}
+        guard !busy, let imageData=initial.imageData,
+              let jpeg = recognitionJPEG ?? Data(base64Encoded:imageData) else{return}
         busy=true;recognizing=true;error=nil;recognitionNotice=nil
         let run=UUID();generation=run
-        let originalName=initial.name,originalBrand=initial.brand,originalCategory=initial.category
         defer{if generation==run{busy=false;recognizing=false}}
         do {
-            struct Input:Encodable{let imageData:String;let consent:Bool}
-            struct Result:Decodable,Sendable{let name:String;let brand:String;let category:String;let confidence:String}
-            let result:Result=try await store.api.request("/api/shopping/recognize",method:"POST",body:JSONEncoder().encode(Input(imageData:imageData,consent:true)),timeout:40)
+            let observations = try await ShoppingPhotoReader.read(jpeg)
             guard generation==run,initial.imageData==imageData else{return}
-            if initial.name==originalName{initial.name=result.name}
-            if initial.brand==originalBrand{initial.brand=result.brand.isEmpty ? nil : result.brand}
-            if initial.category==originalCategory{initial.category=result.category}
-            recognitionNotice="AI suggested these details. Check the name and brand before saving."
+            let result:ShoppingPhotoDetails = try await store.api.request(
+                "/api/shopping/recognize", method:"POST",
+                body:JSONEncoder().encode(observations), timeout:40)
+            guard generation==run,initial.imageData==imageData else{return}
+            let changed = initial.fillMissingDetails(from: result)
+            recognitionNotice = changed
+                ? "AI filled missing details. Check the item and quantity before saving."
+                : "No new details found. Your entries are unchanged."
         }catch{
             guard generation==run else{return}
             switch error {
             case APIError.response(404), APIError.server(404, _):
-                self.error="Photo identification is temporarily unavailable. Your photo is still attached. Enter the item name and brand manually, or try again later."
+                self.error="Photo identification is temporarily unavailable. Your photo is still attached. Enter details manually, or try again later."
             default: self.error=error.localizedDescription
             }
         }

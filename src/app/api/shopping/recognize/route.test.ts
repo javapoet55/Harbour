@@ -1,43 +1,65 @@
-// Test the underlying adapter in isolation. ai-preflight.test.ts covers production denial.
-vi.mock('@/server/ai-preflight', () => ({ allowUnscreenedMedia: true, allowedModelRequest: () => true }));
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { takeAiQuota, refundAiQuota } from '@/server/ai-quota';
+vi.mock('@/server/ai-api-costs', () => ({ recordApiReceipt: vi.fn(), apiCostOperation: () => true }));
 import { POST } from './route';
 vi.mock('@/server/ai-quota', () => ({ takeAiQuota: vi.fn(), refundAiQuota: vi.fn() })); // The daily quota has its own tests.
 const auth = vi.hoisted(() => ({ requireUser: vi.fn() }));
 vi.mock('@/server/auth', () => auth);
 const upstream = vi.fn();
-const request = (overrides = {}) => new Request('https://test/api/shopping/recognize', { method: 'POST', body: JSON.stringify({ imageData: '/9j/AA==', consent: true, ...overrides }) });
-const result = { name: 'Whole Milk', brand: 'Example Dairy', category: 'Dairy & Eggs', confidence: 'high' };
+const observations = { labels: ['milk'], text: ['Example Dairy', 'Whole Milk', '1 gallon', 'Organic'] };
+const request = (overrides = {}) => new Request('https://test/api/shopping/recognize', { method: 'POST', body: JSON.stringify({ ...observations, consent: true, ...overrides }) });
+const result = { name: 'Whole Milk', brand: 'Example Dairy', size: '1 gallon', notes: 'Organic', category: 'Dairy & Eggs', confidence: 'high' };
 const answer = (value = result) => Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(value) }] }] });
-beforeEach(() => { auth.requireUser.mockResolvedValue({ id: crypto.randomUUID() }); upstream.mockReset(); vi.stubGlobal('fetch', upstream); vi.stubEnv('OPENAI_API_KEY', 'secret'); });
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('NEXDO_HEALTH_ENABLED', 'false'); auth.requireUser.mockResolvedValue({ id: crypto.randomUUID() }); upstream.mockReset(); vi.stubGlobal('fetch', upstream); vi.stubEnv('OPENAI_API_KEY', 'secret'); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
-it('requires authentication and permission before sending photos', async () => {
+it('requires authentication and permission before sending observations', async () => {
   expect((await POST(request({ consent: false }))).status).toBe(400);
   auth.requireUser.mockRejectedValue(new Error('UNAUTHENTICATED'));
   expect((await POST(request())).status).toBe(401);
   expect(upstream).not.toHaveBeenCalled();
 });
-it('rejects invalid and oversized images without calling AI', async () => {
-  expect((await POST(request({ imageData: 'https://example.com/photo' }))).status).toBe(400);
+it('rejects raw images, unknown fields and oversized or empty observations before quota', async () => {
+  expect((await POST(request({ imageData: '/9j/AA==' }))).status).toBe(403);
   expect((await POST(request({ imageData: 'a'.repeat(93000) }))).status).toBe(413);
+  expect((await POST(request({ file: 'x' }))).status).toBe(400);
+  expect((await POST(request({ labels: ['a'.repeat(161)] }))).status).toBe(400);
+  expect((await POST(request({ text: [], labels: [] }))).status).toBe(422);
+  expect(takeAiQuota).not.toHaveBeenCalled();
   expect(upstream).not.toHaveBeenCalled();
 });
-it('returns editable product details and sends a non-stored image request', async () => {
+it('screens labels and OCR with production policy before quota or network', async () => {
+  expect((await POST(request({ labels: ['weapons'] }))).status).toBe(422);
+  expect((await POST(request({ text: ['election'] }))).status).toBe(422);
+  expect((await POST(request({ text: ['data:image/jpeg;base64,/9j/AA=='] }))).status).toBe(422);
+  expect(takeAiQuota).not.toHaveBeenCalled();
+  expect(upstream).not.toHaveBeenCalled();
+});
+it('returns editable details and sends only observations in a non-stored text request', async () => {
   upstream.mockResolvedValue(answer());
   const response = await POST(request());
   expect(response.status).toBe(200); expect(await response.json()).toEqual(result);
   expect(response.headers.get('Cache-Control')).toContain('no-store');
   const body = JSON.parse(upstream.mock.calls[0][1].body);
   expect(body.store).toBe(false);
-  expect(body.input[0].content[0].image_url).toBe('data:image/jpeg;base64,/9j/AA==');
+  expect(JSON.parse(body.input)).toEqual(observations);
+  expect(body.text.format.strict).toBe(true);
+  expect(takeAiQuota).toHaveBeenCalledTimes(1);
+  expect(refundAiQuota).not.toHaveBeenCalled();
 });
-it('accepts a generic item without inventing a brand', async () => {
-  upstream.mockResolvedValue(answer({ ...result, name: 'Mango', brand: '', category: 'Produce', confidence: 'medium' }));
-  expect(await (await POST(request())).json()).toMatchObject({ name: 'Mango', brand: '' });
+it('can suggest a computer mouse from labels without fabricating brand or size', async () => {
+  upstream.mockResolvedValue(answer({ ...result, name: 'Computer mouse', category: 'Other', confidence: 'medium' }));
+  const res = await POST(request({ labels: ['computer mouse'], text: [] }));
+  expect(await res.json()).toMatchObject({ name: 'Computer mouse', category: 'Other', brand: '', size: '', notes: '' });
+});
+it('does not accept partial words or quantities as evidence', async () => {
+  upstream.mockResolvedValue(answer({ ...result, brand: 'Apple', size: '2 oz', notes: 'Organic' }));
+  const res = await POST(request({ text: ['Pineapple 12 oz', 'Organic beverage'] }));
+  expect(await res.json()).toMatchObject({ brand: '', size: '', notes: 'Organic' });
 });
 it('does not autofill ambiguous photos', async () => {
   upstream.mockResolvedValue(answer({ ...result, confidence: 'low' }));
   expect((await POST(request())).status).toBe(422);
+  expect(refundAiQuota).toHaveBeenCalledTimes(1);
 });
 it('rejects invalid provider fields and incomplete or refused responses', async () => {
   upstream.mockResolvedValueOnce(answer({ ...result, category: 'Invented' }))
