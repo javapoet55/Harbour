@@ -246,6 +246,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
   const published = new Map<string,number>();
   let failed = false;
   let loaded = 0;
+  let fallbackRequests = 0;
   const cursor = {token:'',pages:0,oldest:Infinity};
   const feeds = creators.map(id=>({id,playlistId:'',...cursor}));
   {
@@ -258,7 +259,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     }
     for (const feed of feeds) {
       feed.playlistId = playlists.get(feed.id) ?? '';
-      if (!feed.playlistId) failed = true;
+
     }
   }
   const pageLimit = topic==='news' ? 12 : 4;
@@ -267,13 +268,34 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     const cutoff = now-maxAge*hour;
     for (let i=0; i<feeds.length; i+=8) {
       await Promise.all(feeds.slice(i,i+8).map(async feed=>{
-        if ((feed.pages && !feed.token) || (feed.id && !feed.playlistId)) return;
+        if (feed.pages && !feed.token) return;
         try {
           // Bound quota even for very large archives or repeated page tokens.
           while (feed.pages<pageLimit && feed.oldest>=cutoff) {
-            const page = await request('playlistItems',{part:'contentDetails',playlistId:feed.playlistId,
-              maxResults:'50',fields:'nextPageToken,items(contentDetails(videoId,videoPublishedAt))',
-              ...(feed.token ? {pageToken:feed.token} : {})},key);
+            let page;
+            if (feed.playlistId) {
+              try {
+                page = await request('playlistItems',{part:'contentDetails',playlistId:feed.playlistId,
+                  maxResults:'50',fields:'nextPageToken,items(contentDetails(videoId,videoPublishedAt))',
+                  ...(feed.token ? {pageToken:feed.token} : {})},key);
+              } catch (error) {
+                if (feed.pages) throw error;
+                feed.playlistId = '';
+              }
+            }
+            if (!page) {
+              // Some channels have no public uploads playlist. Keep the same
+              // channel ID and verify ownership again in videos.list.
+              if (++fallbackRequests>3) throw Error('Channel search budget reached');
+              const searchPage = await request('search',{part:'snippet',type:'video',channelId:feed.id,
+                order:'date',maxResults:'50',safeSearch:'strict',relevanceLanguage:'en',
+                fields:'nextPageToken,items(id/videoId,snippet/publishedAt)',
+                ...(feed.token ? {pageToken:feed.token} : {})},key);
+              page = {nextPageToken:searchPage.nextPageToken,items:searchPage.items.map(row=>{
+                const item=z.object({id:z.object({videoId}),snippet:z.object({publishedAt:z.string().datetime()})}).parse(row);
+                return {contentDetails:{videoId:item.id.videoId,videoPublishedAt:item.snippet.publishedAt}};
+              })};
+            }
             loaded++;
             feed.pages++;
             for (const item of page.items) {

@@ -314,3 +314,24 @@ it('uses saved keywords and website sections and isolates same-name custom feeds
   expect(queries).toEqual(['Pro basketball Chicago Bulls|NBA|espn nba|nba','Pro basketball Warriors|espn nba|nba','Pro basketball Chicago Bulls|NBA|cbssports']);
   for(const [u] of fn.mock.calls) expect(u.hostname).toBe('www.googleapis.com');
 });
+
+it('recovers an unavailable uploads playlist using only that creator and rechecks ownership',async()=>{
+  const rows=[row(1,1),row(2,2)];
+  creatorsMock(rows);
+  const fn=vi.mocked(fetch);
+  const original=fn.getMockImplementation()!;
+  const host=aiHosts[0];
+  fn.mockImplementation(async(input,opts)=>{
+    const url=new URL(String(input));
+    if(url.searchParams.get('playlistId')===host) return new Response(null,{status:404});
+    if(url.pathname.endsWith('/search')){
+      expect(url.searchParams.get('channelId')).toBe(host);
+      expect(url.searchParams.get('order')).toBe('date');
+      return Response.json({items:rows.map(v=>({id:{videoId:v.id},snippet:v.snippet}))});
+    }
+    return original(input,opts);
+  });
+  const result=await youtubePicks('ai');
+  expect(result.selection?.complete).toBe(true);
+  expect(result.videos.map(v=>v.id)).toContain(rows[0].id);
+});
