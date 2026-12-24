@@ -1,6 +1,15 @@
 import Combine
 import Foundation
 
+struct ListenVideo: Identifiable, Codable, Sendable {
+  let id, title, channel, publishedAt: String
+  let views, likes: Int
+  var date: Date? {
+    (try? Date(publishedAt, strategy: .iso8601)) ??
+      (try? Date(publishedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
+  }
+}
+
 @MainActor final class ListenStore: ObservableObject {
   let player: ListenPlayer
   var owner: String { player.owner }
@@ -10,8 +19,92 @@ import Foundation
   @Published var episodes = [ListenEpisode]()
   @Published var entries = [ListenEntry]()
   @Published var profile = ListenProfile(topics: ["ai"], language: "Any language")
+  @Published var headlines: [String:String] = [:]
+  @Published var artworkEnabled = false {
+    didSet { UserDefaults.standard.set(artworkEnabled, forKey: "listen.artwork." + owner) }
+  }
+  var mixChanged: Bool {
+    guard let catalog else { return false }
+    let saved = catalog.radioProfile ?? ListenProfile(topics: catalog.interests, language: catalog.language)
+    return profile.effectiveMix != saved.effectiveMix
+  }
   @Published var topic = "ai"
-  @Published var filter = "For You"
+  @Published private(set) var savedVideos = [ListenVideo]()
+  @Published private(set) var syncingVideos = false
+  @Published private(set) var videosLoaded = false
+  private var legacyVideos: URL { player.folder.appendingPathComponent("saved-videos.json") }
+  private var videoCache: URL { player.folder.appendingPathComponent("video-cache.json") }
+  private struct Bookmarks: Decodable, Sendable {
+    let owner: String
+    let videos: [ListenVideo]
+  }
+
+  private func bookmarks(_ operation: String, fields: [String: Any] = [:]) async throws -> [ListenVideo] {
+    var payload = fields
+    payload["action"] = "videoBookmarks"
+    payload["operation"] = operation
+    payload["owner"] = owner
+    let result: Bookmarks = try await post("/discovery", payload)
+    try Task.checkCancellation()
+    guard result.owner == owner else { throw APIError.signedOut }
+    return result.videos
+  }
+
+  private func applyBookmarks(_ videos: [ListenVideo]) {
+    savedVideos = videos
+    videosLoaded = true
+    try? JSONEncoder().encode(videos).write(to: videoCache, options: [.atomic, .completeFileProtection])
+  }
+
+  func syncVideos() async {
+    guard !syncingVideos else { return }
+    syncingVideos = true
+    defer { syncingVideos = false }
+    do {
+      // Only the pre-sync file is eligible for upload. Never import a stale server cache.
+      if FileManager.default.fileExists(atPath: legacyVideos.path) {
+        var pending = try JSONDecoder().decode([ListenVideo].self, from: Data(contentsOf: legacyVideos))
+        while !pending.isEmpty {
+          let batch = Array(pending.suffix(5).reversed())
+          let values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(batch))
+          _ = try await bookmarks("import", fields: ["videos": values])
+          pending.removeLast(batch.count)
+        }
+        applyBookmarks(try await bookmarks("list"))
+        try FileManager.default.removeItem(at: legacyVideos)
+      } else {
+        applyBookmarks(try await bookmarks("list"))
+      }
+      if message == syncError { message = nil }
+    } catch {
+      if !Task.isCancelled { message = syncError }
+    }
+  }
+
+  private let syncError = "Couldn’t sync saved videos. Pull down to retry."
+
+  func toggleVideo(_ video: ListenVideo) {
+    guard !syncingVideos, videosLoaded else { return }
+    let remove = savedVideos.contains { $0.id == video.id }
+    syncingVideos = true
+    videoTask = Task {
+      defer { syncingVideos = false; videoTask = nil }
+      do {
+        if remove {
+          applyBookmarks(try await bookmarks("remove", fields: ["videoId": video.id]))
+        } else {
+          let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(video))
+          applyBookmarks(try await bookmarks("save", fields: ["video": value]))
+        }
+        if message == syncError { message = nil }
+      } catch {
+        if !Task.isCancelled { message = syncError }
+      }
+    }
+  }
+  private var videoTask: Task<Void, Never>?
+
+  @Published var filter = "Videos"
   @Published var tab = "Daily Picks"
   @Published var calendar = [String]()
   @Published var changes = [Change]()
@@ -37,6 +130,10 @@ import Foundation
   struct Citation: Decodable { let publisher, url: String }
   init(model: AppModel, owner: String) {
     player = ListenPlayer(model: model, owner: owner)
+    if let data = try? Data(contentsOf: FileManager.default.fileExists(atPath: legacyVideos.path) ? legacyVideos : videoCache) {
+      savedVideos = (try? JSONDecoder().decode([ListenVideo].self, from: data)) ?? []
+    }
+    artworkEnabled = UserDefaults.standard.bool(forKey: "listen.artwork." + owner)
     if let data = try? Data(contentsOf: cache),
       let saved = try? JSONDecoder().decode([ListenEpisode].self, from: data)
     {
@@ -67,6 +164,7 @@ import Foundation
   }
   func end() {
     job?.cancel()
+    videoTask?.cancel()
     player.close()
   }
   func post<T: Decodable & Sendable>(_ route: String, _ body: [String: Any]) async throws -> T {
@@ -233,6 +331,16 @@ import Foundation
       lens: mode == "brief" ? profile.lens : nil, text: a.publisher + ". " + a.title)
   }
   var lineup: [ListenStory] { catalog?.lineup(profile, calendar: calendar) ?? [] }
+  func playBrief(_ item: ListenStory, length: QuickBriefLength, fromLineup: Bool = false) {
+    guard item.eligible else { return }
+    var brief = track(item, mode: "brief")
+    brief.briefLength = length
+    brief.key = length.playbackKey(for: item.id)
+    selected = nil
+    player.play([brief], minutes: fromLineup ? 1 : 0)
+    if fromLineup { showPlayer = true }
+  }
+
   func radio(_ start: Int = 0) {
     let rows = lineup
     let daily = profile.daily ?? true

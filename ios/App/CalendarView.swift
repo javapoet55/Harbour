@@ -637,6 +637,14 @@ struct CalendarView: View {
         }
         return (taskRows + eventRows).sorted { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }
     }
+    private func timelineIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.title3)
+            .foregroundStyle(tint)
+            .frame(width: 32, height: 36)
+            .background(tint.opacity(colorScheme == .dark ? 0.18 : 0.11), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private func timeline(_ row: Row) -> some View {
         let late = row.task.map { overdue($0) } ?? false
         let critical = row.task.map { $0.critical == true || $0.priority == "CRITICAL" } ?? false
@@ -652,10 +660,15 @@ struct CalendarView: View {
                     Image(systemName: moments.moments.first { $0.id == MomentSchedule.momentID(event.id) }?.icon ?? "gift.fill")
                         .font(.title3).foregroundStyle(.pink).frame(width: 32, height: 36)
                         .accessibilityLabel("Moment")
+                } else if event.source?.lowercased() == "harbor" {
+                    timelineIcon("calendar", tint: colorScheme == .dark
+                        ? Color(red: 0.33, green: 0.91, blue: 0.84)
+                        : Color(red: 0.0, green: 0.38, blue: 0.36))
+                        .accessibilityLabel("NexDo Calendar")
                 } else { CalendarEventProviderIcon(source: event.source) }
             } else {
-                Image(systemName: late ? "doc.text" : "checkmark.square").font(.title3).foregroundStyle(color)
-                    .frame(width: 32, height: 36).background(color.opacity(colorScheme == .dark ? 0.18 : 0.11), in: RoundedRectangle(cornerRadius: 10))
+                timelineIcon("checkmark.square", tint: color)
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 7) {
                 Text(row.title).font(.body).fixedSize(horizontal: false, vertical: true)

@@ -50,7 +50,16 @@ struct ListenStory: Codable, Identifiable, Sendable {
     return u
   }
 }
-struct ListenProfile: Codable, Sendable {
+struct ListenProfile: Codable, Sendable, Equatable {
+  var effectiveMix: ListenProfile {
+    var mix = self
+    mix.daily = daily ?? true
+    mix.mode = mode ?? "Everyday"
+    mix.format = format ?? "headline"
+    mix.count = count ?? 5
+    return mix
+  }
+
   var topics: [String], language: String
   var focus = "", role = "", level = "", sources = "", blocked = "", avoid = "", exceptions = "",
     style = "", regions = ""
@@ -117,17 +126,56 @@ struct ListenCatalog: Decodable, Sendable {
   var interestSources: [ListenInterest]?
   var saved: [ListenStory], dailyMix: [ListenStory]?, radioProfile: ListenProfile?, votes: [Vote]?,
     trending: [String]?
-  // Keep subscriptions intact for interest settings and radio.
-  var dailyTopics: [String] { Self.displayTopics(interests) }
+  static func dailyLabel(_ topic: String) -> String {
+    if topic == "news" { return "News" }
+    if topic == "entertainment" { return "Entertainment" }
+    if topic == "money" { return "Money & Finance" }
+    return topic == "ai" || topic == "tech" ? "AI & Technology" : label(topic)
+  }
 
-  private static func displayTopics(_ interests: [String]) -> [String] {
-    let visible = interests.filter { $0 != "business" }
-    return visible.isEmpty ? ["ai"] : visible
+  // Keep each original subscription for settings, authorization and radio.
+  var dailyTopics: [String] { Self.displayTopics(interests) }
+  var videoTopics: [String] { Self.displayTopics(interests, videos: true) }
+
+  private static func displayTopics(_ interests: [String], videos: Bool = false) -> [String] {
+    var seen = false
+    var visible = interests.filter { id in
+      guard id != "money" else { return false }
+      guard id == "ai" || id == "tech" else { return true }
+      defer { seen = true }
+      return !seen
+    }
+    visible.insert("money", at: min(2, visible.count))
+    if videos {
+      visible.insert("entertainment", at: min(3, visible.count))
+      visible.insert("news", at: min(4, visible.count))
+    }
+    // Hide Business after positioning the pinned categories to preserve their order.
+    return visible.filter { $0 != "business" }
   }
 
   static func dailySelection(_ current: String, in interests: [String]) -> String {
     let topics = displayTopics(interests)
     return topics.contains(current) ? current : topics.first ?? "ai"
+  }
+
+  func dailySources(_ topic: String) -> [String] {
+    guard topic == "ai" || topic == "tech" else { return [topic] }
+    return interests.filter { $0 == "ai" || $0 == "tech" }
+  }
+
+  func dailyPicks(_ topic: String, _ filter: String) -> [ListenStory] {
+    if topic == "money" { return picks("markets", filter) }
+    let sources = dailySources(topic)
+    guard filter != "Saved", sources.count > 1 else { return picks(topic, filter) }
+    var ids = Set<String>(), links = Set<String>(), keys = Set<String>()
+    return sources.flatMap { picks($0, filter) }
+      .sorted { $0.publishedAt > $1.publishedAt }
+      .filter { row in
+        guard ids.insert(row.id).inserted, links.insert(row.url).inserted else { return false }
+        guard let key = row.storyKey, !key.isEmpty else { return true }
+        return keys.insert(key).inserted
+      }
   }
 
   func picks(_ topic: String, _ filter: String) -> [ListenStory] {
@@ -252,4 +300,39 @@ struct ListenUpload: Equatable {
     append("--\(boundary)--\r\n")
     return data
   }
+}
+
+extension ListenStory {
+  var compactTitle: String {
+    for separator in [" — ", " – ", " - ", " | ", ": "] {
+      if let split = title.range(of: separator) {
+        let lead = title[..<split.lowerBound]
+        if lead.count >= 18 && lead.count <= 60 { return String(lead) }
+      }
+    }
+    return title
+  }
+
+  func acceptsHeadline(_ candidate: String) -> Bool {
+    guard (8...42).contains(candidate.count), !candidate.contains("\n"),
+          !candidate.contains("://"), candidate.contains("?") == title.contains("?") else { return false }
+    func words(_ text: String) -> [String] {
+      text.lowercased().replacingOccurrences(of: "’", with: "'")
+        .split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
+    }
+    let original = words(title), short = words(candidate)
+    let qualifiers: Set<String> = ["may","might","can","could","would","will","wants","plans",
+      "not","never","no","without","if","allegedly","reportedly","denies","warns","claims","says"]
+    func important(_ token: String) -> Bool {
+      qualifiers.contains(token) || token.hasSuffix("n't") || token.contains(where: { $0.isNumber })
+    }
+    guard short.count >= 3, original.filter(important) == short.filter(important) else { return false }
+    var remaining = original[...]
+    for word in short {
+      guard let index = remaining.firstIndex(of: word) else { return false }
+      remaining = remaining.suffix(from: index + 1)
+    }
+    return true
+  }
+
 }
