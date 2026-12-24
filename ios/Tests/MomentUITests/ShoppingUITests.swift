@@ -11,6 +11,31 @@ import XCTest
         XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 15))
     }
     func openList(){app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Weekly Shopping List")).firstMatch.tap();XCTAssertTrue(app.navigationBars["Shopping List"].waitForExistence(timeout:5))}
+    func testPhotoIdentificationCanBeDeclinedAndRetried() {
+        app.terminate()
+        app.launchArguments.append("-shopping-photo-preview")
+        app.launch()
+        XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 15))
+        openList()
+        app.buttons["Edit Bananas"].tap()
+        XCTAssertTrue(app.navigationBars["Edit Item"].waitForExistence(timeout: 5))
+        let images = app.buttons["Item Image"]
+        reveal(images)
+        images.tap()
+        let identify = app.buttons["shopping.photo.identify"]
+        for _ in 0..<2 {
+            reveal(identify)
+            identify.tap()
+            let prompt = app.alerts["Identify this photo with AI?"]
+            XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+            XCTAssertTrue(prompt.buttons["Fill Details"].exists)
+            prompt.buttons["Enter Manually"].tap()
+            XCTAssertTrue(identify.waitForExistence(timeout: 5))
+        }
+        XCTAssertTrue(app.buttons["shopping.photo.preview"].exists)
+        app.swipeDown()
+        XCTAssertEqual(app.textFields["Item name"].value as? String, "Bananas")
+    }
     func testItemPhotoPreviewZoomAndReturnToEditor() {
         app.terminate(); app.launchArguments.append("-shopping-photo-preview"); app.launch()
         XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout:15)); openList()
