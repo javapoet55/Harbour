@@ -13,7 +13,8 @@ it('rejects raw uploads and live sessions before quota or credentials even with 
   vi.stubEnv('OPENAI_API_KEY', 'fixture');
   try {
     for (const post of [session, dictation, photo, upload]) {
-      const response = await post(new Request('https://example.org', {method:'POST', body:'{"consent":true}'}));
+      const body = post === photo ? { consent: true, imageData: '/9j/AA==', labels: ['mouse'], text: [] } : { consent: true };
+      const response = await post(new Request('https://example.org', {method:'POST', body:JSON.stringify(body)}));
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({code:'AI_UNSCREENED_INPUT'});
     }
