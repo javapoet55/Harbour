@@ -144,7 +144,7 @@ struct ListenPicks: View {
           }
         }.font(.caption).disabled(store.busy != nil)
       }
-      if store.filter != "Saved" { ListenChips(items: c.interests, value: $store.topic) }
+      if store.filter != "Saved" { ListenChips(items: c.dailyTopics, value: $store.topic) }
       ListenChips(
         items: ["For You", "Trending", "Latest", "Listen Only", "Saved"], value: $store.filter)
       if store.filter != "Saved", let rule = c.interestSources?.first(where: { $0.id == store.topic }) {

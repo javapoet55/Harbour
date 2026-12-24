@@ -86,7 +86,7 @@ import Foundation
       profile = d.radioProfile ?? ListenProfile(topics: d.interests, language: d.language)
       loaded = true
     }
-    if !d.interests.contains(topic) { topic = d.interests.first ?? "ai" }
+    topic = ListenCatalog.dailySelection(topic, in: d.interests)
     catalog = d
   }
   func loadStations() async throws {
@@ -161,8 +161,7 @@ import Foundation
         self.profile.topics = topics
         self.profile.language = language
       }
-      let current = topics.contains(self.topic) ? self.topic : topics.first ?? "ai"
-      self.topic = changed.first?.id ?? current
+      self.topic = changed.first?.id ?? ListenCatalog.dailySelection(self.topic, in: topics)
       self.filter = "For You"
       try await self.discovery()
       var notices = [String]()

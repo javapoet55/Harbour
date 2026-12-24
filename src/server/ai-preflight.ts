@@ -70,9 +70,9 @@ export function allowedRealtimeText(input: string, instructions: string) {
 // No server-side transcription or vision screening is available. Never mint a
 // provider credential that would let a client bypass the server.
 export const allowUnscreenedMedia = false;
-export function mediaRefusal() {
+export function mediaRefusal(message = 'NexDo can only check text right now. Type your request or use a public article link in Listen.') {
   return Response.json({
     code: 'AI_UNSCREENED_INPUT',
-    error: 'NexDo can only check text right now. Type your request or use a public article link in Listen.',
+    error: message,
   }, { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
 }

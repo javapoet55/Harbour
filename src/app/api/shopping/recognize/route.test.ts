@@ -18,6 +18,16 @@ it('requires authentication and permission before sending observations', async (
   expect((await POST(request())).status).toBe(401);
   expect(upstream).not.toHaveBeenCalled();
 });
+it('guides older iPhones to update without forwarding a JPEG or spending quota', async () => {
+  const response = await POST(request({ imageData: '/9j/AA==', labels: undefined, text: undefined }));
+  expect(response.status).toBe(403);
+  const body = await response.json();
+  expect(body.code).toBe('AI_UNSCREENED_INPUT');
+  expect(body.error).toContain('Update NexDo');
+  expect(body.error).not.toContain('Listen');
+  expect(takeAiQuota).not.toHaveBeenCalled();
+  expect(upstream).not.toHaveBeenCalled();
+});
 it('rejects raw images, unknown fields and oversized or empty observations before quota', async () => {
   expect((await POST(request({ imageData: '/9j/AA==' }))).status).toBe(403);
   expect((await POST(request({ imageData: 'a'.repeat(93000) }))).status).toBe(413);
@@ -45,6 +55,12 @@ it('returns editable details and sends only observations in a non-stored text re
   expect(body.text.format.strict).toBe(true);
   expect(takeAiQuota).toHaveBeenCalledTimes(1);
   expect(refundAiQuota).not.toHaveBeenCalled();
+});
+it('identifies a keyboard from iPhone object labels alone', async () => {
+  upstream.mockResolvedValue(answer({ ...result, name: 'Keyboard', category: 'Other' }));
+  const response = await POST(request({ labels: ['computer keyboard'], text: [] }));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ name: 'Keyboard', category: 'Other', brand: '', size: '', notes: '' });
 });
 it('can suggest a computer mouse from labels without fabricating brand or size', async () => {
   upstream.mockResolvedValue(answer({ ...result, name: 'Computer mouse', category: 'Other', confidence: 'medium' }));

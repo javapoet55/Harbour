@@ -2,12 +2,8 @@ import Foundation
 import Vision
 
 /// The recognition request never contains the photo, camera metadata or shopping list.
-struct ShoppingPhotoReader: Encodable, Sendable {
-    let labels: [String]
-    let text: [String]
-    let consent: Bool
-
-    static func read(_ jpeg: Data) async throws -> ShoppingPhotoReader {
+enum ShoppingPhotoReader {
+    static func read(_ jpeg: Data) async throws -> ShoppingPhotoObservations {
         try await Task.detached(priority: .userInitiated) {
             let objects = VNClassifyImageRequest()
             let ocr = VNRecognizeTextRequest()
@@ -39,7 +35,7 @@ struct ShoppingPhotoReader: Encodable, Sendable {
             guard !labels.isEmpty || !text.isEmpty else {
                 throw APIError.server(422, "No clear product found. Try a closer photo of the item or its label, or enter details manually.")
             }
-            return ShoppingPhotoReader(labels: labels, text: text, consent: true)
+            return ShoppingPhotoObservations(labels: labels, text: text)
         }.value
     }
 }
