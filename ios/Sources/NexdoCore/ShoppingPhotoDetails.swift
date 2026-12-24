@@ -1,6 +1,26 @@
 import Foundation
 
+/// Created only after permission. The recognition API rejects raw image uploads.
+struct ShoppingPhotoObservations: Encodable, Sendable {
+    let labels: [String]
+    let text: [String]
+    let consent = true
+}
+
 struct ShoppingPhotoDetails: Decodable, Sendable {
+    static func failureMessage(_ error: Error) -> String {
+        let unavailable = "Photo identification is unavailable. Your photo is still attached. Enter the item name to save it, or try again later."
+        switch error {
+        case APIError.response(404), APIError.server(404, _):
+            return unavailable
+        case APIError.server(403, let message) where message.hasPrefix("NexDo can only check text"):
+            // Older servers share a generic media refusal with Listen.
+            return unavailable
+        default:
+            return error.localizedDescription
+        }
+    }
+
     let name, category, brand, size, notes, confidence: String
 }
 
