@@ -117,6 +117,19 @@ struct ListenCatalog: Decodable, Sendable {
   var interestSources: [ListenInterest]?
   var saved: [ListenStory], dailyMix: [ListenStory]?, radioProfile: ListenProfile?, votes: [Vote]?,
     trending: [String]?
+  // Keep subscriptions intact for interest settings and radio.
+  var dailyTopics: [String] { Self.displayTopics(interests) }
+
+  private static func displayTopics(_ interests: [String]) -> [String] {
+    let visible = interests.filter { $0 != "business" }
+    return visible.isEmpty ? ["ai"] : visible
+  }
+
+  static func dailySelection(_ current: String, in interests: [String]) -> String {
+    let topics = displayTopics(interests)
+    return topics.contains(current) ? current : topics.first ?? "ai"
+  }
+
   func picks(_ topic: String, _ filter: String) -> [ListenStory] {
     if filter == "Saved" { return saved }
     guard let f = feeds.first(where: { $0.category == topic }) else { return [] }

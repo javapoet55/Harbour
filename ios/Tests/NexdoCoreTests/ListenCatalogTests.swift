@@ -175,3 +175,17 @@ private actor Attempts {
     catalog.removeRetiredTopics()
     #expect(catalog.interests == ["ai", "business", "tech"])
 }
+
+@Test func listenDailyPicksHideBusinessWithoutChangingSubscriptionsOrBookmarks() {
+    let interests = ["business", "sports", "custom:Business news"]
+    var c = ListenCatalog(owner: "a", feeds: [], interests: interests, language: "English",
+        saved: [story("bookmark", "business")], dailyMix: nil, radioProfile: nil, votes: nil, trending: nil)
+    #expect(ListenCatalog.dailySelection("business", in: interests) == "sports")
+    #expect(ListenCatalog.dailySelection("custom:Business news", in: interests) == "custom:Business news")
+    #expect(c.picks("sports", "Saved").map(\.id) == ["bookmark"])
+    #expect(c.dailyTopics == ["sports", "custom:Business news"])
+    #expect(c.interests == interests)
+    c.interests = ["business"]
+    #expect(ListenCatalog.dailySelection("business", in: c.interests) == c.dailyTopics.first)
+    #expect(c.dailyTopics == ["ai"])
+}
