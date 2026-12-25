@@ -1,4 +1,4 @@
-import { existingVoiceItem, sameVoiceTitle } from './voice/duplicate';
+import { existingVoiceItem, sameVoiceTitle, lockVoiceWrites } from './voice/duplicate';
 import { classifyNewTask } from './task-agent/service';
 import { observedFetch } from '@/server/health/telemetry';
 import { withNexdoPersonality } from "./assistant-personality";
@@ -284,6 +284,7 @@ async function executePlan(userId: string, plan: AgentPlan, actionId: string, ta
   const affected = new Set<string>();
   const preference = await prisma.userPreference.findUnique({ where: { userId } });
   await prisma.$transaction(async (tx) => {
+    if (plan.actions.some(action => action.type === 'CREATE_TASK')) await lockVoiceWrites(tx, userId);
     const claimed = await tx.assistantAction.updateMany({ where: { id: actionId, userId, intent: 'AGENT_PLAN', executed: false }, data: { executed: true, confirmation: 'CONFIRMED' } });
     if (claimed.count !== 1 || await validatePlan(userId, plan, tx)) throw new Error('STALE_AGENT_PLAN');
     if (await scheduleContextVersion(userId, tx) !== scheduleVersion) throw new Error('STALE_AGENT_PLAN');

@@ -32,3 +32,12 @@ export async function existingVoiceItem(db: Prisma.TransactionClient, userId: st
   });
   return tasks.some(row => (!replayKey || row.idempotencyKey !== replayKey) && sameVoiceTitle(row.title, title));
 }
+
+// Serialize only the final check and insert. No external calls under the lock.
+// SQLite fixtures already serialize write transactions. PostgreSQL locks the
+// owning account across replicas, including competing Ask AI confirmations.
+export async function lockVoiceWrites(tx: Prisma.TransactionClient, userId: string) {
+  if (!process.env.HARBOR_DATABASE_URL?.startsWith('file:')) {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR NO KEY UPDATE`;
+  }
+}
