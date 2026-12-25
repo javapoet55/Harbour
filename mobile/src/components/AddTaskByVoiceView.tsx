@@ -1,12 +1,13 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useRef } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSession } from '../store/session';
 import { useConsent } from '../store/consent';
 import { voiceStatus } from '../voice/conversation';
+import { useCalendarDictation } from '../voice/useCalendarDictation';
 import { useVoiceSession } from '../voice/useVoiceSession';
 import type { VoiceScope } from '../voice/protocol';
 import type { FoodVoiceContext } from '../features/shopping/foodVoice';
@@ -22,12 +23,7 @@ import { Text } from './Text';
  * Children followed: the private `orb` (`:138-160`), and `VoiceConversationSession`
  * (ios/Sources/NexdoCore/VoiceConversationSession.swift:81) via `src/voice/useVoiceSession.ts`.
  *
- * ONE VIEW, THREE MODES, ONE SESSION. `askMode` and `calendarOnly` change FOUR pieces of copy and the
- * session's `scope`; the conversation itself is identical in all three. There is no separate
- * transcription-then-confirm step anywhere in Swift — the model creates and edits tasks through TOOL
- * CALLS mid-conversation, and the screen lists what it made under "Added this session".
- *
- * The Phase 3 stub's "review → Add this task" flow was an invention of the stub and is gone.
+ * Android Calendar uses on-device dictation. Other modes retain their own voice shell.
  */
 export type AddTaskByVoiceViewProps = {
   /** `AddTaskByVoiceView(askMode:)` (`:20`). */
@@ -61,7 +57,89 @@ const FOOD_CONSENT_BODY =
 const CONSENT_BODY =
   'Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.';
 
-export function AddTaskByVoiceView({ askMode = false, calendarOnly = false, foodContext, onClose, projectId }: AddTaskByVoiceViewProps) {
+export function AddTaskByVoiceView(props: AddTaskByVoiceViewProps) {
+  if (Platform.OS === 'android' && props.calendarOnly && !props.foodContext)
+    return <AndroidCalendarVoice onClose={props.onClose} />;
+  return <LegacyVoiceView {...props} />;
+}
+
+function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClose'>) {
+  const { colors, typography } = useTheme();
+  const zone = useSession(s => s.profile?.timeZone);
+  const voice = useCalendarDictation();
+  const event = voice.draft?.event;
+  const dismissed = useRef(false);
+  function close() {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    voice.reset();
+    if (onClose) onClose(); else router.back();
+  }
+  const action = (title: string, press: () => void, primary = false, disabled = false) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={press}
+      style={[styles.done, { alignItems: 'center', backgroundColor: primary ? colors.tint : 'transparent', opacity: disabled ? 0.5 : 1 }]}>
+      <Text style={[styles.headline, { color: primary ? '#FFFFFF' : colors.link }]}>{title}</Text>
+    </Pressable>
+  );
+  return (
+    <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}>
+      <View style={styles.header}>
+        {action('Close', close)}
+        <View style={styles.grow} />
+        <Text accessibilityRole="header" style={[styles.headline, { color: colors.ink }]}>Add by Voice</Text>
+        <View style={styles.grow} />
+        {action('Done', close)}
+      </View>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <Text style={[styles.largeTitle, styles.centred, { color: colors.ink }]}>
+          {event ? 'Review event' : 'Speak your appointment'}
+        </Text>
+        {!event && <Text style={[typography.body, styles.centred, { color: colors.secondary }]}>
+          Say the event, date, start time and duration. Review it before saving.
+        </Text>}
+        <CalendarPushNote />
+        {!voice.allowed ? (
+          <View style={[styles.consent, { backgroundColor: colors.surface }]} testID="voice-consent">
+            <Text style={[typography.body, { color: colors.ink }]}>Your phone transcribes your voice. NexDo screens the text before sharing it with OpenAI. Nothing is saved until you tap Create Event.</Text>
+            {action('Allow and start', () => useConsent.getState().setConsent({ ai: true, voice: true }), true)}
+            {action('Not now', close)}
+          </View>
+        ) : event ? (
+          <View style={[styles.consent, { backgroundColor: colors.surface }]}>
+            <Text style={[styles.title2, { color: colors.ink }]}>{event.title}</Text>
+            <Text style={[typography.body, { color: colors.ink }]}>{scheduleLabel(event.startAt, zone)} – {scheduleLabel(event.endAt, zone)}</Text>
+            {!!zone && <Text style={{ color: colors.secondary }}>{zone}</Text>}
+            {!!event.location && <Text style={[typography.body, { color: colors.ink }]}>{event.location}</Text>}
+            {!!event.notes && <Text style={[typography.body, { color: colors.secondary }]}>{event.notes}</Text>}
+            {!!voice.draft?.conflict && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{voice.draft.conflict}</Text>}
+            {action(voice.phase || (voice.draft?.conflict ? 'Save anyway' : 'Create Event'), () => void voice.save(), true, !!voice.phase)}
+            {action('Dictate again', () => { voice.reset(); void voice.listen(); }, false, !!voice.phase)}
+            {action('Cancel', close, false, !!voice.phase)}
+          </View>
+        ) : (
+          <>
+            {!!voice.message && <Text accessibilityLiveRegion="polite" style={[styles.headline, styles.centred, { color: colors.ink }]}>{voice.message}</Text>}
+            {voice.phase ? <>
+              <VoiceOrb muted={false} phase={voice.phase === 'Listening…' ? 'userSpeaking' : 'processing'} />
+              <Text testID="voice-status" accessibilityLiveRegion="polite" style={[styles.title2, styles.centred, { color: colors.link }]}>{voice.phase}</Text>
+              {action('Stop', voice.stop)}
+            </> : <>
+              {action('Start listening', () => void voice.listen(), true)}
+              <TextInput multiline accessibilityLabel="Type event details" placeholder="Type event details" placeholderTextColor={colors.secondary}
+                value={voice.typed} onChangeText={voice.setTyped} maxLength={1000}
+                style={[styles.transcript, typography.body, { color: colors.ink, backgroundColor: colors.surface }]} />
+              {action('Review event', () => void voice.listen(voice.typed.trim()), false, !voice.typed.trim())}
+              {action('Add manually', () => { voice.reset(); router.replace('/calendar/event/new'); })}
+            </>}
+          </>
+        )}
+        {!!voice.error && <Text accessibilityRole="alert" testID="voice-error" style={[typography.body, { color: colors.danger }]}>{voice.error}</Text>}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function LegacyVoiceView({ askMode = false, calendarOnly = false, foodContext, onClose, projectId }: AddTaskByVoiceViewProps) {
   /**
    * `dismiss()`, at most once. Close and Done dismiss, and the session's own close (`voice.onClose`) dismisses a
    * tick later. SwiftUI ignores the second call; `router.back()` would pop the screen underneath (4fa8e21).
