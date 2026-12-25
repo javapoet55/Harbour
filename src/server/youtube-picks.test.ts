@@ -366,7 +366,7 @@ it.each(['health','custom:Pro basketball'])('finds ten recent channels before wi
   for(const [u] of fn.mock.calls) expect(u.searchParams.has('publishedBefore')).toBe(false);
 });
 
-it.each(['health','custom:Pro basketball','custom:Hoops','markets','business','sports','education','science','leadership','startups'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
+it.each(['health','custom:Pro basketball','custom:Hoops','markets','world','business','sports','education','science','leadership','startups'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
   vi.stubEnv('YOUTUBE_API_KEY','test');
   const rows=Array.from({length:12},(_,i)=>{
     const v=row(i,i>=9?100:2);
@@ -402,4 +402,14 @@ it('requires a channel ID and ranks the newest custom picks by views even when l
   const result=await youtubePicks('custom:Robotics');
   expect(result.videos.map(v=>v.id)).toEqual([rows[2].id,rows[1].id]);
   expect(result.selection).toMatchObject({channels:2,latest:2});
+});
+
+it('recovers a transient video detail failure without repeating search',async()=>{
+  const rows=Array.from({length:10},(_,i)=>row(i,2));
+  const fn=mock(rows);
+  const send=fn.getMockImplementation()!;
+  fn.mockImplementationOnce(send).mockResolvedValueOnce(new Response(null,{status:503}));
+  const result=await youtubePicks('world');
+  expect(result.selection).toMatchObject({channels:10,latest:10,complete:true});
+  expect(fn.mock.calls.map(([url])=>url.pathname.split('/').pop())).toEqual(['search','videos','videos']);
 });
