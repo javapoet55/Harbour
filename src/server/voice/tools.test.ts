@@ -180,3 +180,16 @@ it('reports, rather than hides, a failed calendar push', async () => {
   const result = await executeVoiceTool('u', 's', 'push-fail', 'create_task', args);
   expect(result).toMatchObject({ success: true, warnings: expect.arrayContaining(['Task saved, but connected calendar sync failed.']) });
 });
+
+it('offers only two available same-day choices on conflict without writing', async () => {
+  mocks.availability.mockResolvedValueOnce(['Overlap']);
+  mocks.context.mockResolvedValueOnce({ timeZone: 'UTC', workingDays: '0,1,2,3,4,5,6', workStart: '09:00', workEnd: '17:00',
+    bufferMinutes: 0, tasks: [], events: [{ id: 'busy', title: 'Private',
+      startAt: new Date('2099-01-01T11:00:00Z'), endAt: new Date('2099-01-01T11:30:00Z') }] });
+  const result = await executeVoiceTool('u', 's', 'choices', 'create_calendar_event',
+    { title: 'Review', startAt: '2099-01-01T11:00:00Z', endAt: '2099-01-01T11:30:00Z' });
+  expect(result).toMatchObject({ requiresConfirmation: true,
+    alternatives: ['2099-01-01T10:30:00.000Z', '2099-01-01T11:30:00.000Z'] });
+  expect(JSON.stringify(result)).not.toContain('Private');
+  expect(mocks.eventSave).not.toHaveBeenCalled();
+});

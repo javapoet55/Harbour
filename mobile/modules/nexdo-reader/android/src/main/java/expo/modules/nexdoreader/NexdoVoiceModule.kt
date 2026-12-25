@@ -43,7 +43,7 @@ class NexdoVoiceModule : Module() {
               if (active === local) finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
             }
             override fun onError(error: Int) {
-              if (active === local) finish(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) "" else null)
+              if (active === local) finish(if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH) "" else null)
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
@@ -57,6 +57,7 @@ class NexdoVoiceModule : Module() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
           })
           main.postDelayed({ if (active === local) finish("") }, 30000)
         } catch (_: Exception) { finish(null) }

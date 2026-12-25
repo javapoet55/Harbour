@@ -47,6 +47,24 @@ export async function handleExecutiveTurn(userId: string, transcript: string, co
   const started = Date.now();
   const parsed = parseIntent(transcript);
   const text = transcript.toLowerCase().replace(/[’]/g, "'").trim();
+  const ordinal = /^(?:what's|what is|which is|tell me about|why) (?:the )?(first|second|third)(?: one| task| priority)?[.!?]?$/.exec(text);
+  const overdue = /^which (?:one|ones|tasks?) (?:is|are) overdue[.!?]?$/.test(text);
+  if ((ordinal || overdue) && !control.confirmActionId && !control.rejectActionId) {
+    const prior = control.contextActionId ? await lastExecutiveTurn(userId, control.contextActionId) : null;
+    if (!prior) return simpleTurn(transcript, 'Which task list do you mean?');
+    const context = await loadScheduleContext(userId);
+    const ranked = prior.recommendation.priorities.map(item =>
+      context.tasks.find(task => task.id === item.taskId && !['CANCELLED', 'COMPLETED'].includes(task.status)));
+    const index = ['first', 'second', 'third'].indexOf(ordinal?.[1] ?? '');
+    const task = ranked[index];
+    const late = ranked.filter(t => t?.dueAt && t.dueAt < context.now).map(t => t!.title);
+    const message = overdue
+      ? late.length ? 'Overdue on that list: ' + late.join(', ') + '.' : 'No open tasks on that list are overdue.'
+      : !task ? 'That task isn’t available. Would you like an updated list?'
+      : text.startsWith('why') ? task.title + ' was suggested because ' + prior.recommendation.priorities[index].reasons.join(', ') + '.'
+      : task.title + '.';
+    return { ...simpleTurn(transcript, message), contextActionId: prior.id };
+  }
   const direct = ['FOCUS_TODAY', 'FIX_SCHEDULE', 'DRIVING_BRIEFING', 'FREE_WINDOW', 'NEXT_ACTION', 'COMPARE_TASKS'].includes(parsed.intent);
   const alternative = /^(?:give me another (?:one|task)|(?:i )?(?:don't|do not) want to work on that)[.!?]?$/.test(text);
   const follow = alternative || /^(why\??|why that(?: one| task)?\??|tell me about (?:the|that) conflict[.!?]?|what can wait[.!?]?|what(?:'s| is) my first meeting[.!?]?|(?:please )?(?:don't|do not) move .+|move anything nonessential tomorrow morning[.!?]?|(?:yes|apply(?: (?:the )?plan)?|no|cancel|reject|keep (?:my|the) current plan)[.!?]?)$/i.test(text);

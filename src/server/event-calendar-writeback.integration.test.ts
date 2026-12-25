@@ -139,7 +139,13 @@ describe('Nexdo event write-back to the connected calendar', () => {
       name: 'create_calendar_event', arguments: event,
     });
     const approve = () => voiceTool(new Request('https://nexdo.test/api/realtime/tool', { method: 'POST', body }));
+    const verify = (id: string) => voiceTool(new Request('https://nexdo.test/api/realtime/tool', {
+      method: 'POST', body: JSON.stringify({ ...JSON.parse(body), callId: id, verifyOnly: true }),
+    }));
+    expect((await verify(JSON.parse(body).callId)).status).toBe(409);
     const responses = await Promise.all(Array.from({ length: 4 }, approve));
+    expect(await (await verify(JSON.parse(body).callId)).json()).toMatchObject({ success: true, verified: true });
+    expect((await verify(crypto.randomUUID())).status).toBe(409);
     const rows = await saved();
     expect(rows).toMatchObject([{ pushedExternalId: 'google-1' }]);
     for (const response of responses) {

@@ -15,6 +15,7 @@ import { useSession } from '../store/session';
 import { calendarPlan, type Appointment } from './calendarPlan';
 import { playSpeech, type SpeechPlayback } from './speech';
 import { VoiceToolExecutor } from './toolExecutor';
+import { endsConversation } from './screened';
 import { VoiceUsageMeter } from './usageMeter';
 
 type Draft = { event: Appointment; sessionId: string; callId: string; dictated: boolean; conflict?: string };
@@ -52,6 +53,7 @@ export function useCalendarDictation(onCancel: () => void) {
   const [typed, setTyped] = useState('');
   const [draft, setDraft] = useState<Draft>();
   const pending = useRef('');
+  const interrupt = useRef<(() => void) | null>(null);
   const active = useRef<AbortController | null>(null);
   const conflictTurn = useRef<AbortController | null>(null);
   const authorized = useCallback(() => !!owner && useSession.getState().profile?.id === owner &&
@@ -78,6 +80,7 @@ export function useCalendarDictation(onCancel: () => void) {
     let playback: SpeechPlayback | undefined;
     let listening = false;
     const release = () => {
+      if (active.current === turn) interrupt.current = null;
       if (clock) clearInterval(clock);
       if (listening) void mic?.stop();
       playback?.stop();
@@ -88,9 +91,11 @@ export function useCalendarDictation(onCancel: () => void) {
       const abort = () => resolve(false);
       const done = (ok: boolean) => {
         turn.signal.removeEventListener('abort', abort);
+        interrupt.current = null;
         resolve(ok);
       };
       turn.signal.addEventListener('abort', abort, { once: true });
+      if (!conflict) interrupt.current = () => { playback?.stop(); done(true); };
       playback = playSpeech([text], {
         onPreparing: () => {}, onPlaying: () => {}, onFinished: () => done(true), onError: () => done(false),
       });
@@ -128,13 +133,24 @@ export function useCalendarDictation(onCancel: () => void) {
         }
         return;
       }
+      let misses = 0;
       while (valid()) {
         setPhase('Listening…');
         listening = !input;
         const words = input || (await mic!.listen()).trim();
         listening = false;
         if (!valid()) return;
-        if (!words) throw Error('No speech detected. Try again or type the event below.');
+        if (endsConversation(words)) { pending.current = ''; setMessage('All done.'); return; }
+        if (!words) {
+          if (++misses >= 2) {
+            setTyped(pending.current);
+            pending.current = '';
+            throw Error('I couldn’t catch that. Edit the event below or try again.');
+          }
+          if (canSpeak()) await speak('Could you repeat that?');
+          continue;
+        }
+        misses = 0;
         setPhase('Understanding…');
         const raw = await getApi().post<unknown>('/api/voice/task-plan', {
           scope: 'calendar', consent: true, transcript: words, pending: pending.current || undefined,
@@ -149,7 +165,9 @@ export function useCalendarDictation(onCancel: () => void) {
           setDraft({ event: plan.event, sessionId, callId: randomUUID(), dictated: !input });
           return;
         }
-        pending.current = [pending.current, words].filter(Boolean).join(' ').slice(-1000);
+        const combined = [pending.current, words].filter(Boolean).join(' ');
+        if (combined.length > 1000) { setTyped(combined); pending.current = ''; throw Error('Please shorten the event below.'); }
+        pending.current = combined;
         setMessage(plan.question);
         if (input) return; // Typed fallback never turns the microphone back on.
         if (useSession.getState().profile?.preference?.voiceEnabled !== false) {
@@ -217,6 +235,9 @@ export function useCalendarDictation(onCancel: () => void) {
           if (choice === 'save') await save(blocked);
         }
       } else if (result.success) {
+        const saved = (result as { event?: Appointment & { id?: string } }).event;
+        if (!saved?.id || saved.title !== target.event.title || Date.parse(saved.startAt) !== Date.parse(target.event.startAt)
+          || Date.parse(saved.endAt) !== Date.parse(target.event.endAt)) throw Error('Unverified event');
         setDraft(undefined);
         setMessage('Event saved. You can add another appointment.');
       } else {
@@ -229,5 +250,5 @@ export function useCalendarDictation(onCancel: () => void) {
     }
   }
 
-  return { allowed, phase, draft, message, error, typed, setTyped, listen, stop, reset, save };
+  return { interrupt: () => interrupt.current?.(), allowed, phase, draft, message, error, typed, setTyped, listen, stop, reset, save };
 }

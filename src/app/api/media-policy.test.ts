@@ -64,7 +64,10 @@ it('screens Calendar dictation and returns only a review draft, never a task or 
     expect(body.store).toBe(false);
     expect(JSON.parse(body.input).clock.timeZone).toBe('America/Los_Angeles');
     answer({ ...event, endAt: null });
-    expect(await (await send()).json()).toMatchObject({ action: 'clarify' });
+    // A missing duration defaults to 30 minutes and still must go through review.
+    expect(await (await send({ transcript: 'Dentist tomorrow at 11 AM' })).json()).toEqual({
+      ...event, endAt: new Date(event.endAt).toISOString(),
+    });
     answer({ ...event, startAt: event.endAt });
     expect(await (await send()).json()).toMatchObject({ action: 'clarify' });
     answer({ ...event, allowScheduleConflict: true });

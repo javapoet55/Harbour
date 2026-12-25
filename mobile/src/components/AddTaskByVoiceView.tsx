@@ -130,6 +130,7 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
             {voice.phase ? <>
               <VoiceOrb muted={false} phase={voice.phase === 'Listening…' ? 'userSpeaking' : 'processing'} />
               <Text testID="voice-status" accessibilityLiveRegion="polite" style={[styles.title2, styles.centred, { color: colors.link }]}>{voice.phase}</Text>
+              {voice.phase === 'Speaking…' && action('Interrupt reply', voice.interrupt)}
               {action('Stop', voice.stop)}
             </> : <>
               {action('Start listening', () => void voice.listen(), true)}

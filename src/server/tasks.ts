@@ -31,13 +31,14 @@ export async function createTask(input: {
   notifyCall?: boolean;
   listId?: string | null;
   idempotencyKey?: string;
+  onReplay?: () => void;
   projectId?: string | null;
 }) {
   if (!input.title.trim() || input.title.length > 200 || (input.durationMin !== undefined && (!Number.isInteger(input.durationMin) || input.durationMin < 1 || input.durationMin > 1440))) throw new Error('INVALID_TASK');
   if ([input.startAt, input.dueAt, input.reminderAt].some((date) => date && !Number.isFinite(+date))) throw new Error('INVALID_TASK');
   if (input.idempotencyKey) {
     const existing = await prisma.task.findFirst({ where: { idempotencyKey: input.idempotencyKey, userId: input.userId } });
-    if (existing) return existing;
+    if (existing) { input.onReplay?.(); return existing; }
   }
   const user = await prisma.user.findUniqueOrThrow({ where: { id: input.userId }, select: { timeZone: true } });
   try { return await prisma.$transaction(async tx => {
@@ -75,7 +76,7 @@ export async function createTask(input: {
     // Concurrent retries can both miss the initial read; the unique key picks one winner.
     if (input.idempotencyKey && error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
       const existing = await prisma.task.findFirst({ where: { userId: input.userId, idempotencyKey: input.idempotencyKey } });
-      if (existing) return existing;
+      if (existing) { input.onReplay?.(); return existing; }
     }
     throw error;
   }

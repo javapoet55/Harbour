@@ -79,6 +79,9 @@ private struct VoiceConversationView: View {
     private let executor: VoiceToolExecutor
     private let transport: VoiceWebRTCTransport
     @AppStorage(AppVoice.volumeStorageKey) private var voiceLevel = AppVoice.defaultVolume
+    @State private var reviewTask: NexdoTask?
+    @State private var reviewEvent: CalendarEvent?
+    @AppStorage("voice.interruptOnSpeech") private var handsFree = false
     @State private var showingSpeaker = false
     @State private var routingSpeaker = false
     @State private var taskDraft = ""
@@ -140,7 +143,21 @@ private struct VoiceConversationView: View {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
                         Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Include the date and start time. Default duration: 30 minutes." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
-                        orb
+                        if usesDeviceDictation && spoken.interruptible {
+                            Button { spoken.interruptReply() } label: {
+                                VStack {
+                                    orb
+                                    Text("Tap to interrupt").font(.subheadline.bold())
+                                }
+                            }.buttonStyle(.plain).accessibilityLabel("Interrupt reply and listen")
+                        } else { orb }
+                        if usesDeviceDictation && spoken.canUndo {
+                            Button("Undo or review last save") {
+                                spoken.stop()
+                                if calendarOnly { reviewEvent = spoken.lastEvent }
+                                else { reviewTask = spoken.tasks.last }
+                            }
+                        }
                         if usesDeviceDictation && !needsConsent && !calendarOnly {
                             Text("Replies use an AI-generated OpenAI voice.").font(.footnote).foregroundStyle(Color.nexdoSecondary)
                         }
@@ -182,7 +199,7 @@ private struct VoiceConversationView: View {
                         } else if !usesDeviceDictation && phase == .paused {
                             Button("Resume") { Task { await voice.resumeAfterAudioInterruption() } }
                                 .voicePrimary()
-                        } else if spoken.appointment == nil && (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering && !spoken.limitReached {
+                        } else if spoken.appointment == nil && (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering && !spoken.limitReached && !spoken.uncertain {
                             Button("Try again") {
                                 if phase == .idle { taskDraft = ""; startupRequest = UUID() }
                                 else { beginAutomaticRecovery(resetAttempts: true) }
@@ -191,6 +208,13 @@ private struct VoiceConversationView: View {
                         }
                         if usesDeviceDictation && !needsConsent && spoken.canUseKeyboard && !starting {
                             VStack(spacing: 12) {
+                                if spoken.awaitingPeriod {
+                                    HStack {
+                                        ForEach(["AM", "PM"], id: \.self) { period in
+                                            Button(period) { spoken.submitKeyboard(period) { dismiss() } }.voicePrimary()
+                                        }
+                                    }
+                                }
                                 TextField(calendarOnly ? "Dictate or type your event" : askMode ? "Dictate or type your question" : "Dictate or type your task", text: $taskDraft, axis: .vertical)
                                     .textFieldStyle(.roundedBorder)
                                     .lineLimit(1...5)
@@ -221,7 +245,7 @@ private struct VoiceConversationView: View {
                                     }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                                 }
                             }
-                        } else if transcript.isEmpty && !spoken.limitReached {
+                        } else if transcript.isEmpty && !spoken.limitReached && !spoken.uncertain {
                             if calendarOnly {
                                 Text("“Lunch Friday at noon”")
                                     .font(.subheadline)
@@ -244,7 +268,7 @@ private struct VoiceConversationView: View {
                         else if muted { spoken.resume { dismiss() } }
                         else { spoken.pause() }
                     } label: { Label(muted ? "Unmute" : "Mute", systemImage: muted ? "mic.slash.fill" : "mic.fill") }
-                        .disabled(usesDeviceDictation ? !(spoken.capturing || muted) : starting || recovering || [.idle, .connecting, .reconnecting, .paused, .closing, .disconnected, .connectionLost].contains(phase))
+                        .disabled(usesDeviceDictation ? !(spoken.capturing || spoken.interruptible || muted) : starting || recovering || [.idle, .connecting, .reconnecting, .paused, .closing, .disconnected, .connectionLost].contains(phase))
                     Spacer()
                     Button { updateAudioOutput(); showingSpeaker = true; if !usesDeviceDictation { activateDeviceSpeaker() } } label: {
                         Label("Speaker", systemImage: "speaker.wave.2.fill")
@@ -253,7 +277,7 @@ private struct VoiceConversationView: View {
                     Button {
                         if usesDeviceDictation {
                             if (calendarOnly || askMode) && phase == .listening && transcript.isEmpty { spoken.stop(); dismiss() }
-                            else if spoken.canUseKeyboard && !taskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            else if spoken.canUseKeyboard && spoken.recoveryText.isEmpty && !taskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 spoken.submitKeyboard(taskDraft, closeAfterSave: true) { dismiss() }
                                 taskDraft = ""
                             } else if spoken.capturing || phase == .processing || phase == .toolExecution { spoken.done() }
@@ -267,6 +291,17 @@ private struct VoiceConversationView: View {
                 }.padding(24)
             }
         }.tint(calendarOnly && colorScheme == .dark ? Color(red: 0.77, green: 0.72, blue: 1) : .nexdoIndigo)
+        .onChange(of: spoken.canUseKeyboard) { _, enabled in
+            if enabled { taskDraft = spoken.recoveryText }
+        }
+        .sheet(item: $reviewTask, onDismiss: { dismiss() }) { task in
+            TaskDetailsView(task: model.tasks.first { $0.id == task.id } ?? task)
+        }
+        .sheet(item: $reviewEvent, onDismiss: { dismiss() }) { event in
+            CalendarEventDetailsView(event: event, fallbackTimeZone: model.profile?.timeZone ?? TimeZone.current.identifier) {
+                await model.refresh()
+            }
+        }
         .sheet(isPresented: $showingSpeaker) {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
@@ -275,6 +310,10 @@ private struct VoiceConversationView: View {
                     Button("Done") { showingSpeaker = false }
                 }
                 Label(audioOutput, systemImage: "speaker.wave.2.fill")
+                if #available(iOS 18.2, *), usesDeviceDictation, AVAudioSession.sharedInstance().isEchoCancelledInputAvailable {
+                    Toggle("Interrupt by speaking (beta)", isOn: $handsFree)
+                    Text("Listen locally during replies on the iPhone speaker when echo cancellation is available. You can always tap the mic to interrupt.").font(.footnote)
+                }
                 if !usesDeviceDictation {
                     Button("Use device speaker", action: activateDeviceSpeaker)
                         .voicePrimary()
@@ -364,7 +403,7 @@ private struct VoiceConversationView: View {
             guard let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             if usesDeviceDictation {
-                if type == .began && spoken.phase != .connecting { spoken.stop() }
+                if type == .began { spoken.lostInput() }
                 return
             }
             if type == .began { voice.pauseForAudioInterruption() }
@@ -378,7 +417,7 @@ private struct VoiceConversationView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { event in
             updateAudioOutput()
             if (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                if usesDeviceDictation { spoken.stop() }
+                if usesDeviceDictation { spoken.lostInput() }
                 else { Task { await voice.recoverAudioRoute() } }
             }
         }
@@ -430,6 +469,11 @@ private struct VoiceConversationView: View {
                 Text(warning).foregroundStyle(.orange)
                 if spoken.capturing || phase == .assistantSpeaking || phase == .connecting {
                     Text("Say “Save anyway”, “Dictate again”, or “Cancel”.").font(.callout)
+                }
+            }
+            ForEach(Array(spoken.alternatives.enumerated()), id: \.offset) { index, instant in
+                if let option = event.moving(to: instant), let range = option.displayRange(in: zone) {
+                    Button(range) { spoken.chooseAlternative(index) }.voicePrimary()
                 }
             }
             Button("Save anyway") {

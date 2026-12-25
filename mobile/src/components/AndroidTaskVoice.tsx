@@ -15,6 +15,7 @@ import { useAppearance } from '../store/appearance';
 import { useConsent } from '../store/consent';
 import { useSession } from '../store/session';
 import { useTheme } from '../theme';
+import { endsConversation } from '../voice/screened';
 import { nextPending, taskGreeting, type TaskVoicePlan } from '../voice/task-greeting';
 
 const voice = requireOptionalNativeModule<{ listen(): Promise<string>; stop(): Promise<void> }>('NexdoVoice');
@@ -88,12 +89,18 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
         await say(taskGreeting(profile?.name)); if (!valid()) return;
         greeted.current = true;
       }
+      let misses = 0;
       while (valid()) {
         if (Date.now() - started >= usage.remainingSeconds * 1000) throw Error('Your monthly voice minutes are used up.');
         setPhase('Listening…');
         const words = (await voice.listen()).trim();
         if (!valid()) return;
-        if (!words) { setMessage('Tap Start listening to try again.'); return; }
+        if (endsConversation(words)) { pending.current = undefined; await say('You’re all set.'); return; }
+        if (!words) {
+          if (++misses >= 2) { setMessage('Try again or type the task manually.'); return; }
+          await say('Could you repeat that?'); continue;
+        }
+        misses = 0;
         setPhase('Planning…');
         const result = await getApi().post<TaskVoicePlan>('/api/voice/task-plan',
           { consent: true, realtime: true, transcript: words, ...(pending.current ? { pending: pending.current } : {}) },
@@ -132,6 +139,7 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
           { text: 'Cancel', style: 'cancel', onPress: conflict.cancel }, { text: 'Save anyway', onPress: conflict.confirm },
         ], { cancelable: true, onDismiss: conflict.cancel }));
       if (useSession.getState().profile?.id !== owner) return;
+      if (!result.task?.id || result.task.title !== draft.title) throw Error('Check Tasks to verify the save.');
       replaceTask(queryClient, result.task);
       void queryClient.invalidateQueries({ queryKey: queryKeys.agenda.all() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all() });
@@ -146,6 +154,7 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
       <Text style={[typography.body, { color: colors.secondary }]}>Your voice is transcribed on this device. Only screened text is shared for task planning. Review the task before saving it.</Text>
       {!consent.ai || !consent.voice ? <Button title="Allow voice and AI" onPress={() => consent.setConsent({ ai: true, voice: true })} /> : <>
         <Text accessibilityLiveRegion="polite" style={{ color: colors.ink }}>{message || taskGreeting(profile?.name)}</Text>
+        {phase === 'Speaking…' && <Button title="Interrupt reply" onPress={() => void Speech.stop()} />}
         {phase ? <Button title={'Stop · ' + phase} onPress={stop} /> : draft ? <View style={{ gap: 12 }}>
           <Text style={{ color: colors.ink, fontWeight: '700' }}>{draft.title}</Text>
           <Text style={{ color: colors.secondary }}>{draft.scheduledAt ? new Date(draft.scheduledAt).toLocaleString() : 'Unscheduled'} · {draft.durationMin} minutes</Text>
