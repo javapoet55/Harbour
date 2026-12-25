@@ -70,7 +70,7 @@ it('requires consent, reviews before writing, and requires separate overlap appr
   mockListen.mockResolvedValueOnce('Dentist tomorrow at ten AM for 30 minutes');
   mockPost.mockResolvedValueOnce(review);
   mockRequest.mockResolvedValueOnce({ success: false, requiresConfirmation: true, warnings: ['Busy'] })
-    .mockResolvedValueOnce({ success: true });
+    .mockResolvedValueOnce({ success: true, event: { ...event, id: 'event-1' } });
   await show();
   expect(mockListen).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByText('Allow and start'));
@@ -115,7 +115,7 @@ it('waits for speech to finish and only overrides the same event on a local expl
   expect(mockPlay.mock.calls[0][0][0]).toMatch(/conflicts.*save anyway.*dictate again.*cancel/i);
   expect(mockListen).toHaveBeenCalledTimes(1);
   mockListen.mockResolvedValueOnce('Yes, save it anyway!');
-  mockRequest.mockResolvedValueOnce({ success: true });
+  mockRequest.mockResolvedValueOnce({ success: true, event: { ...event, id: 'event-1' } });
   await act(async () => { mockPlay.mock.calls[0][1].onFinished(); });
   await screen.findByText(/Event saved/);
   expect(mockPost).toHaveBeenCalledTimes(1);

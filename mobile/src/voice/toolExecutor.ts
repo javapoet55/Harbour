@@ -113,11 +113,19 @@ export class VoiceToolExecutor implements VoiceToolExecuting {
 
     // `AppModel.executeVoiceTool` (NexdoApp.swift:609-630).
     const folder = this.options.projectId && FOLDER_TOOLS.includes(name) ? { projectId: this.options.projectId } : {};
-    const response = await getApi().request<Record<string, unknown>>(TOOL_PATH, {
-      method: 'POST',
-      body: { consent: true, scope: this.options.scope, sessionId, callId, name, ...folder, arguments: args },
-      timeoutMs: 30_000,
-    });
+    const body = { consent: true, scope: this.options.scope, sessionId, callId, name, ...folder, arguments: args };
+    let response: Record<string, unknown>;
+    try {
+      response = await getApi().request<Record<string, unknown>>(TOOL_PATH, { method: 'POST', body, timeoutMs: 30_000 });
+    } catch (error) {
+      if (name !== 'create_task' && name !== 'create_calendar_event') throw error;
+      this.assertOwner();
+      response = await getApi().request<Record<string, unknown>>(TOOL_PATH, {
+        method: 'POST', body: { ...body, verifyOnly: true }, timeoutMs: 10_000,
+      });
+    }
+    if (this.options.currentOwnerId() !== this.options.ownerId) return { success: false };
+    this.assertOwner();
 
     // "Only reconcile this account. A dismissed voice screen does not discard a saved task."
     if (this.options.currentOwnerId() === this.options.ownerId && response.success === true) {

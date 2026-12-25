@@ -6,6 +6,31 @@ final class VoicePlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var isPlaying = false
     @Published private(set) var error: String?
     private var ownsAudioSession = false
+    var requestEchoControl = false
+    private(set) var monitoring = false
+
+    // Transfer the live session to dictation without losing the first words.
+    func interruptKeepingInput() {
+        guard monitoring else { return }
+        ownsAudioSession = false
+        stop()
+    }
+
+    private func activateEchoControl(_ session: AVAudioSession) -> Bool {
+        guard #available(iOS 18.2, *), requestEchoControl,
+              session.currentRoute.outputs.first?.portType == .builtInSpeaker,
+              session.isEchoCancelledInputAvailable else { return false }
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            try session.setPrefersEchoCancelledInput(true)
+            try session.setActive(true)
+            if session.isEchoCancelledInputEnabled,
+               session.currentRoute.inputs.first?.portType == .builtInMic,
+               session.currentRoute.outputs.first?.portType == .builtInSpeaker { return true }
+        } catch { /* Conventional playback remains available. */ }
+        try? session.setActive(false)
+        return false
+    }
     private var player: AVAudioPlayer?
     private var completion: ((Bool) -> Void)?
     private var voiceVolumeObserver: NSObjectProtocol?
@@ -24,8 +49,12 @@ final class VoicePlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
         completion = onComplete
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio)
-            try session.setActive(true)
+            monitoring = activateEchoControl(session)
+            requestEchoControl = false
+            if !monitoring {
+                try session.setCategory(.playback, mode: .spokenAudio)
+                try session.setActive(true)
+            }
             ownsAudioSession = true
             let next = try AVAudioPlayer(data: data)
             next.delegate = self
@@ -46,6 +75,7 @@ final class VoicePlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func stop() { completion = nil; player?.delegate = nil; player?.stop(); player = nil; isPlaying = false; error = nil; releaseAudioSession() }
     private func releaseAudioSession() {
         // An idle playback object must not deactivate a live WebRTC microphone.
+        monitoring = false
         guard ownsAudioSession else { return }
         ownsAudioSession = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

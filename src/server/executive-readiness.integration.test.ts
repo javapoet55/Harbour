@@ -77,6 +77,9 @@ describe('full authenticated API → real SQLite → engines → real provider a
     await ask('I have 45 minutes free. What should I do?'); // another screen's recommendation
     const why = await ask('Why?', { contextActionId: result.body.contextActionId });
     expect(why.body.spoken).toContain('Critical proposal');
+    const first = await ask("What's the first one?", { contextActionId: result.body.contextActionId });
+    expect(first.body.spoken).toContain('Critical proposal');
+    expect(first.body.contextActionId).toBe(result.body.contextActionId);
     expect(await prisma.task.findMany({ where: { userId } })).toEqual(before);
     expect(writes()).toEqual([]);
     await writeSession(otherId);

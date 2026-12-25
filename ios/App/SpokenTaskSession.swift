@@ -3,7 +3,7 @@ import Combine
 import OSLog
 
 enum TaskSpeechEvent: Sendable {
-    case ready(input: String), activity, speechEnded
+    case ready(input: String), activity, speechEnded, unrecognized
     case words(String, final: Bool)
     case failed(String)
 }
@@ -16,7 +16,7 @@ protocol TaskSpeechInput: Sendable {
 }
 
 /// Capture one utterance at a time. Raw audio stays on this phone and the
-/// microphone is released before the app can play its own OpenAI reply.
+/// optional interruption monitor requires verified local echo cancellation.
 @MainActor
 final class SpokenTaskSession: ObservableObject {
     @Published private(set) var phase = VoicePhase.idle
@@ -38,6 +38,7 @@ final class SpokenTaskSession: ObservableObject {
     private let playback = VoicePlayback()
     private let input: any TaskSpeechInput
     @Published private(set) var appointment: SpokenCalendarPlan.Appointment?
+    @Published private(set) var alternatives: [String] = []
     private var calendarOnly = false
     private var appointmentCallID = UUID()
     private var dictatedAppointment = false
@@ -56,7 +57,17 @@ final class SpokenTaskSession: ObservableObject {
     private var silence: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var welcome = SpokenTaskWelcome()
-    private var pending: String?
+    private var draft = SpokenDraft()
+    private var taskCallID = UUID()
+    @Published private(set) var uncertain = false
+    @Published private(set) var recoveryText = ""
+    @Published private(set) var lastEvent: CalendarEvent?
+    private var pending: String? { draft.pending }
+    private var lastReceipt: String?
+    private var turnStarted = Date()
+    var interruptible: Bool { phase == .assistantSpeaking && !calendarConflict }
+    var awaitingPeriod: Bool { draft.field == .period && canUseKeyboard }
+    var canUndo: Bool { !askMode && lastReceipt != nil && !uncertain && ((capturing && transcript.isEmpty) || interruptible) }
     private var askingForMore = false
     private var proposed: SpokenTaskPlan.Mutation?
     private var onFinish: (() -> Void)?
@@ -79,7 +90,7 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, calendarOnly: Bool = false, onFinish: @escaping () -> Void) async {
-        guard phase == .idle, appointment == nil, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
+        guard phase == .idle, appointment == nil, proposed == nil, !uncertain, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
         self.model = model
         self.owner = owner
         self.calendarOnly = calendarOnly
@@ -88,6 +99,8 @@ final class SpokenTaskSession: ObservableObject {
         self.onFinish = onFinish
         error = nil
         canUseKeyboard = false
+        recoveryText = ""
+        draft.misses = 0
         needsSettings = false
         phase = .connecting
         let token = generation
@@ -146,8 +159,9 @@ final class SpokenTaskSession: ObservableObject {
         conflict = nil
         proposed = nil
         appointment = nil
+        alternatives = []
         dictatedAppointment = false
-        pending = nil
+        draft = SpokenDraft()
         askingForMore = false
         onFinish = nil
     }
@@ -159,10 +173,10 @@ final class SpokenTaskSession: ObservableObject {
             return
         }
         let followUp = askingForMore
-        let clarification = pending
+        let clarification = draft
         stop()
         askingForMore = followUp
-        pending = clarification
+        draft = clarification
         phase = .paused
     }
 
@@ -174,8 +188,62 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     private func fail(_ message: String) {
+        let saved = draft
+        let followUp = askingForMore
         stop()
+        draft = saved
+        askingForMore = followUp
         error = message
+    }
+
+    func interruptReply() {
+        guard interruptible, valid(generation) else { return }
+        generation = UUID()
+        work?.cancel()
+        playback.stop()
+        releaseMicrophone()
+        reply = ""
+        listen()
+    }
+
+    func lostInput() {
+        guard ![.toolExecution, .processing, .idle, .closing].contains(phase) else { return }
+        if calendarConflict { endConflictTurn(); return }
+        recover("Audio was interrupted. Resume or edit your request below.")
+    }
+
+    private func recover(_ message: String) {
+        let fragment = capturing || waitingForFinal || phase == .processing || phase == .toolExecution || phase == .idle ? transcript : ""
+        recoveryText = [pending, fragment].compactMap { $0 }.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        fail(message)
+        canUseKeyboard = true
+    }
+
+    private func miss() {
+        if calendarConflict { endConflictTurn(); return }
+        if finishAfterSave && transcript.isEmpty && !tasks.isEmpty { finishSession(); return }
+        draft.misses += 1
+        guard draft.misses < 2, !finishAfterSave else {
+            recover("I couldn’t catch that. Edit your request below or try again.")
+            return
+        }
+        let question = draft.question ?? (askingForMore ? "Anything else to add?" :
+            askMode ? "Could you repeat your question?" : calendarOnly ? "Could you repeat the event?" : "Could you repeat the task?")
+        generation = UUID()
+        releaseMicrophone()
+        phase = .processing
+        let token = generation
+        work = Task { await speak(question, token: token) }
+    }
+
+    private func planningFailed(_ failure: Error) {
+        guard !stopIfLimited(failure) else { return }
+        recover(failure is URLError ? "Connection lost. Edit or retry your request when online." : failure.localizedDescription)
+    }
+
+    private func unverified(_ message: String) {
+        uncertain = true
+        fail(message)
     }
 
     private func stopIfLimited(_ failure: Error) -> Bool {
@@ -239,7 +307,7 @@ final class SpokenTaskSession: ObservableObject {
             guard capturing else { return }
             // A brief pause after the first word can precede a longer task.
             // Keep the existing timer running instead of ending input early.
-            if needsMoreSpeech && silence != nil { return }
+            if silence != nil { return }
             Self.log.info("Finishing task dictation after speech paused")
             submit()
         case let .words(text, final):
@@ -259,6 +327,9 @@ final class SpokenTaskSession: ObservableObject {
                 }
             }
             if final { planTranscript() }
+        case .unrecognized:
+            guard capturing || waitingForFinal else { return }
+            if !transcript.isEmpty && waitingForFinal { planTranscript() } else { miss() }
         case let .failed(message):
             guard capturing || waitingForFinal || phase == .connecting else { return }
             if calendarConflict { endConflictTurn(); return }
@@ -266,8 +337,7 @@ final class SpokenTaskSession: ObservableObject {
             if waitingForFinal && (!transcript.isEmpty || (finishAfterSave && !tasks.isEmpty)) { planTranscript() }
             else {
                 reply = ""
-                fail(message)
-                canUseKeyboard = true
+                recover(message)
             }
         }
     }
@@ -280,18 +350,18 @@ final class SpokenTaskSession: ObservableObject {
         canUseKeyboard = false
         self.onFinish = onFinish
         finishAfterSave = closeAfterSave
+        draft.misses = 0
+        if !recoveryText.isEmpty && !(draft.field == .period && ["am", "pm"].contains(SpokenTurn(trimmed).phrase)) {
+            draft = SpokenDraft()
+        }
+        recoveryText = ""
         transcript = trimmed
         waitingForFinal = true
         planTranscript(typed: true)
     }
 
-    private var needsMoreSpeech: Bool {
-        pending == nil && !askingForMore && !transcript.isEmpty &&
-            !transcript.contains(where: { $0.isWhitespace })
-    }
-
     private func waitForPause(_ token: UUID) {
-        let delay = needsMoreSpeech ? 1900 : 1050
+        let delay = SpokenTurn(transcript).pauseMS(expectingAnswer: askingForMore || calendarConflict || pending != nil)
         silence?.cancel()
         silence = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
@@ -351,15 +421,22 @@ final class SpokenTaskSession: ObservableObject {
         // Never approve an overlap from partial words, an error or a timeout.
         if calendarConflict { endConflictTurn(); return }
         if calendarOnly { dictatedAppointment = !typed }
-        guard !transcript.isEmpty else {
-            reply = ""
-            if finishAfterSave && !tasks.isEmpty { finishSession() }
+        let command = SpokenTurn(transcript)
+        guard !command.phrase.isEmpty, !command.unfinished else {
+            if typed { recover("Please finish your request before sending.") }
             else {
-                fail(calendarOnly ? "I didn’t catch the event. Try again or type it below." : askMode ? "I didn’t catch your question. Please try again." : "I didn’t catch a task. Try again or dictate with the keyboard below.")
-                canUseKeyboard = true
+                if !askMode && draft.misses == 0 && command.phrase.contains(" ") {
+                    let prompt = command.phrase.hasSuffix(" at") ? "What time?" : "Please finish your thought."
+                    if draft.clarify(transcript, question: prompt) {
+                        draft.misses = 0
+                        transcript = ""
+                    }
+                }
+                miss()
             }
             return
         }
+        turnStarted = Date()
         phase = .processing
         generation = UUID()
         releaseMicrophone()
@@ -371,30 +448,44 @@ final class SpokenTaskSession: ObservableObject {
         askingForMore = false
         work = Task {
             guard valid(token) else { return }
+            if command.endsSession || (followUp && TaskFollowUpAnswer(text) == .decline) {
+                draft = SpokenDraft()
+                await speak("You’re all set.", token: token, closing: true)
+                return
+            }
+            if ["stop talking", "stop", "wait"].contains(command.phrase) { listen(); return }
+            if !askMode && (command.recall || command.undo) {
+                askingForMore = followUp
+                let response = command.undo ? "Tap Undo to review before removing it." : lastReceipt
+                await speak(lastReceipt == nil ? "Nothing has been saved in this session." : response ?? "", token: token)
+                return
+            }
             if calendarOnly {
                 await planAppointment(text, model: model, token: token)
                 return
             }
             if askMode {
+                if ["yes", "yes please", "apply", "apply plan", "apply the plan", "confirm", "approve", "no", "reject", "keep current plan", "keep my current plan"].contains(command.phrase) {
+                    await speak("Please review any proposed changes on screen.", token: token, closing: model.turn?.confirmation != nil)
+                    return
+                }
                 guard await model.ask(text), let turn = model.turn else {
-                    if valid(token) { fail("Nexdo couldn’t answer that question. Please try again.") }
+                    if valid(token) { recover(model.error ?? "NexDo couldn’t answer. Please retry your question.") }
                     return
                 }
                 guard valid(token) else { return }
                 // Return proposals to AskResponseView for explicit review. Never
                 // turn a spoken follow-up into automatic approval.
                 if finishAfterSave { finishSession(); return }
+                draft = SpokenDraft()
                 let answer = turn.spoken.isEmpty ? turn.visual.summary : turn.spoken
                 await speak(answer, token: token, closing: turn.confirmation != nil)
                 return
             }
             switch TaskFollowUpAnswer(text) {
-            case .decline where followUp:
-                await speak("You’re all set.", token: token, closing: true)
-                return
             case .next,
                  .accept where followUp:
-                pending = nil
+                draft = SpokenDraft()
                 finishAfterSave = false
                 await speak("Of course. What would you like to add?", token: token)
                 return
@@ -411,21 +502,29 @@ final class SpokenTaskSession: ObservableObject {
                     else { await speak("You’re all set.", token: token, closing: true) }
                 case .clarify:
                     finishAfterSave = false
-                    pending = plan.resetPending == true ? nil : String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
-                    await speak(plan.question ?? "What would you like to add?", token: token)
+                    let prompt = plan.question ?? "What would you like to add?"
+                    if plan.resetPending == true {
+                        let misses = draft.misses + 1
+                        draft = SpokenDraft()
+                        draft.misses = misses
+                        if misses >= 2 { recover("Please edit your task below.") }
+                        else { await speak(prompt, token: token) }
+                    } else if draft.clarify(text, question: prompt) {
+                        await speak(prompt, token: token)
+                    } else { recover("Please edit your task below.") }
                 case .create, .correct:
-                    pending = nil
                     let mutation = try plan.mutation(lastID: tasks.last?.id)
+                    taskCallID = UUID()
                     await save(mutation, token: token)
                 }
             } catch {
-                if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
+                if valid(token) { planningFailed(error) }
             }
         }
     }
 
     private func planAppointment(_ text: String, model: AppModel, token: UUID) async {
-        if case .decline = TaskFollowUpAnswer(text) { finishSession(); return }
+        if pending == nil, case .decline = TaskFollowUpAnswer(text) { finishSession(); return }
         do {
             let plan = try await model.spokenCalendarPlan(text, pending: pending)
             guard valid(token) else { return }
@@ -433,16 +532,16 @@ final class SpokenTaskSession: ObservableObject {
             case .finish: finishSession()
             case .clarify:
                 finishAfterSave = false
-                pending = String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
-                await speak(plan.question ?? "What date and start time should I use?", token: token)
+                let prompt = plan.question ?? "What date and start time should I use?"
+                guard draft.clarify(text, question: prompt) else { recover("Please edit your event below."); return }
+                await speak(prompt, token: token)
             case .review:
                 let event = try plan.appointment()
                 appointmentCallID = UUID()
-                pending = nil
                 saveAppointment(event, overridingConflict: false)
             }
         } catch {
-            if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
+            if valid(token) { planningFailed(error) }
         }
     }
 
@@ -463,10 +562,15 @@ final class SpokenTaskSession: ObservableObject {
         guard calendarConflict, valid(generation), dictatedAppointment,
               let model, model.profile?.preference?.voiceEnabled != false,
               AppVoice.volume > 0 else { phase = .idle; return }
-        let prompt = repeatedConflictPrompt ? CalendarConflictChoice.retry : CalendarConflictChoice.prompt
+        let times = alternatives.compactMap(ServerDate.parse).map {
+            SpokenTaskConfirmation.when($0, timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
+        }
+        let options = times.isEmpty ? CalendarConflictChoice.prompt :
+            "That overlaps. I found " + times.joined(separator: " or ") + ". Which works? You can also say save anyway or cancel."
+        let prompt = repeatedConflictPrompt ? CalendarConflictChoice.retry : options
         let token = generation
         phase = .assistantSpeaking
-        work = Task {
+        work = Task { [self] in
             do {
                 let audio = try await model.spokenTaskAudio(for: prompt)
                 guard valid(token) else { return }
@@ -485,7 +589,19 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
+    func chooseAlternative(_ index: Int, minutes: Int? = nil) {
+        guard calendarConflict, alternatives.indices.contains(index),
+              let revised = appointment?.moving(to: alternatives[index], minutes: minutes) else { return }
+        endConflictTurn()
+        appointmentCallID = UUID()
+        saveAppointment(revised, overridingConflict: false)
+    }
+
     private func handleConflictReply(_ words: String) {
+        if let choice = SpokenTurn(words).option(count: alternatives.count) {
+            chooseAlternative(choice.index, minutes: choice.minutes)
+            return
+        }
         switch CalendarConflictChoice(words) {
         case .save: confirmAppointment()
         case .cancel: finishSession()
@@ -493,7 +609,7 @@ final class SpokenTaskSession: ObservableObject {
             endConflictTurn()
             appointment = nil
             conflict = nil
-            pending = nil
+            draft = SpokenDraft()
             listen()
         case .unclear:
             endConflictTurn()
@@ -512,6 +628,7 @@ final class SpokenTaskSession: ObservableObject {
     private func saveAppointment(_ event: SpokenCalendarPlan.Appointment, overridingConflict: Bool) {
         guard valid(generation), let executor, let model else { return }
         var input = event
+        alternatives = []
         if overridingConflict { input.allowScheduleConflict = true }
         let token = generation
         phase = .toolExecution
@@ -522,7 +639,9 @@ final class SpokenTaskSession: ObservableObject {
             struct Result: Decodable {
                 let success: Bool
                 let event: CalendarEvent?
+                let alternatives: [String]?
                 let requiresConfirmation: Bool?
+                let uncertain: Bool?
                 let warnings: [String]?
                 let error: String?
             }
@@ -531,16 +650,18 @@ final class SpokenTaskSession: ObservableObject {
                                                       sessionID: sessionID, callID: appointmentCallID.uuidString)
                 guard valid(token) else { return }
                 let result = try JSONDecoder().decode(Result.self, from: data)
+                if result.uncertain == true { throw APIError.invalidResponse }
                 if result.requiresConfirmation == true {
                     finishAfterSave = false
                     conflict = result.warnings?.joined(separator: "\n") ?? "This time overlaps your schedule."
+                    alternatives = Array((result.alternatives ?? []).filter { event.moving(to: $0) != nil }.prefix(2))
                     appointment = event
                     phase = .idle
                     repeatedConflictPrompt = false
                     if input.allowScheduleConflict != true { askAboutConflict() }
                     return
                 }
-                guard result.success else { fail(result.error ?? "No event was saved. Try again."); return }
+                guard result.success else { recover(result.error ?? "No event was saved. Try again."); return }
                 model.calendarDidChange()
                 // Read back the write without ever replaying the creation request.
                 guard let saved = result.event, !saved.id.isEmpty,
@@ -553,10 +674,14 @@ final class SpokenTaskSession: ObservableObject {
                     $0.title == event.title && ServerDate.parse($0.startAt) == start && ServerDate.parse($0.endAt) == end
                 }
                 guard matches.count == 1, matches.first?.id == saved.id else {
-                    fail(matches.count > 1 ? "Multiple matching events found. Check Calendar before adding another." :
+                    unverified(matches.count > 1 ? "Multiple matching events found. Check Calendar before adding another." :
                          "I couldn’t verify the event in Calendar. Check your schedule before trying again.")
                     return
                 }
+                draft = SpokenDraft()
+                lastEvent = saved
+                askingForMore = true
+                lastReceipt = "Added “\(event.title)” to Calendar."
                 if let warnings = result.warnings, !warnings.isEmpty { error = warnings.joined(separator: "\n") }
                 if finishAfterSave && error == nil { finishSession(); return }
                 let zone = TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current
@@ -564,7 +689,7 @@ final class SpokenTaskSession: ObservableObject {
                 await speak("Added “\(event.title)” to Calendar.\(range)", token: token,
                             spoken: "Event saved. Anything else to add?")
             } catch {
-                if valid(token) { fail("I couldn’t confirm the save. Check Calendar before trying again.") }
+                if valid(token) { unverified("I couldn’t confirm the save. Check Calendar before trying again.") }
             }
         }
     }
@@ -591,15 +716,17 @@ final class SpokenTaskSession: ObservableObject {
         struct Result: Decodable {
             let success: Bool
             let task: NexdoTask?
+            let uncertain: Bool?
             let requiresConfirmation: Bool?
             let warnings: [String]?
             let error: String?
         }
         do {
             let data = try await executor.execute(name: input.tool, arguments: JSONEncoder().encode(input),
-                                                  sessionID: sessionID, callID: UUID().uuidString)
+                                                  sessionID: sessionID, callID: taskCallID.uuidString)
             guard valid(token) else { return }
             let result = try JSONDecoder().decode(Result.self, from: data)
+            if result.uncertain == true { throw APIError.invalidResponse }
             if result.requiresConfirmation == true {
                 finishAfterSave = false
                 proposed = input
@@ -607,10 +734,16 @@ final class SpokenTaskSession: ObservableObject {
                 phase = .idle
                 return
             }
-            guard result.success, let task = result.task else {
-                fail(result.error ?? "No task was saved. Please check the task and try again.")
+            guard result.success else {
+                recover(result.error ?? "No task was saved. Please check the task and try again.")
                 return
             }
+            guard let task = result.task, !task.id.isEmpty, task.title == input.title,
+                  task.durationMin == input.durationMin, input.taskId == nil || task.id == input.taskId,
+                  input.scheduledAt == nil || task.startAt.flatMap(ServerDate.parse) == input.scheduledAt.flatMap(ServerDate.parse)
+            else { throw APIError.invalidResponse }
+            draft = SpokenDraft()
+            lastReceipt = "I saved “\(task.title)”."
             tasks.removeAll { $0.id == task.id }
             tasks.append(task)
             Self.log.info("Voice task save confirmed")
@@ -626,12 +759,41 @@ final class SpokenTaskSession: ObservableObject {
             let spoken = input.taskId == nil ? "Saved. Anything else to add?" : "Updated. Anything else to add?"
             await speak("I’ve \(verb) “\(task.title)”\(when). Anything else to add?", token: token, spoken: spoken)
         } catch {
-            if valid(token) { fail("I couldn’t confirm the save. Check Tasks before trying again.") }
+            if valid(token) { unverified("I couldn’t confirm the save. Check Tasks before trying again.") }
         }
     }
 
+    #if os(iOS)
+    // Opt-in prototype. No hands-free override of conflicts, approval or farewell.
+    private func monitorInterruption(_ output: String, token: UUID) {
+        guard valid(token), playback.monitoring, interruptible,
+              let mic = input as? DeviceTaskSpeechInput else { return }
+        mic.begin(preferPhone: true, shortAnswer: true, monitoring: true) { [weak self, weak mic] event in
+            guard let self, let mic, self.valid(token) else { return }
+            if self.capturing || self.waitingForFinal {
+                self.receive(event, token: token)
+                return
+            }
+            guard self.interruptible, self.playback.monitoring,
+                  case let .words(words, _) = event, SpokenTurn(words).interrupts(output) else { return }
+            self.playback.interruptKeepingInput()
+            mic.takeSession()
+            self.transcript = ""
+            self.reply = ""
+            self.microphone = "iPhone mic"
+            self.phase = .userSpeaking
+            self.armDeadline(token, milliseconds: 35_000)
+            self.receive(event, token: token)
+        }
+    }
+    #endif
+
     private func speak(_ message: String, token: UUID, spoken: String? = nil, closing: Bool = false, chunk: Int = 0) async {
         guard valid(token), let model else { return }
+        if phase == .processing || phase == .toolExecution {
+            let elapsed = Int(Date().timeIntervalSince(turnStarted) * 1000)
+            Self.log.info("Voice feedback after \(elapsed, privacy: .public) ms")
+        }
         reply = message
         phase = closing ? .closing : .assistantSpeaking
         guard model.profile?.preference?.voiceEnabled != false else {
@@ -645,8 +807,12 @@ final class SpokenTaskSession: ObservableObject {
             if askMode { audio = try await model.speechAudio(for: parts[chunk]) }
             else { audio = try await model.spokenTaskAudio(for: parts[chunk]) }
             guard valid(token) else { return }
+            #if os(iOS)
+            playback.requestEchoControl = !closing && preferPhone && UserDefaults.standard.bool(forKey: "voice.interruptOnSpeech")
+            #endif
             playback.play(audio) { [weak self] success in
-                guard let self, self.valid(token) else { return }
+                guard let self, self.valid(token), self.phase == (closing ? .closing : .assistantSpeaking) else { return }
+                self.input.cancel()
                 if success && chunk + 1 < parts.count {
                     self.work = Task { await self.speak(message, token: token, closing: closing, chunk: chunk + 1) }
                     return
@@ -661,6 +827,9 @@ final class SpokenTaskSession: ObservableObject {
                 if !success { self.error = "OpenAI audio couldn’t play. Your reply is shown below." }
                 self.listen()
             }
+            #if os(iOS)
+            monitorInterruption(parts[chunk], token: token)
+            #endif
         } catch {
             guard valid(token) else { return }
             if closing && askMode { finishSession(); return }

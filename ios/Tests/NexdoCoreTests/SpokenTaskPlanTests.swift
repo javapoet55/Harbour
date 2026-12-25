@@ -148,3 +148,53 @@ import Testing
     #expect(event.displayRange(in: pacific)?.hasSuffix(" – " + localEnd) == true)
     #expect(event.displayRange(in: utc)?.hasSuffix(" – " + utcEnd) == true)
 }
+
+@Test func pausesDependOnMeaningAndContext() {
+    for text in ["Buy milk tomorrow at", "actually…", "haircut with", "on Friday and", "um"] {
+        #expect(SpokenTurn(text).unfinished)
+        #expect(SpokenTurn(text).pauseMS(expectingAnswer: true) == 2300)
+    }
+    #expect(SpokenTurn("Buy milk tomorrow at six").pauseMS(expectingAnswer: false) == 1900)
+    #expect(SpokenTurn("Buy milk at 6 PM").pauseMS(expectingAnswer: false) == 950)
+    #expect(SpokenTurn("P.M.").pauseMS(expectingAnswer: true) == 450)
+    #expect(SpokenTurn("I’m done for now!").endsSession)
+    for phrase in ["No, make it noon", "No", "Cancel my appointment", "Stop talking", "Say goodbye to Alex"] {
+        #expect(!SpokenTurn(phrase).endsSession)
+    }
+}
+@Test func preservesPriorDraftUntilClarificationSucceeds() {
+    var draft = SpokenDraft()
+    let progress0 = draft.clarify("Read book tomorrow at 11:30", question: "AM or PM?")
+    #expect(progress0)
+    #expect(draft.field == .period)
+    draft.misses = 1
+    let progress1 = !draft.clarify("what", question: "AM or PM?")
+    #expect(progress1)
+    #expect(draft.pending == "Read book tomorrow at 11:30")
+    let progress2 = draft.clarify("PM", question: "Which day?")
+    #expect(progress2)
+    #expect(draft.misses == 0)
+    #expect(draft.pending == "Read book tomorrow at 11:30 PM")
+}
+
+@Test func interruptionRejectsSpeakerEcho() {
+    let output = "Saved. Anything else to add?"
+    for echo in ["Saved", "Anything else", output, "um", ""] {
+        #expect(!SpokenTurn(echo).interrupts(output))
+    }
+    #expect(SpokenTurn("No, I meant Tuesday").interrupts(output))
+    #expect(SpokenTurn("Stop talking").interrupts(output))
+}
+
+@Test func revisedSlotDropsApprovalAndKeepsLocation() throws {
+    let answer = try #require(SpokenTurn("The second one, but make it 45 minutes.").option(count: 2))
+    #expect(answer.index == 1)
+    let initial = SpokenCalendarPlan.Appointment(title: "Haircut with Alex", startAt: "2099-01-01T15:00:00Z",
+        endAt: "2099-01-01T15:30:00Z", location: "Main Street", notes: "", allowScheduleConflict: true)
+    let event = try #require(initial.moving(to: "2099-01-01T16:00:00Z", minutes: answer.minutes))
+    #expect(event.endAt == "2099-01-01T16:45:00Z")
+    #expect(event.location == initial.location)
+    #expect(event.allowScheduleConflict == nil)
+    #expect(SpokenTurn("second one").option(count: 1) == nil)
+    #expect(SpokenTurn("no, not the first one").option(count: 2) == nil)
+}

@@ -49,6 +49,11 @@ it.each([
     expect(await created.json()).toMatchObject({ success: true, task: {
       title: expectedTitle, durationMin: 30, startAt: expectedAt, dueAt: expectedAt,
     } });
+    const check = { ...payload, verifyOnly: true };
+    const verified = await save(request('realtime/tool', check));
+    expect(await verified.json()).toMatchObject({ success: true, verified: true, task: { title: expectedTitle } });
+    expect((await save(request('realtime/tool', { ...check, callId: randomUUID() }))).status).toBe(409);
+    expect((await save(request('realtime/tool', { ...check, arguments: { ...payload.arguments, title: 'Different' } }))).status).toBe(409);
     const replay = await save(request('realtime/tool', payload));
     expect(replay.status).toBe(200);
     const next = await plan(request('voice/task-plan', {
