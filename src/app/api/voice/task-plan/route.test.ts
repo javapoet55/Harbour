@@ -17,6 +17,37 @@ function answer(value: unknown) {
 }
 beforeEach(() => { vi.stubEnv('OPENAI_API_KEY', 'fixture'); vi.stubGlobal('fetch', upstream); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
+const lunch = {
+  action: 'review', title: 'Lunch', startAt: '2099-01-02T12:00:00-08:00', endAt: null,
+  location: 'Cafe', notes: '', question: '',
+};
+it('defaults Calendar voice events to 30 minutes without a duration question', async () => {
+  answer(lunch);
+  const res = await send({ scope: 'calendar', transcript: 'Lunch Friday at noon' });
+  expect(await res.json()).toEqual({ ...lunch, endAt: '2099-01-02T20:30:00.000Z' });
+  const body = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(body.instructions).toContain('Never ask for a missing duration or end time');
+});
+it('uses elapsed minutes across midnight when a clarification supplies the start', async () => {
+  answer({ ...lunch, startAt: '2099-01-02T23:50:00Z' });
+  const res = await send({ scope: 'calendar', pending: 'Lunch Friday', transcript: '11:50 PM' });
+  expect(await res.json()).toMatchObject({ action: 'review', endAt: '2099-01-03T00:20:00.000Z' });
+});
+it.each(['for an hour', 'until 1 pm'])('respects an explicit length: %s', async phrase => {
+  const event = { ...lunch, endAt: '2099-01-02T13:00:00-08:00' };
+  answer(event);
+  const res = await send({ scope: 'calendar', transcript: 'Lunch Friday at noon ' + phrase });
+  expect(await res.json()).toEqual(event);
+});
+it('does not default an invalid range or turn a clarification into a save', async () => {
+  for (const override of [{ startAt: null }, { title: '' }, { endAt: lunch.startAt },
+    { action: 'clarify', question: 'Did you mean AM or PM?' }]) {
+    answer({ ...lunch, ...override });
+    const res = await send({ scope: 'calendar', transcript: 'Lunch Friday at 12' });
+    expect(await res.json()).toEqual({ action: 'clarify', question: expect.not.stringMatching(/duration|how long/i) });
+  }
+});
+
 it('passes the actual model preflight and returns a text-only draft with the local clock', async () => {
   answer(task);
   const res = await send();

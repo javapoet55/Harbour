@@ -5,6 +5,8 @@ on:
       - 'src/server/calendar-*.ts'
       - 'src/server/event-calendar-writeback.integration.test.ts'
       - 'src/server/voice/tools*.ts'
+      - 'src/server/voice/configuration.ts'
+      - 'src/app/api/voice/task-plan/**'
       - 'src/app/api/realtime/tool/**'
       - 'src/server/core-reliability*.ts'
       - 'src/server/tasks.ts'
@@ -53,6 +55,8 @@ jobs:
           src/server/calendar-sync-batching.integration.test.ts
           src/server/event-calendar-writeback.integration.test.ts
           src/server/voice/tools.test.ts
+          src/server/voice/time-context.test.ts
+          src/app/api/voice/task-plan/route.test.ts
           src/server/voice/manual-calendar.test.ts
           src/app/api/realtime/tool/route.test.ts
           src/server/executive-readiness.integration.test.ts

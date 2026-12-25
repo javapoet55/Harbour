@@ -434,7 +434,7 @@ final class SpokenTaskSession: ObservableObject {
             case .clarify:
                 finishAfterSave = false
                 pending = String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
-                await speak(plan.question ?? "What date, start time and duration?", token: token)
+                await speak(plan.question ?? "What date and start time should I use?", token: token)
             case .review:
                 let event = try plan.appointment()
                 appointmentCallID = UUID()
