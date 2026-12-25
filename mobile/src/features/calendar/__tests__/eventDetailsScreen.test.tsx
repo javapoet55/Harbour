@@ -99,7 +99,7 @@ describe('Event Details', () => {
         startAt: '2026-12-26T00:00:00Z', endAt: '2026-12-26T00:30:00Z' });
       expect(screen.getByTestId('event-details-date')).toHaveTextContent('Friday, Dec 25, 2026');
       expect(screen.getByTestId('event-details-time')).toHaveTextContent('4:00 PM – 4:30 PM');
-      expect(screen.getByTestId('event-details-zone')).toHaveTextContent('30 min');
+      expect(screen.getByTestId('event-details-zone')).toHaveTextContent('30 min · Pacific Time (PST)');
       expect(screen.getByLabelText('Add notes')).toBeTruthy();
       expect(screen.getByLabelText('Add location')).toBeTruthy();
       await fireEvent.press(screen.getByLabelText('Delete Event'));
@@ -121,14 +121,14 @@ describe('Event Details', () => {
     expect(screen.getByRole('header')).toHaveTextContent('Event Details');
     expect(screen.getAllByText('NexDo')).toHaveLength(1);
     expect(screen.getByTestId('event-details-status')).toHaveTextContent('Upcoming');
-    expect(screen.getByTestId('event-details-date')).toHaveTextContent('Sep 16, 2099');
+    expect(screen.getByTestId('event-details-date')).toHaveTextContent('Wednesday, Sep 16, 2099');
     expect(screen.getByTestId('event-details-time')).toHaveTextContent('9:30 AM – 10:30 AM');
-    expect(screen.getByTestId('event-details-zone')).toHaveTextContent('1 hr');
+    expect(screen.getByTestId('event-details-zone')).toHaveTextContent(/^1 hr · (India|Kolkata|Calcutta)/);
     expect(screen.getByTestId('event-details-calendar')).toHaveTextContent('NexDo');
-    expect(screen.getByTestId('event-details-location')).toHaveTextContent('MG Road');
+    expect(within(screen.getByTestId('event-details-location')).getByText('MG Road')).toBeTruthy();
     expect(screen.getAllByText('Bring the forms.')).toHaveLength(1);
     expect(screen.getByLabelText('Mark Complete')).toBeTruthy();
-    // Only the completion action that applies (Android ahead of iOS).
+    // Only the completion action that applies.
     expect(screen.queryByLabelText('Mark Incomplete')).toBeNull();
     expect(screen.getByLabelText('Add to Tasks')).toBeTruthy();
     expect(screen.getByTestId('event-details-delete')).toBeTruthy();
@@ -140,8 +140,8 @@ describe('Event Details', () => {
     expect(screen.getByTestId('event-details-status')).toHaveTextContent('Past');
     expect(screen.getByTestId('event-details-zone')).toHaveTextContent(/UTC|Universal/);
     expect(screen.getByTestId('event-details-time')).toHaveTextContent('3:00 PM – 4:00 PM');
-    expect(screen.getByTestId('event-details-notes')).toHaveTextContent('No notes added.');
-    expect(screen.getByTestId('event-details-location')).toHaveTextContent('No location added');
+    expect(within(screen.getByTestId('event-details-notes')).getByText('No notes added.')).toBeTruthy();
+    expect(within(screen.getByTestId('event-details-location')).getByText('No location added')).toBeTruthy();
     expect(screen.getByLabelText('Mark Complete')).toBeTruthy();
     expect(screen.queryByTestId('event-details-edit-bar')).toBeNull();
     expect(screen.queryByTestId('event-details-edit-notes')).toBeNull();
