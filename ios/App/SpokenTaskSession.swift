@@ -37,6 +37,9 @@ final class SpokenTaskSession: ObservableObject {
     private var generation = UUID()
     private let playback = VoicePlayback()
     private let input: any TaskSpeechInput
+    @Published private(set) var appointment: SpokenCalendarPlan.Appointment?
+    private var calendarOnly = false
+    private var appointmentCallID = UUID()
     private var askMode = false
     private var finishAfterSave = false
     private var waitingForFinal = false
@@ -59,23 +62,25 @@ final class SpokenTaskSession: ObservableObject {
     var status: String {
         if limitReached { return "Voice limit reached" }
         if conflict != nil { return "Schedule conflict" }
+        if appointment != nil && phase == .idle { return "Review event" }
         switch phase {
         case .connecting: return "Preparing microphone…"
         case .listening: return "Listening…"
         case .userSpeaking: return "Hearing you…"
         case .processing: return waitingForFinal ? "Finishing dictation…" : "Understanding…"
-        case .toolExecution: return "Saving task…"
+        case .toolExecution: return calendarOnly ? "Saving event…" : "Saving task…"
         case .assistantSpeaking, .closing: return "Speaking…"
         case .paused: return "Muted"
         default: return error == nil ? "Ready" : "Voice paused"
         }
     }
 
-    func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, onFinish: @escaping () -> Void) async {
-        guard phase == .idle, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
+    func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, calendarOnly: Bool = false, onFinish: @escaping () -> Void) async {
+        guard phase == .idle, appointment == nil, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
         self.model = model
         self.owner = owner
-        self.askMode = askMode
+        self.calendarOnly = calendarOnly
+        self.askMode = askMode && !calendarOnly
         self.executor = executor
         self.onFinish = onFinish
         error = nil
@@ -94,12 +99,11 @@ final class SpokenTaskSession: ObservableObject {
         guard valid(token) else { return }
         guard authorized else {
             needsSettings = true
-            fail(askMode ? "Allow Speech Recognition for NexDo in Settings to ask by voice." : "Allow Speech Recognition for NexDo in Settings to dictate tasks.")
+            fail(calendarOnly ? "Allow Speech Recognition for NexDo in Settings to dictate events." : askMode ? "Allow Speech Recognition for NexDo in Settings to ask by voice." : "Allow Speech Recognition for NexDo in Settings to dictate tasks.")
             return
         }
-        if askMode {
-            // The realtime credential endpoint rejects unscreened audio. Ask AI
-            // uses local dictation and the same screened assistant as typed questions.
+        if calendarOnly || askMode {
+            // Both flows use on-device dictation and screened text, never realtime audio.
             do { try await model.synchronizeDeviceTimeZone() }
             catch { if valid(token) { fail(error.localizedDescription) }; return }
             guard valid(token) else { return }
@@ -136,6 +140,7 @@ final class SpokenTaskSession: ObservableObject {
         phase = .idle
         conflict = nil
         proposed = nil
+        appointment = nil
         pending = nil
         askingForMore = false
         onFinish = nil
@@ -177,9 +182,9 @@ final class SpokenTaskSession: ObservableObject {
         transcript = ""
         microphone = ""
         phase = .connecting
-        if askMode, let usage = model?.voiceUsage, usage.remainingSeconds == 0 {
+        if calendarOnly || askMode, let usage = model?.voiceUsage, usage.remainingSeconds == 0 {
             limitReached = true
-            fail("You’ve used all \(usage.limitMinutes) voice minutes this month. You can still type your questions.")
+            fail(calendarOnly ? "Voice minutes used up. You can still add an event manually in Calendar." : "You’ve used all \(usage.limitMinutes) voice minutes this month. You can still type your questions.")
             return
         }
         if model?.profile?.preference?.voiceEnabled == false {
@@ -328,7 +333,7 @@ final class SpokenTaskSession: ObservableObject {
             reply = ""
             if finishAfterSave && !tasks.isEmpty { finishSession() }
             else {
-                fail(askMode ? "I didn’t catch your question. Please try again." : "I didn’t catch a task. Try again or dictate with the keyboard below.")
+                fail(calendarOnly ? "I didn’t catch the event. Try again or type it below." : askMode ? "I didn’t catch your question. Please try again." : "I didn’t catch a task. Try again or dictate with the keyboard below.")
                 canUseKeyboard = true
             }
             return
@@ -344,6 +349,10 @@ final class SpokenTaskSession: ObservableObject {
         askingForMore = false
         work = Task {
             guard valid(token) else { return }
+            if calendarOnly {
+                await planAppointment(text, model: model, token: token)
+                return
+            }
             if askMode {
                 guard await model.ask(text), let turn = model.turn else {
                     if valid(token) { fail("Nexdo couldn’t answer that question. Please try again.") }
@@ -389,6 +398,69 @@ final class SpokenTaskSession: ObservableObject {
                 }
             } catch {
                 if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func planAppointment(_ text: String, model: AppModel, token: UUID) async {
+        if case .decline = TaskFollowUpAnswer(text) { finishSession(); return }
+        do {
+            let plan = try await model.spokenCalendarPlan(text, pending: pending)
+            guard valid(token) else { return }
+            finishAfterSave = false
+            switch plan.action {
+            case .finish: finishSession()
+            case .clarify:
+                pending = String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
+                await speak(plan.question ?? "What date, start time and duration?", token: token)
+            case .review:
+                appointment = try plan.appointment()
+                appointmentCallID = UUID()
+                pending = nil
+                phase = .idle // Microphone is off; only the review button may create the event.
+            }
+        } catch {
+            if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
+        }
+    }
+
+    func confirmAppointment() {
+        guard calendarOnly, phase == .idle, let event = appointment, valid(generation),
+              let executor, let model else { return }
+        var input = event
+        if conflict != nil { input.allowScheduleConflict = true }
+        let token = generation
+        phase = .toolExecution
+        conflict = nil
+        appointment = nil
+        work = Task {
+            guard valid(token) else { return }
+            struct Result: Decodable {
+                let success: Bool
+                let requiresConfirmation: Bool?
+                let warnings: [String]?
+                let error: String?
+            }
+            do {
+                let data = try await executor.execute(name: "create_calendar_event", arguments: JSONEncoder().encode(input),
+                                                      sessionID: sessionID, callID: appointmentCallID.uuidString)
+                guard valid(token) else { return }
+                let result = try JSONDecoder().decode(Result.self, from: data)
+                if result.requiresConfirmation == true {
+                    finishAfterSave = false
+                    conflict = result.warnings?.joined(separator: "\n") ?? "This time overlaps your schedule."
+                    appointment = event
+                    phase = .idle
+                    return
+                }
+                guard result.success else { fail(result.error ?? "No event was saved. Try again."); return }
+                model.calendarDidChange()
+                if let warnings = result.warnings, !warnings.isEmpty { error = warnings.joined(separator: "\n") }
+                if finishAfterSave && error == nil { finishSession(); return }
+                await speak("Added “\(event.title)” to Calendar. Anything else?", token: token,
+                            spoken: "Event saved. Anything else to add?")
+            } catch {
+                if valid(token) { fail("I couldn’t confirm the save. Check Calendar before trying again.") }
             }
         }
     }

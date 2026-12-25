@@ -155,3 +155,26 @@ struct SpokenTaskPlan: Decodable, Sendable {
                         taskId: action == .correct ? lastID : nil)
     }
 }
+
+/// Calendar drafts never inherit task defaults, identifiers, or conflict approval.
+struct SpokenCalendarPlan: Decodable, Sendable {
+    enum Action: String, Decodable { case review, clarify, finish }
+    let action: Action
+    let title, startAt, endAt, location, notes, question: String?
+
+    struct Appointment: Encodable, Sendable {
+        let title, startAt, endAt, location, notes: String
+        var allowScheduleConflict: Bool?
+    }
+
+    func appointment(now: Date = Date()) throws -> Appointment {
+        guard action == .review, let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty, title.count <= 200, let startAt, let endAt,
+              let start = ServerDate.parse(startAt), let end = ServerDate.parse(endAt),
+              start > now, end > start, end.timeIntervalSince(start) <= 7 * 86400,
+              (location ?? "").count <= 200, (notes ?? "").count <= 1000
+        else { throw VoiceTaskValidationError.invalid }
+        return Appointment(title: title, startAt: startAt, endAt: endAt,
+                           location: location ?? "", notes: notes ?? "")
+    }
+}
