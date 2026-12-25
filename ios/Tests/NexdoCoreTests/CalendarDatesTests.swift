@@ -2,6 +2,20 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func eventDayCardUsesLocalDayAndExclusiveAllDayEnd() throws {
+    let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let start = "2026-12-25T08:00:00Z"
+    let end = "2026-12-26T08:00:00Z"
+    let day = try #require(EventDayCard(startAt: start, endAt: end, allDay: true, zone: zone))
+    #expect(day.range == "All day")
+    #expect(!day.date.contains(" – "))
+    let midnight = try #require(EventDayCard(startAt: "2026-12-26T07:30:00Z", endAt: end, allDay: false, zone: zone))
+    #expect(midnight.day == day.day)
+    #expect(midnight.date.contains(" – "))
+    #expect(midnight.range != day.range)
+    #expect(EventDayCard(startAt: "bad", endAt: end, allDay: false, zone: zone) == nil)
+}
+
 @Test func calendarKeywordSearchHandlesCaseAccentsAndWhitespace() {
     #expect(CalendarSearch.matches("Café with Alex", query: " CAFE \n"))
     #expect(CalendarSearch.matches("Call roofing company", query: "roofing"))
