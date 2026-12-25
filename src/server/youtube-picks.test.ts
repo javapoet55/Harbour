@@ -13,7 +13,7 @@ function mock(rows:ReturnType<typeof row>[]){
   const fn=vi.fn(async(url:URL,options:RequestInit)=>{
     expect(url.href).not.toContain('test-secret');
     expect(options.headers).toMatchObject({'X-Goog-Api-Key':'test-secret'});
-    return Response.json({items:url.pathname.endsWith('/search')?rows.map(v=>({id:{videoId:v.id}})):rows});
+    return Response.json({items:url.pathname.endsWith('/search')?rows.map(v=>({id:{videoId:v.id}})):rows.map(v=>({...v,snippet:{channelId:'test-'+v.id,...v.snippet}}))});
   });
   vi.stubGlobal('fetch',fn);
   return fn;
@@ -26,7 +26,7 @@ it('prioritizes recent public videos with likes and reuses the expanded results'
   const load=()=>youtubePicks('science');
   const [a,b]=await Promise.all([load(),load()]);
   expect(a).toEqual(b);
-  expect(a.videos.map(v=>v.likes)).toEqual([6000,5000,5000]);
+  expect(a.videos.map(v=>v.id)).toEqual([1,3,2].map(n=>row(n,1).id));
   const params=fn.mock.calls[0][0].searchParams;
   expect(params.get('q')).toBe('Science');
   expect(params.get('order')).toBe('viewCount');
@@ -100,7 +100,7 @@ it('fills a custom topic with distinct older results only after counting eligibl
   const recent=Array.from({length:8},(_,i)=>row(i,12));
   const fn=mock([...recent,recent[0],row(9,96,500000,9999),row(10,240),row(11,800)]);
   const {videos}=await youtubePicks('custom:Pro basketball');
-  expect(videos.map(v=>v.id)).toEqual([...recent.map(v=>v.id),row(9,96).id,row(10,240).id]);
+  expect(videos.map(v=>v.id)).toEqual([row(9,96).id,...recent.map(v=>v.id),row(10,240).id]);
   expect(fn).toHaveBeenCalledTimes(6);
   expect(fn.mock.calls[2][0].searchParams.get('publishedBefore')).toBe(fn.mock.calls[0][0].searchParams.get('publishedAfter'));
 });
@@ -391,4 +391,14 @@ it.each(['health','custom:Pro basketball','markets'])('keeps unique %s uploads i
   expect(result.selection).toMatchObject({channels:10,latest:10});
   expect(result.videos.slice(0,9).every(v=>rows.slice(0,9).some(r=>r.id===v.id))).toBe(true);
   expect(result.videos[9].id).not.toBe(rows[9].id);
+});
+
+it('requires a channel ID and ranks the newest custom picks by views even when likes disagree',async()=>{
+  const rows=[row(1,48,950000),row(2,2,20000,9000),row(3,6,200000,800),row(4,1,990000)];
+  Object.assign(rows[0].snippet,{channelId:'test-'+rows[1].id});
+  Object.assign(rows[3].snippet,{channelId:' '});
+  mock(rows);
+  const result=await youtubePicks('custom:Robotics');
+  expect(result.videos.map(v=>v.id)).toEqual([rows[2].id,rows[1].id]);
+  expect(result.selection).toMatchObject({channels:2,latest:2});
 });
