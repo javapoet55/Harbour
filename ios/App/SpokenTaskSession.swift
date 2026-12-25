@@ -40,6 +40,9 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var appointment: SpokenCalendarPlan.Appointment?
     private var calendarOnly = false
     private var appointmentCallID = UUID()
+    private var dictatedAppointment = false
+    private var repeatedConflictPrompt = false
+    private var calendarConflict: Bool { calendarOnly && appointment != nil && conflict != nil }
     private var askMode = false
     private var finishAfterSave = false
     private var waitingForFinal = false
@@ -61,6 +64,7 @@ final class SpokenTaskSession: ObservableObject {
     var capturing: Bool { phase == .listening || phase == .userSpeaking }
     var status: String {
         if limitReached { return "Voice limit reached" }
+        if calendarConflict && capturing { return "Listening for your choice…" }
         if conflict != nil { return "Schedule conflict" }
         if appointment != nil && phase == .idle { return "Review event" }
         switch phase {
@@ -141,12 +145,18 @@ final class SpokenTaskSession: ObservableObject {
         conflict = nil
         proposed = nil
         appointment = nil
+        dictatedAppointment = false
         pending = nil
         askingForMore = false
         onFinish = nil
     }
 
     func pause() {
+        if calendarConflict {
+            endConflictTurn()
+            phase = .paused
+            return
+        }
         let followUp = askingForMore
         let clarification = pending
         stop()
@@ -158,6 +168,7 @@ final class SpokenTaskSession: ObservableObject {
     func resume(onFinish: @escaping () -> Void) {
         guard phase == .paused else { return }
         self.onFinish = onFinish
+        if calendarConflict { askAboutConflict(); return }
         listen()
     }
 
@@ -183,6 +194,7 @@ final class SpokenTaskSession: ObservableObject {
         microphone = ""
         phase = .connecting
         if calendarOnly || askMode, let usage = model?.voiceUsage, usage.remainingSeconds == 0 {
+            if calendarConflict { endConflictTurn(); return }
             limitReached = true
             fail(calendarOnly ? "Voice minutes used up. You can still add an event manually in Calendar." : "You’ve used all \(usage.limitMinutes) voice minutes this month. You can still type your questions.")
             return
@@ -191,7 +203,7 @@ final class SpokenTaskSession: ObservableObject {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
         armDeadline(token, milliseconds: 12_000)
-        input.begin(preferPhone: preferPhone, shortAnswer: askingForMore || pending != nil) { [weak self] event in
+        input.begin(preferPhone: preferPhone, shortAnswer: calendarConflict || askingForMore || pending != nil) { [weak self] event in
             guard let self, self.valid(token) else { return }
             self.receive(event, token: token)
         }
@@ -213,7 +225,7 @@ final class SpokenTaskSession: ObservableObject {
             microphone = input
             phase = .listening
             Self.log.info("Microphone started")
-            armDeadline(token, milliseconds: 35_000)
+            armDeadline(token, milliseconds: calendarConflict ? 12_000 : 35_000)
         case .activity:
             guard capturing else { return }
             if phase == .listening {
@@ -231,11 +243,15 @@ final class SpokenTaskSession: ObservableObject {
             submit()
         case let .words(text, final):
             guard capturing || waitingForFinal else { return }
+            if calendarConflict && final {
+                handleConflictReply(text)
+                return
+            }
             if !text.isEmpty && transcript != text {
                 reply = ""
                 transcript = text
                 if waitingForFinal {
-                    if !final { armDeadline(token, milliseconds: 700) }
+                    if !final && !calendarConflict { armDeadline(token, milliseconds: 700) }
                 } else {
                     phase = .userSpeaking
                     waitForPause(token)
@@ -244,6 +260,7 @@ final class SpokenTaskSession: ObservableObject {
             if final { planTranscript() }
         case let .failed(message):
             guard capturing || waitingForFinal || phase == .connecting else { return }
+            if calendarConflict { endConflictTurn(); return }
             // A late recognizer error must not discard already displayed words.
             if waitingForFinal && (!transcript.isEmpty || (finishAfterSave && !tasks.isEmpty)) { planTranscript() }
             else {
@@ -264,7 +281,7 @@ final class SpokenTaskSession: ObservableObject {
         finishAfterSave = closeAfterSave
         transcript = trimmed
         waitingForFinal = true
-        planTranscript()
+        planTranscript(typed: true)
     }
 
     private var needsMoreSpeech: Bool {
@@ -289,6 +306,7 @@ final class SpokenTaskSession: ObservableObject {
             do { try await Task.sleep(for: .milliseconds(milliseconds)) } catch { return }
             guard let self, self.valid(token) else { return }
             self.deadline = nil
+            if self.calendarConflict && !self.capturing { self.endConflictTurn(); return }
             if self.waitingForFinal { self.planTranscript() }
             else if self.capturing { self.submit() }
             else if self.phase == .connecting { self.fail("The microphone didn’t start. Tap Try again.") }
@@ -323,12 +341,15 @@ final class SpokenTaskSession: ObservableObject {
         phase = .processing
         // Prefer final words. If the recognizer never finalizes, use the
         // latest nonempty transcript once, without waiting out a long timeout.
-        armDeadline(generation, milliseconds: transcript.isEmpty ? 4_000 : 700)
+        armDeadline(generation, milliseconds: calendarConflict || transcript.isEmpty ? 4_000 : 700)
         input.endAudio()
     }
 
-    private func planTranscript() {
+    private func planTranscript(typed: Bool = false) {
         guard capturing || waitingForFinal, valid(generation), let model else { return }
+        // Never approve an overlap from partial words, an error or a timeout.
+        if calendarConflict { endConflictTurn(); return }
+        if calendarOnly { dictatedAppointment = !typed }
         guard !transcript.isEmpty else {
             reply = ""
             if finishAfterSave && !tasks.isEmpty { finishSession() }
@@ -424,7 +445,65 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
+    // Leave the draft and its idempotency key intact if audio fails or a button
+    // wins the race with recognition. Stale audio callbacks cannot confirm it.
+    private func endConflictTurn() {
+        generation = UUID()
+        work?.cancel()
+        playback.stop()
+        releaseMicrophone()
+        phase = .idle
+        transcript = ""
+        reply = ""
+        finishAfterSave = false
+    }
+
+    private func askAboutConflict() {
+        guard calendarConflict, valid(generation), dictatedAppointment,
+              let model, model.profile?.preference?.voiceEnabled != false,
+              AppVoice.volume > 0 else { phase = .idle; return }
+        let prompt = repeatedConflictPrompt ? CalendarConflictChoice.retry : CalendarConflictChoice.prompt
+        let token = generation
+        phase = .assistantSpeaking
+        work = Task {
+            do {
+                let audio = try await model.spokenTaskAudio(for: prompt)
+                guard valid(token) else { return }
+                playback.play(audio) { [weak self] finished in
+                    guard let self, self.valid(token) else { return }
+                    guard finished, AppVoice.volume > 0,
+                          self.model?.profile?.preference?.voiceEnabled != false else {
+                        self.endConflictTurn()
+                        return
+                    }
+                    self.listen()
+                }
+            } catch {
+                if valid(token) { endConflictTurn() }
+            }
+        }
+    }
+
+    private func handleConflictReply(_ words: String) {
+        switch CalendarConflictChoice(words) {
+        case .save: confirmAppointment()
+        case .cancel: finishSession()
+        case .dictateAgain:
+            endConflictTurn()
+            appointment = nil
+            conflict = nil
+            pending = nil
+            listen()
+        case .unclear:
+            endConflictTurn()
+            guard !repeatedConflictPrompt else { return }
+            repeatedConflictPrompt = true
+            askAboutConflict()
+        }
+    }
+
     func confirmAppointment() {
+        if calendarConflict { endConflictTurn() }
         guard calendarOnly, phase == .idle, let event = appointment, valid(generation),
               let executor, let model else { return }
         var input = event
@@ -451,6 +530,8 @@ final class SpokenTaskSession: ObservableObject {
                     conflict = result.warnings?.joined(separator: "\n") ?? "This time overlaps your schedule."
                     appointment = event
                     phase = .idle
+                    repeatedConflictPrompt = false
+                    if input.allowScheduleConflict != true { askAboutConflict() }
                     return
                 }
                 guard result.success else { fail(result.error ?? "No event was saved. Try again."); return }
