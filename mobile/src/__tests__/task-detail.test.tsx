@@ -9,7 +9,7 @@ import type { NexdoProject, NexdoTask } from '../api/types';
 import { resetRevisions } from '../query/taskRevision';
 import { useFocus } from '../store/focus';
 import { useSession } from '../store/session';
-import { palettes } from '../theme';
+import { FixedScheme, palettes } from '../theme';
 
 const mockBack = jest.fn();
 const mockParams = jest.fn(() => ({ id: 't1' }) as Record<string, string>);
@@ -21,12 +21,14 @@ jest.mock('expo-router', () => ({
 const mockedNotifications = Notifications as unknown as Record<string, jest.Mock>;
 const fileStore = (jest.requireMock('expo-file-system') as { __store: Map<string, string> }).__store;
 
+const mockDelete = jest.fn();
 const mockTasks = jest.fn();
 const mockProjects = jest.fn();
 const mockUpdateTask = jest.fn();
 jest.mock('../api', () => ({
   ...jest.requireActual('../api'),
   endpoints: {
+    deleteTask: (...args: unknown[]) => mockDelete(...args),
     tasks: (...args: unknown[]) => mockTasks(...args),
     projects: (...args: unknown[]) => mockProjects(...args),
     updateTask: (...args: unknown[]) => mockUpdateTask(...args),
@@ -60,12 +62,12 @@ function project(id: string, name: string): NexdoProject {
   return { id, name, color: '#8875ff', createdAt: '', updatedAt: '2026-09-01T00:00:00.000Z', completedTaskCount: 0, totalTaskCount: 0 };
 }
 
-async function renderDetail(overrides: Partial<NexdoTask> = {}) {
+async function renderDetail(overrides: Partial<NexdoTask> = {}, scheme: "light" | "dark" = "light") {
   mockTasks.mockResolvedValue({ tasks: [task(overrides)], timeZone: ZONE });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false, gcTime: 0 } } });
   const view = await render(
     <QueryClientProvider client={queryClient}>
-      <TaskDetail />
+      <FixedScheme scheme={scheme}><TaskDetail /></FixedScheme>
     </QueryClientProvider>,
   );
   await waitFor(() => expect(mockTasks).toHaveBeenCalled());
@@ -95,11 +97,26 @@ afterEach(() => {
  * and shipped a screen that shared almost nothing with the iPhone.
  */
 describe('Task detail sections, in Swift order', () => {
+  it('opens compactly and retains unsaved notes across toggles', async () => {
+    await renderDetail();
+    for (const key of ['schedule', 'next', 'steps', 'notes', 'settings']) {
+      expect(screen.getByTestId('panel-' + key).props.accessibilityState.expanded).toBe(false);
+    }
+    expect(screen.queryByTestId('detail-notes')).toBeNull();
+    const toggle = () => fireEvent.press(screen.getByTestId('panel-notes'));
+    await toggle();
+    await fireEvent.changeText(screen.getByTestId('detail-notes'), 'Bring bags');
+    await toggle();
+    expect(screen.getByText('Bring bags')).toBeTruthy();
+    await toggle();
+    expect(screen.getByTestId('detail-notes').props.value).toBe('Bring bags');
+  });
+
   it('renders the header, its eyebrow and the close button', async () => {
     await renderDetail();
 
     expect(screen.getByText('TASK DETAILS')).toBeTruthy();
-    expect(screen.getByRole('header', { name: 'Kitchen' })).toBeTruthy();
+    expect(screen.getByDisplayValue('Kitchen')).toBeTruthy();
     expect(screen.getByLabelText('Close task details')).toBeTruthy();
   });
 
@@ -127,6 +144,7 @@ describe('Task detail sections, in Swift order', () => {
 
   it('renders the clarify card for a vague title', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-next'));
 
     expect(screen.getByText('What would you like to do about “Kitchen”?')).toBeTruthy();
     expect(screen.getByLabelText('Work on it')).toBeTruthy();
@@ -141,20 +159,25 @@ describe('Task detail sections, in Swift order', () => {
   it('renders the two action buttons', async () => {
     await renderDetail();
 
-    expect(screen.getByText('Start a 25-minute focus session')).toBeTruthy();
+    expect(screen.getByLabelText('Start a 25-minute focus session')).toBeTruthy();
     expect(screen.getByText('Start task')).toBeTruthy();
   });
 
   it('renders every field label in order', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
+    await fireEvent.press(await screen.findByTestId('panel-settings'));
+    await fireEvent.press(await screen.findByTestId('panel-steps'));
+    await fireEvent.press(await screen.findByTestId('panel-notes'));
 
-    for (const label of ['TASK', 'PRIORITY', 'ESTIMATE', 'PROJECT', 'SCHEDULE', 'REPEAT', 'STEPS', 'NOTES']) {
+    for (const label of ['PRIORITY', 'ESTIMATE', 'PROJECT', 'SCHEDULE', 'REPEAT', 'STEPS', 'NOTES']) {
       expect(screen.getByText(label)).toBeTruthy();
     }
   });
 
   it('shows priority and estimate with their Swift display values', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
 
     // `.capitalized` on "NORMAL".
     expect(screen.getByTestId('detail-priority').props.accessibilityValue.text).toBe('Normal');
@@ -163,11 +186,13 @@ describe('Task detail sections, in Swift order', () => {
 
   it('shows the repeat menu reading "Does not repeat" when there is no rule', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-settings'));
     expect(screen.getByTestId('detail-repeat').props.accessibilityValue.text).toBe('Does not repeat');
   });
 
   it('shows the schedule date and time chips for a scheduled task', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
 
     expect(screen.getByTestId('detail-schedule-date').props.accessibilityValue.text).toBe('Sep 16, 2026');
     expect(screen.getByTestId('detail-schedule-time').props.accessibilityValue.text).toBe('9:00 AM');
@@ -175,6 +200,7 @@ describe('Task detail sections, in Swift order', () => {
 
   it('offers "Set date and start time" for an unscheduled task', async () => {
     await renderDetail({ startAt: null, dueAt: null });
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
 
     expect(screen.getByText('Set date and start time')).toBeTruthy();
     expect(screen.queryByTestId('detail-schedule-date')).toBeNull();
@@ -182,6 +208,7 @@ describe('Task detail sections, in Swift order', () => {
 
   it('renders the important-reminders checkbox with both lines', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-settings'));
 
     expect(screen.getByText('Important reminders')).toBeTruthy();
     expect(screen.getByText('Use escalation channels')).toBeTruthy();
@@ -189,11 +216,11 @@ describe('Task detail sections, in Swift order', () => {
     expect(screen.getByTestId('detail-critical').props.accessibilityState.checked).toBe(false);
   });
 
-  it('renders the footer with Mark complete and Save changes', async () => {
+  it('renders the footer with Mark complete and no redundant save button', async () => {
     await renderDetail();
 
     expect(screen.getByLabelText('Mark task complete')).toBeTruthy();
-    expect(screen.getByLabelText('Save task changes')).toBeTruthy();
+    expect(screen.queryByLabelText('Save task changes')).toBeNull();
   });
 
   it('renders NO section the Swift view does not have', async () => {
@@ -208,6 +235,7 @@ describe('Task detail sections, in Swift order', () => {
 
   it('lists existing steps', async () => {
     await renderDetail({ subtasks: [{ id: 's1', title: 'Clear the counters', sortOrder: 0 }] });
+    await fireEvent.press(await screen.findByTestId('panel-steps'));
 
     expect(screen.getByText('Clear the counters')).toBeTruthy();
     expect(screen.getByLabelText('Remove step Clear the counters')).toBeTruthy();
@@ -225,6 +253,7 @@ describe('Task detail sections, in Swift order', () => {
 describe('Save next step', () => {
   it('stays disabled until the step has at least two words', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-next'));
     expect(screen.getByLabelText('Save next step').props.accessibilityState.disabled).toBe(true);
 
     await fireEvent.changeText(screen.getByLabelText('First step'), 'Draft');
@@ -237,6 +266,7 @@ describe('Save next step', () => {
   it('posts the step as BOTH the title and the sole subtask', async () => {
     mockUpdateTask.mockResolvedValue({ task: task({ title: 'Draft three slides' }) });
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-next'));
 
     await fireEvent.changeText(screen.getByLabelText('First step'), '  Draft three slides  ');
     await fireEvent.press(screen.getByLabelText('Save next step'));
@@ -249,6 +279,7 @@ describe('Save next step', () => {
   it('surfaces a failure without closing the screen', async () => {
     mockUpdateTask.mockRejectedValue(new Error('offline'));
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-next'));
 
     await fireEvent.changeText(screen.getByLabelText('First step'), 'Draft three slides');
     await fireEvent.press(screen.getByLabelText('Save next step'));
@@ -260,6 +291,7 @@ describe('Save next step', () => {
   it('switches to the contact branch and builds the "Call <name>" title', async () => {
     mockUpdateTask.mockResolvedValue({ task: task({ title: 'Call Damien' }) });
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-next'));
 
     await fireEvent.press(screen.getByTestId('clarify-mode-contact'));
     await fireEvent.changeText(screen.getByLabelText('Person or business to contact'), 'Damien');
@@ -295,6 +327,7 @@ describe('Save next step', () => {
         <TaskDetail />
       </QueryClientProvider>,
     );
+    await fireEvent.press(await screen.findByTestId('panel-next'));
     await waitFor(() => expect(screen.getByTestId('clarify-mode-contact')).toBeTruthy());
     mockedNotifications.scheduleNotificationAsync.mockClear();
 
@@ -354,9 +387,9 @@ describe('Footer actions', () => {
     expect(mockUpdateTask.mock.calls[1]).toEqual(['t1', { status: 'COMPLETED' }]);
   });
 
-  it('keeps Save changes disabled until something is dirty', async () => {
+  it('hides Save changes until something is dirty', async () => {
     await renderDetail();
-    expect(screen.getByTestId('detail-save').props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByTestId('detail-save')).toBeNull();
 
     await fireEvent.changeText(screen.getByTestId('detail-title'), 'Kitchen deep clean');
     await waitFor(() => expect(screen.getByTestId('detail-save').props.accessibilityState.disabled).toBe(false));
@@ -365,6 +398,7 @@ describe('Footer actions', () => {
   it('Save changes sends only the changed fields', async () => {
     mockUpdateTask.mockResolvedValue({ task: task() });
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
 
     await fireEvent.press(screen.getByTestId('detail-priority'));
     await fireEvent.press(screen.getByTestId('detail-priority-HIGH'));
@@ -376,6 +410,7 @@ describe('Footer actions', () => {
   it('flushes an unsent step into the save, as persist() does', async () => {
     mockUpdateTask.mockResolvedValue({ task: task() });
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-steps'));
 
     await fireEvent.changeText(screen.getByTestId('detail-new-step'), 'Clear the counters');
     await fireEvent.press(screen.getByTestId('detail-save'));
@@ -391,11 +426,37 @@ describe('Task detail on Android', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it.each(['light', 'dark'] as const)('uses the %s palette and account time zone', async (scheme) => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderDetail({}, scheme);
+    expect(flat('detail-title').color).toBe(palettes[scheme].ink);
+    expect(screen.getByText('Wednesday · 9:00 AM')).toBeTruthy();
+    expect(screen.getByText('30 min · Normal priority')).toBeTruthy();
+    expect(screen.queryByTestId('detail-schedule')).toBeNull();
+  });
+
+  it('requires a second confirmation before deleting the selected task', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    await renderDetail();
+    mockDelete.mockResolvedValue({});
+    await fireEvent.press(screen.getByLabelText('More task actions'));
+    const confirm = () => jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find(item => item.text === 'Delete task')?.onPress?.();
+    confirm();
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(jest.mocked(Alert.alert).mock.calls.at(-1)?.[0]).toContain('cancel its reminders');
+    confirm();
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('t1'));
+  });
+
   it('gives every field the shared field look', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
+    await fireEvent.press(await screen.findByTestId('panel-settings'));
+    await fireEvent.press(await screen.findByTestId('panel-steps'));
+    await fireEvent.press(await screen.findByTestId('panel-notes'));
 
-    for (const id of ['detail-title', 'detail-priority', 'detail-estimate', 'project-field', 'detail-schedule-date', 'detail-schedule-time', 'detail-repeat', 'detail-new-step', 'detail-notes']) {
+    for (const id of ['detail-priority', 'detail-estimate', 'project-field', 'detail-schedule-date', 'detail-schedule-time', 'detail-repeat', 'detail-new-step', 'detail-notes']) {
       expect(flat(id)).toMatchObject({ backgroundColor: light.fieldSurface, borderWidth: 1, borderColor: light.fieldBorder, borderRadius: 12 });
     }
   });
@@ -403,8 +464,9 @@ describe('Task detail on Android', () => {
   it('outlines the secondary buttons in the accent', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-steps'));
 
-    for (const id of ['detail-start-focus', 'detail-start-task', 'detail-add-step']) {
+    for (const id of ['detail-start-focus', 'detail-add-step']) {
       expect(flat(`${id}-surface`)).toMatchObject({ backgroundColor: light.accentTint, borderColor: light.accentBorder, minHeight: 48 });
     }
   });
@@ -412,17 +474,19 @@ describe('Task detail on Android', () => {
   it('lays SCHEDULE out as a field rather than a card, and raises the footer', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
 
     expect(flat('detail-schedule')).toEqual({ gap: 8 });
     expect(flat('detail-footer')).toMatchObject({ backgroundColor: light.barSurface, borderTopWidth: 1, borderTopColor: light.fieldBorder });
     // Text and behaviour are unchanged: both footer buttons are still there.
     expect(screen.getByLabelText('Mark task complete')).toBeTruthy();
-    expect(screen.getByLabelText('Save task changes')).toBeTruthy();
+    expect(screen.queryByLabelText('Save task changes')).toBeNull();
   });
 
   it('keeps the schedule card and the surface footer on iOS', async () => {
     jest.replaceProperty(Platform, 'OS', 'ios');
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-schedule'));
 
     expect(flat('detail-schedule')).toMatchObject({ padding: 12, borderRadius: 17 });
     expect(flat('detail-footer')).toMatchObject({ backgroundColor: light.surface });
@@ -433,6 +497,7 @@ describe('Task detail on Android', () => {
 describe('Opening at a section', () => {
   it('focuses Notes for "Add Note" and nothing otherwise', async () => {
     await renderDetail();
+    await fireEvent.press(await screen.findByTestId('panel-notes'));
     expect(screen.getByTestId('detail-notes').props.autoFocus).toBe(false);
     screen.unmount();
 

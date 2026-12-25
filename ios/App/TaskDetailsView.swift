@@ -11,6 +11,10 @@ struct TaskDetailsView: View {
     let task: NexdoTask
     enum InitialSection { case notes, schedule }
     private let initialSection: InitialSection?
+    private enum Panel: String { case schedule, next, steps, notes, settings }
+    @State private var editingLinkedTitle = false
+    @State private var expanded: Set<Panel> = []
+    @ObservedObject private var coordinator = TaskActionCoordinator.shared
     @State private var openedTrip = false
     @State private var draft: TaskDraft
     @State private var original: TaskDraft
@@ -41,60 +45,34 @@ struct TaskDetailsView: View {
             header
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        if let url = AppEnvironment.shoppingTrip(task.id) { Link("Review shopping list", destination: url) }
-                        TaskAgentCard(taskID: task.id, focusedField: $focus) { hasBusinessResearch = $0 }
+                    VStack(alignment: .leading, spacing: 12) {
                         if !hasBusinessResearch {
-                            TaskActionCard(task: currentTask)
-                            actions
-                        }
-                        if hasBusinessResearch {
-                            agentTaskInformation
-                        } else {
-                        field("TASK") {
-                            TextField("Task title", text: $draft.title)
-                                .focused($focus, equals: .title).submitLabel(.done)
-                                .onSubmit { focus = nil }
-                                .accessibilityLabel("Task title")
-                                .modifier(DetailInput(focused: focus == .title))
-                        }.id(Field.title)
-                        metadata
-                        field("PROJECT") { ProjectAssignmentField(projectID: $draft.projectId) }
-                        }
-                        if !hasBusinessResearch || showMoreDetails {
-                        schedule.id("schedule")
-                        field("REPEAT") {
-                            menu("Repeat", value: $draft.recurrence, options: ["NONE", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"])
-                        }
-                        Toggle(isOn: $draft.critical) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("Important reminders").font(.subheadline.weight(.semibold))
-                                Text("Use escalation channels").font(.caption).foregroundStyle(Color.nexdoSecondary)
-                            }
-                        }.toggleStyle(DetailCheckboxStyle())
-                        steps.id(Field.step)
-                        field("NOTES") {
-                            TextField("Context, links, or anything you need to remember...", text: $draft.notes, axis: .vertical)
-                                .lineLimit(4...20).focused($focus, equals: .notes)
-                                .accessibilityLabel("Task notes")
-                                .modifier(DetailInput())
-                        }.id(Field.notes)
-                        }
-                        Button(role: .destructive) {
-                            confirmingDelete = true
-                        } label: {
-                            Label("Delete task", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .disabled(blocked)
-                        .confirmationDialog("Delete this task and cancel its reminders?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                            Button("Delete task", role: .destructive) {
-                                run {
-                                    try await model.changeTaskStatus(currentTask, status: "CANCELLED")
-                                    closeTaskDetails()
+                            let links = TaskTitleLink.detect(in: headerTitle)
+                            if links.isEmpty || editingLinkedTitle || focus == .title {
+                                TextField("Task title", text: $draft.title, axis: .vertical)
+                                    .font(.title.bold()).focused($focus, equals: .title)
+                                    .accessibilityLabel("Task title").id(Field.title)
+                                    .onAppear { if editingLinkedTitle { focus = .title } }
+                            } else {
+                                HStack {
+                                    Text(TaskTitleLink.attributedTitle(headerTitle, links: links))
+                                        .font(.title.bold()).lineLimit(3).accessibilityAddTraits(.isHeader)
+                                    Spacer()
+                                    Button { editingLinkedTitle = true } label: {
+                                        Image(systemName: "pencil").frame(width: 44, height: 44)
+                                    }.accessibilityLabel("Edit task title")
                                 }
                             }
-                            Button("Cancel", role: .cancel) {}
+                            if let label = currentTask.lifeReminderLabel {
+                                Label(label, systemImage: "sparkles").foregroundStyle(headerAccent)
+                                    .accessibilityLabel("Smart reminder: \(label)")
+                            }
+                            titleLinkActions(links)
                         }
+                        if let url = AppEnvironment.shoppingTrip(task.id) { Link("Review shopping list", destination: url) }
+                        TaskAgentCard(taskID: task.id, focusedField: $focus) { hasBusinessResearch = $0 }
+                        if hasBusinessResearch { agentTaskInformation }
+                        if !hasBusinessResearch || showMoreDetails { panels }
                     }
                     .padding(20)
                     .disabled(blocked)
@@ -106,12 +84,16 @@ struct TaskDetailsView: View {
                     }
                     if let initialSection {
                         showMoreDetails = true
-                        if initialSection == .notes { focus = .notes; proxy.scrollTo(Field.notes, anchor: .center) }
-                        else { proxy.scrollTo("schedule", anchor: .center) }
+                        expanded.insert(initialSection == .notes ? .notes : .schedule)
+                        DispatchQueue.main.async {
+                            if initialSection == .notes { focus = .notes; proxy.scrollTo(Field.notes, anchor: .center) }
+                            else { proxy.scrollTo("schedule", anchor: .center) }
+                        }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: focus) { _, value in
+                    if value != .title { editingLinkedTitle = false }
                     if let value { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(value, anchor: .center) } }
                 }
             }
@@ -145,50 +127,124 @@ struct TaskDetailsView: View {
         colorScheme == .dark ? Color(red: 184.0 / 255, green: 173.0 / 255, blue: 1) : .nexdoIndigo
     }
 
-    @ViewBuilder private var header: some View {
-        if hasBusinessResearch {
-            HStack {
-                // Close only, as in the other header: Back did the same thing. The clear frame keeps the title centered.
-                Color.clear.frame(width: 42, height: 42).accessibilityHidden(true)
-                Spacer()
-                Text("Task Details").font(.headline)
-                Spacer()
-                Button(action: closeTaskDetails) {
-                    Image(systemName: "xmark").font(.title3).frame(width: 42, height: 42)
-                        .foregroundStyle(colorScheme == .dark ? headerAccent : Color.nexdoInk)
-                }
-                    .background(headerAccent.opacity(colorScheme == .dark ? 0.12 : 0.04), in: Circle()).overlay(Circle().stroke(headerAccent.opacity(colorScheme == .dark ? 0.25 : 0.12)))
-                    .accessibilityLabel("Close task details")
-            }.buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 14).disabled(blocked)
-        } else {
-        let title = headerTitle
-        let links = TaskTitleLink.detect(in: title)
+    private var header: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("TASK DETAILS").font(.caption.weight(.bold)).tracking(1.7).foregroundStyle(headerAccent)
-                if let lifeReminderLabel = currentTask.lifeReminderLabel {
-                    Label(lifeReminderLabel, systemImage: "sparkles")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Color.nexdoMagenta)
-                        .accessibilityLabel("Smart reminder: \(lifeReminderLabel)")
-                }
-                Text(TaskTitleLink.attributedTitle(title, links: links))
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .disabled(blocked)
-                titleLinkActions(links)
-            }
+            Text("Task details").font(.headline)
             Spacer()
-            Button { closeTaskDetails() } label: {
-                Image(systemName: "xmark").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(headerAccent).frame(width: 44, height: 44)
-                    .background(headerAccent.opacity(colorScheme == .dark ? 0.12 : 0.09), in: Circle())
-            }.buttonStyle(.plain).accessibilityLabel("Close task details").disabled(blocked)
-        }.padding(.horizontal, 20).padding(.vertical, 18)
-            .overlay(alignment: .bottom) { Divider().overlay(Color.nexdoIndigo.opacity(0.10)) }
+            Menu {
+                Button("Delete task", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }.accessibilityLabel("More task actions")
+            .confirmationDialog("Delete this task and cancel its reminders?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Delete task", role: .destructive) {
+                    run {
+                        try await model.changeTaskStatus(currentTask, status: "CANCELLED")
+                        closeTaskDetails()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            Button(action: closeTaskDetails) {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+                    .background(headerAccent.opacity(0.1), in: Circle())
+            }.accessibilityLabel("Close task details")
+        }.padding(.horizontal, 20).padding(.top, 12).disabled(blocked)
     }
 
+    private func dateText(_ pattern: String) -> String {
+        guard let date = draft.schedule else { return "" }
+        let formatter = DateFormatter()
+        formatter.timeZone = zone
+        formatter.dateFormat = pattern
+        return formatter.string(from: date)
+    }
+
+    private var settingsSummary: String {
+        let folder = model.projects.first { $0.id == draft.projectId }?.name ?? (draft.projectId == nil ? "No folder" : "Assigned folder")
+        return [folder, draft.recurrence == "NONE" ? "No repeat" : draft.recurrence.capitalized,
+                draft.critical ? "Important reminders on" : "Important reminders off"].joined(separator: " · ")
+    }
+
+    @ViewBuilder private var panels: some View {
+        panel(.schedule, draft.schedule == nil ? "Unscheduled" : dateText("EEEE · h:mm a"), "calendar",
+              "\(draft.duration) min · \(draft.priority.capitalized) priority") {
+            schedule
+            if !hasBusinessResearch { metadata }
+        }.id("schedule")
+        if !hasBusinessResearch {
+            let action = coordinator.action(for: task.id)
+            let history = currentTask.isDone && DeterministicTaskActionDetector().detect(title: currentTask.title) != nil
+            let clarify = (currentTask.subtasks ?? []).isEmpty && TaskActionClarification.isCandidate(currentTask.title)
+            if history || (!currentTask.isDone && currentTask.status != "CANCELLED" && (action != nil || clarify)) {
+                panel(.next, "Next step", "arrow.right.circle", history ? "History" : action.map { "Contact " + $0.contactName } ?? "Add") {
+                    TaskActionCard(task: currentTask)
+                }
+            }
+        }
+        let count = draft.steps.count
+        panel(.steps, "Steps", "checklist", count == 0 ? "0" : "\(draft.steps.filter { $0.completedAt != nil }.count)/\(count)") {
+            steps
+        }.id(Field.step)
+        panel(.notes, "Notes", "note.text", draft.notes.isEmpty ? "Add" : draft.notes) {
+            TextField("Context, links, or anything you need to remember...", text: $draft.notes, axis: .vertical)
+                .lineLimit(4...20).focused($focus, equals: .notes)
+                .accessibilityLabel("Task notes")
+                .modifier(DetailInput())
+        }.id(Field.notes)
+        panel(.settings, "Settings", "slider.horizontal.3", settingsSummary) {
+            if !hasBusinessResearch { field("PROJECT") { ProjectAssignmentField(projectID: $draft.projectId) } }
+            field("REPEAT") {
+                menu("Repeat", value: $draft.recurrence, options: ["NONE", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"])
+            }
+            Toggle(isOn: $draft.critical) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Important reminders").font(.subheadline.weight(.semibold))
+                    Text("Use escalation channels").font(.caption).foregroundStyle(Color.nexdoSecondary)
+                }
+            }.toggleStyle(DetailCheckboxStyle())
+        }
+    }
+
+    private func panel<Content: View>(_ key: Panel, _ title: String, _ icon: String, _ summary: String,
+                                      @ViewBuilder content: () -> Content) -> some View {
+        let open = expanded.contains(key)
+        let stacked = key == .schedule || key == .settings || typeSize.isAccessibilitySize
+        return VStack(spacing: 0) {
+            Button {
+                focus = nil
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    if open { expanded.remove(key) } else { expanded.insert(key) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    if key == .schedule && draft.schedule != nil {
+                        VStack(spacing: 0) {
+                            Text(dateText("MMM").uppercased()).font(.caption2.bold()).foregroundStyle(headerAccent)
+                            Text(dateText("d")).font(.title3.bold())
+                        }.padding(8).background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                    } else { taskIcon(icon, color: headerAccent) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.headline)
+                        if stacked { Text(summary).font(.subheadline).foregroundStyle(Color.nexdoSecondary) }
+                    }.layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if !stacked {
+                        Text(summary).lineLimit(1).font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                            .padding(.horizontal, 7).background(headerAccent.opacity(key == .steps ? 0.12 : 0), in: Capsule())
+                    }
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption.bold()).foregroundStyle(headerAccent)
+                }.padding(14).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("task.panel." + key.rawValue)
+                .accessibilityValue(open ? "Expanded" : "Collapsed")
+            // Retain local contact and next-step drafts while collapsed.
+            if open || key == .next {
+                VStack(alignment: .leading, spacing: 12) { content() }
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+                    .frame(height: open ? nil : 0).clipped().accessibilityHidden(!open).allowsHitTesting(open)
+            }
+        }.background(headerAccent.opacity(key == .schedule ? 0.09 : 0.015), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(headerAccent.opacity(0.16)))
     }
 
     // The two-line title may hide a number or URL; always offer the full destination.
@@ -230,17 +286,23 @@ struct TaskDetailsView: View {
     }
 
     private var actions: some View {
-        VStack(spacing: 8) {
-            if model.focusSession?.taskID == task.id {
-                FocusSessionStrip()
-            } else {
-                Button("Start a 25-minute focus session") {
-                    run { try await model.startFocus(currentTask) }
-                }.buttonStyle(DetailOutlineButton(animatedBorder: true)).disabled(currentTask.isDone || !["INBOX", "PLANNED", "IN_PROGRESS"].contains(currentTask.status))
-            }
-            Button(currentTask.status == "IN_PROGRESS" ? "Task in progress" : "Start task") {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            Button {
                 run { try await model.changeTaskStatus(currentTask, status: "IN_PROGRESS") }
-            }.buttonStyle(DetailOutlineButton()).disabled(currentTask.isDone || currentTask.status == "IN_PROGRESS")
+            } label: {
+                Label(currentTask.status == "IN_PROGRESS" ? "In progress" : "Start task", systemImage: "play.fill")
+                    .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 46)
+            }.buttonStyle(.plain).foregroundStyle(.white).background(Color.nexdoIndigo, in: RoundedRectangle(cornerRadius: 13))
+                .disabled(currentTask.isDone || currentTask.status == "IN_PROGRESS")
+                .opacity(currentTask.isDone || currentTask.status == "IN_PROGRESS" ? 0.5 : 1)
+            if model.focusSession?.taskID != task.id {
+                Button { run { try await model.startFocus(currentTask) } } label: {
+                    Label("Focus 25m", systemImage: "timer")
+                }.buttonStyle(DetailOutlineButton(animatedBorder: true))
+                    .accessibilityLabel("Start a 25-minute focus session")
+                    .disabled(currentTask.isDone || !["INBOX", "PLANNED", "IN_PROGRESS"].contains(currentTask.status))
+            }
         }
     }
 
@@ -387,36 +449,37 @@ struct TaskDetailsView: View {
 
     private var footer: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            if hasBusinessResearch {
-                Button { run { try await persist(); dismiss() } } label: { Label("Save changes", systemImage: "doc.text").foregroundStyle(Color.nexdoIndigo) }
-                    .buttonStyle(DetailOutlineButton()).disabled(!draft.isValid || !dirty)
-                    .accessibilityLabel("Save task changes")
-            }
-            Button {
-                run {
-                    // Save the edit buffer before the status branch, which ignores form fields.
-                    if dirty { try await persist() }
-                    try await model.changeTaskStatus(currentTask, status: currentTask.isDone ? "PLANNED" : "COMPLETED")
-                    dismiss()
-                }
-            } label: { Label(currentTask.isDone ? "Mark incomplete" : "Mark complete", systemImage: "checkmark") }
-            .buttonStyle(DetailOutlineButton(greenBackground: true))
-                .accessibilityLabel(currentTask.isDone ? "Mark task incomplete" : "Mark task complete")
-                .disabled(!draft.isValid)
+        return VStack(spacing: 8) {
             if !hasBusinessResearch {
-            Button {
-                run { try await persist(); dismiss() }
-            } label: {
-                HStack {
-                    if working { ProgressView().tint(.white) }
-                    Text(working ? "Saving…" : "Save changes").font(.subheadline.weight(.semibold))
-                }.frame(maxWidth: .infinity, minHeight: 46)
-                    .padding(.horizontal, 12).foregroundStyle(.white)
-                    .background(NexdoTheme.saveGradient, in: Capsule())
-            }.buttonStyle(.plain).accessibilityLabel("Save task changes")
-                .disabled(!draft.isValid || !dirty)
-                .opacity(draft.isValid && dirty ? 1 : 0.55)
+                if model.focusSession?.taskID == task.id { FocusSessionStrip() }
+                actions
+            }
+            layout {
+                Button {
+                    run {
+                        // Save the edit buffer before the status branch, which ignores form fields.
+                        if dirty { try await persist() }
+                        try await model.changeTaskStatus(currentTask, status: currentTask.isDone ? "PLANNED" : "COMPLETED")
+                        dismiss()
+                    }
+                } label: { Label(currentTask.isDone ? "Mark incomplete" : "Mark complete", systemImage: "checkmark") }
+                .buttonStyle(DetailOutlineButton(greenBackground: true))
+                    .accessibilityLabel(currentTask.isDone ? "Mark task incomplete" : "Mark task complete")
+                    .disabled(!draft.isValid)
+                if dirty {
+                    Button {
+                        run { try await persist(); dismiss() }
+                    } label: {
+                        HStack {
+                            if working { ProgressView().tint(.white) }
+                            Text(working ? "Saving…" : "Save changes").font(.subheadline.weight(.semibold))
+                        }.frame(maxWidth: .infinity, minHeight: 46)
+                            .padding(.horizontal, 12).foregroundStyle(.white)
+                            .background(NexdoTheme.saveGradient, in: Capsule())
+                    }.buttonStyle(.plain).accessibilityLabel("Save task changes")
+                        .disabled(!draft.isValid || !dirty)
+                        .opacity(draft.isValid && dirty ? 1 : 0.55)
+                }
             }
         }.disabled(blocked).padding(.horizontal, 16).padding(.vertical, 12)
             .background(.regularMaterial)

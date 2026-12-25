@@ -147,6 +147,10 @@ struct TaskAgentCard: View {
         // Keyed on polling, not the status: every action changed the status and fetched the run it had just received.
         .task(id: "\(taskID)#\(refreshID)#\(polling)") {
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-task-details-design-preview") {
+                loading = false
+                return
+            }
             if ProcessInfo.processInfo.arguments.contains("-agent-design-preview") {
                 let data = Data(#"{"id":"preview","status":"NEEDS_INPUT","version":0,"service":"plumber","urgency":"unknown","slots":{"location":"","budget":"","constraints":""},"steps":[],"candidates":[],"warnings":[],"question":{"key":"location","text":"Which city or ZIP code should I search?"}}"#.utf8)
                 var previewData = data
