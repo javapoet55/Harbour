@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'src/server/calendar-*.ts'
+      - 'src/server/event-calendar-writeback.integration.test.ts'
       - 'src/server/voice/tools*.ts'
       - 'src/app/api/realtime/tool/**'
       - 'src/server/core-reliability*.ts'
