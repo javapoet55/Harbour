@@ -71,6 +71,45 @@ export function eventDateText(raw: string, zone: string, allDay: boolean | null 
   return `${date} at ${time}`;
 }
 
+/** Calendar dates are local to the event; duration is elapsed time, including across DST. */
+export function eventDayCard(event: Pick<CalendarEvent, 'startAt' | 'endAt' | 'timeZone' | 'allDay'>, fallback: string) {
+  const start = parseServerDate(event.startAt);
+  const end = parseServerDate(event.endAt);
+  if (start == null || end == null || end < start) return null;
+  let zone: string | undefined;
+  for (const candidate of [event.timeZone, fallback]) {
+    if (!candidate) continue;
+    try {
+      zone = new Intl.DateTimeFormat('en-US', { timeZone: candidate }).resolvedOptions().timeZone;
+      break;
+    } catch { /* Try the account zone, then the phone zone. */ }
+  }
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone: zone, ...options });
+  const zoneName = (at: number, style: 'short' | 'longGeneric') => {
+    try {
+      return format({ timeZoneName: style }).formatToParts(at).find(part => part.type === 'timeZoneName')?.value;
+    } catch { return undefined; } // Some Android versions lack generic zone names.
+  };
+  const full = zoneName(start, 'longGeneric') ?? zone?.replace(/_/g, ' ') ?? 'Local time';
+  const short = zoneName(start, 'short');
+  const transition = short !== zoneName(end, 'short');
+  const zoneText = short && short !== full && !transition ? full + ' (' + short + ')' : full;
+  const date = format({ month: 'short', day: 'numeric', year: 'numeric' });
+  const time = format({ hour: 'numeric', minute: '2-digit', ...(transition ? { timeZoneName: 'short' } : {}) });
+  const last = event.allDay && end > start ? end - 1 : end;
+  const minutes = Math.floor((end - start) / 60000);
+  const length = [minutes >= 60 && Math.floor(minutes / 60) + ' hr', minutes % 60 !== 0 && minutes % 60 + ' min'].filter(Boolean).join(' ');
+  return {
+    month: format({ month: 'short' }).format(start).toUpperCase(),
+    day: format({ day: 'numeric' }).format(start),
+    date: date.format(start) === date.format(last)
+      ? format({ weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' }).format(start)
+      : date.format(start) + ' – ' + date.format(last),
+    range: event.allDay ? 'All day' : time.format(start) + ' – ' + time.format(end),
+    detail: event.allDay || !length ? zoneText : length + ' · ' + zoneText,
+  };
+}
+
 /** Seconds between 1970 and 2001-01-01, the reference date of `timeIntervalSinceReferenceDate`. */
 const REFERENCE_DATE_OFFSET = 978_307_200;
 

@@ -23,84 +23,59 @@ struct CalendarEventDetailsView: View {
     private var eventLocation: String { event.location?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
     private var status: String { event.completedAt != nil ? "Completed" : ((ServerDate.parse(event.endAt) ?? .distantFuture) < Date() ? "Past" : "Upcoming") }
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var accent: Color { scheme == .dark ? Color(red: 0.73, green: 0.68, blue: 1) : Color.nexdoIndigo }
+    private var brand: LinearGradient {
+        LinearGradient(colors: [Color(red: 0.46, green: 0.2, blue: 0.86), .nexdoIndigo,
+                                Color(red: 0.14, green: 0.39, blue: 0.86)], startPoint: .leading, endPoint: .trailing)
+    }
+    private var zone: TimeZone {
+        event.timeZone.flatMap { TimeZone(identifier: $0) } ?? TimeZone(identifier: fallbackTimeZone) ?? .current
+    }
+    private var notes: String { event.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        HStack(alignment: .top, spacing: 16) {
-                            Image(systemName: "calendar").font(.system(size: 32)).foregroundStyle(.blue)
-                                .frame(width: 64, height: 64).background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Label(calendarName, systemImage: "circle.fill").font(.caption).foregroundStyle(.blue)
-                                    Spacer(minLength: 4)
-                                    Text(status).font(.caption.weight(.semibold)).foregroundStyle(.green)
-                                        .padding(.horizontal, 10).padding(.vertical, 6).background(.green.opacity(0.08), in: Capsule())
-                                }
-                                if let url = AppEnvironment.shoppingTrip(event.id) { Link("Review shopping list", destination: url) }
-                                Text(event.title).font(.title2.bold()).strikethrough(event.completedAt != nil)
-                                if let notes = event.notes, !notes.isEmpty { Text(notes).font(.subheadline).foregroundStyle(Color.nexdoSecondary) }
-                            }
-                        }
-                        if event.isDeviceCalendarEvent {
-                            Text("On this iPhone · Edit this event in Apple Calendar.").font(.subheadline).foregroundStyle(Color.nexdoSecondary)
-                        } else {
-                        HStack(alignment: .top, spacing: 10) {
-                            // One of the two, like the ⋯ menu: completing a completed event does nothing.
-                            if event.completedAt == nil {
-                                action("Mark Complete", icon: "checkmark.circle.fill", color: .green) { await setCompletion(true) }
-                            } else {
-                                action("Mark Incomplete", icon: "xmark.circle.fill", color: .red) { await setCompletion(false) }
-                            }
-                            action(taskAdded ? "Added to Tasks" : "Add to Tasks", icon: "calendar.badge.plus", color: .indigo) { await addTask() }
-                        }
-                        }
-                        VStack(spacing: 0) {
-                            detail("Start", value: dateText(event.startAt), icon: "clock")
-                            detail("End", value: dateText(event.endAt), icon: "clock")
-                            detail("Time Zone", value: event.timeZone ?? fallbackTimeZone, icon: "mappin.and.ellipse")
-                            detail("Calendar", value: calendarName, icon: "list.bullet")
-                            detail("Location", value: eventLocation.isEmpty ? "No location added" : eventLocation, icon: "location")
-                        }
-                    }.padding(20).eventCard()
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Label("Notes", systemImage: "doc.text").font(.headline)
-                            Spacer()
-                            if editable { Button("Edit") { editing = true } }
-                        }
-                        Text(event.notes?.isEmpty == false ? event.notes! : "No notes added.")
-                            .foregroundStyle(Color.nexdoSecondary).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16).background(.indigo.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
-                    }.padding(20).eventCard()
-                    Button {
-                        if let date = ServerDate.parse(event.startAt), let url = URL(string: "calshow:\(date.timeIntervalSinceReferenceDate)") { openURL(url) }
-                    } label: {
-                        HStack { Image(systemName: "link"); Text("Open in Calendar").fontWeight(.semibold); Spacer(); Image(systemName: "chevron.right") }.padding(22)
-                    }.eventCard()
-                    if editable {
-                        Button(role: .destructive) { deleting = true } label: {
-                            Label("Delete Event", systemImage: "trash").fontWeight(.semibold).frame(maxWidth: .infinity).padding(20)
-                        }.background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+                VStack(spacing: 16) {
+                    dayCard
+                    if event.isDeviceCalendarEvent {
+                        Text("On this iPhone · Edit this event in Apple Calendar.")
+                            .font(.subheadline).foregroundStyle(Color.nexdoSecondary)
                     }
-                }.padding(16)
+                    VStack(spacing: 0) {
+                        field("Location", value: eventLocation, icon: "mappin.and.ellipse", color: accent)
+                        Divider().padding(.leading, 46)
+                        field("Notes", value: notes, icon: "doc.text", color: .blue)
+                    }.padding(.horizontal, 16).eventCard()
+                    VStack(spacing: 0) {
+                        if !event.isDeviceCalendarEvent {
+                            Button { Task { await addTask() } } label: {
+                                row(taskAdded ? "Added to Tasks" : "Add to Tasks", icon: "checklist",
+                                    color: accent, accessory: taskAdded ? "checkmark" : "chevron.right")
+                            }.disabled(busy || taskAdded)
+                            Divider().padding(.leading, 46)
+                        }
+                        Button {
+                            if let date = ServerDate.parse(event.startAt),
+                               let url = URL(string: "calshow:\(date.timeIntervalSinceReferenceDate)") { openURL(url) }
+                        } label: {
+                            row("Open in Calendar", icon: "calendar", color: .blue, accessory: "arrow.up.right")
+                        }
+                    }.padding(.horizontal, 16).eventCard()
+                }.buttonStyle(.plain).padding(18)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !event.isDeviceCalendarEvent { bottomActions }
             }
             .background { TodayBackdrop(subtle: true) }
             .foregroundStyle(Color.nexdoInk)
             .navigationTitle("Event Details").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back") }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if editable { Button("Edit") { editing = true }.disabled(busy) }
-                    if !event.isDeviceCalendarEvent {
-                    Menu {
-                        Button(event.completedAt == nil ? "Mark Complete" : "Mark Incomplete", systemImage: event.completedAt == nil ? "checkmark.circle" : "xmark.circle") {
-                            Task { await setCompletion(event.completedAt == nil) }
-                        }
-                        if editable { Button("Delete Event", systemImage: "trash", role: .destructive) { deleting = true } }
-                    } label: { Image(systemName: "ellipsis") }.disabled(busy).accessibilityLabel("More event actions")
-                    }
+                if editable {
+                    ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true }.disabled(busy) }
                 }
             }
             .overlay { if busy { ProgressView().padding(22).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)) } }
@@ -125,28 +100,101 @@ struct CalendarEventDetailsView: View {
             }
         }
     }
-    private func action(_ title: String, icon: String, color: Color, perform: @escaping () async -> Void) -> some View {
-        Button { Task { await perform() } } label: {
-            VStack(spacing: 10) { Image(systemName: icon).font(.title2); Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center) }
-                .frame(maxWidth: .infinity, minHeight: 80).padding(.horizontal, 4).foregroundStyle(color)
-                .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-        }.disabled(busy || (title == "Added to Tasks"))
+    private var dayCard: some View {
+        let badge: Color = status == "Past" ? Color.nexdoSecondary :
+            (scheme == .dark ? .mint : Color(red: 0.02, green: 0.42, blue: 0.26))
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                HStack(spacing: 7) {
+                    Circle().fill(.blue).frame(width: 9, height: 9)
+                    Text(calendarName).font(.subheadline.weight(.medium))
+                }
+                Spacer(minLength: 4)
+                Text(status).font(.caption.weight(.semibold)).foregroundStyle(badge)
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(badge.opacity(0.1), in: Capsule())
+            }
+            Text(event.title).font(.title.bold()).strikethrough(event.completedAt != nil)
+                .fixedSize(horizontal: false, vertical: true)
+            if let card = EventDayCard(startAt: event.startAt, endAt: event.endAt, allDay: event.allDay == true, zone: zone) {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 14))
+                layout {
+                    VStack(spacing: 0) {
+                        Text(card.month).font(.caption2.bold()).tracking(1)
+                            .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 4)
+                            .frame(maxWidth: .infinity).background(brand)
+                        Text(card.day).font(.title2.bold()).padding(.vertical, 4)
+                    }
+                    .frame(minWidth: 58).fixedSize().background(Color(uiColor: .systemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 13)).shadow(color: .indigo.opacity(0.09), radius: 5, y: 2)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(card.date).font(.subheadline.weight(.medium))
+                        Text(card.range).font(.headline)
+                        Text(card.detail).font(.footnote).foregroundStyle(Color.nexdoSecondary)
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(event.startAt + " – " + event.endAt).font(.subheadline)
+            }
+            if let url = AppEnvironment.shoppingTrip(event.id) {
+                Link("Review shopping list", destination: url).foregroundStyle(accent)
+            }
+        }
+        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack(alignment: .bottomTrailing) {
+                LinearGradient(colors: [.clear, accent.opacity(0.08), Color.blue.opacity(0.1)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Ellipse().fill(.purple.opacity(0.08)).frame(width: 280, height: 140)
+                    .rotationEffect(.degrees(-49)).offset(x: 148, y: 35)
+                Ellipse().fill(.blue.opacity(0.08)).frame(width: 300, height: 135)
+                    .rotationEffect(.degrees(-30)).offset(x: 112, y: 77)
+            }.clipShape(RoundedRectangle(cornerRadius: 24)).allowsHitTesting(false)
+        }.eventCard()
     }
-    private func detail(_ label: String, value: String, icon: String) -> some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: icon).frame(width: 22).foregroundStyle(Color.nexdoSecondary)
-                Text(label).foregroundStyle(Color.nexdoSecondary).frame(width: 76, alignment: .leading)
-                Text(value).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            }.font(.subheadline).padding(.vertical, 16)
+
+    @ViewBuilder private func field(_ title: String, value: String, icon: String, color: Color) -> some View {
+        if editable {
+            Button { editing = true } label: {
+                row(value.isEmpty ? "Add " + title.lowercased() : title, value: value, icon: icon,
+                    color: color, accessory: value.isEmpty ? "plus" : "chevron.right")
+            }.disabled(busy)
+        } else {
+            row(title, value: value.isEmpty ? "No " + title.lowercased() + " added" : value, icon: icon, color: color)
         }
     }
-    private func dateText(_ raw: String) -> String {
-        guard let date = ServerDate.parse(raw) else { return raw }
-        let formatter = DateFormatter(); formatter.timeZone = TimeZone(identifier: event.timeZone ?? fallbackTimeZone)
-        formatter.dateStyle = .medium; formatter.timeStyle = event.allDay == true ? .none : .short
-        return formatter.string(from: date) + (event.allDay == true ? " · All day" : "")
+
+    private func row(_ title: String, value: String = "", icon: String, color: Color, accessory: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.body).foregroundStyle(color)
+                .frame(width: 34, height: 34).background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.body.weight(.medium))
+                if !value.isEmpty { Text(value).font(.subheadline).foregroundStyle(Color.nexdoSecondary) }
+            }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let accessory { Image(systemName: accessory).font(.subheadline).foregroundStyle(Color.nexdoSecondary) }
+        }.padding(.vertical, 12).frame(minHeight: 60).contentShape(Rectangle())
+    }
+
+    private var bottomActions: some View {
+        let complete = event.completedAt == nil
+        return HStack(spacing: 12) {
+            Button { Task { await setCompletion(complete) } } label: {
+                Label(complete ? "Mark Complete" : "Mark Incomplete", systemImage: complete ? "checkmark.circle" : "arrow.uturn.backward")
+                    .font(.headline).multilineTextAlignment(.center).foregroundStyle(.white)
+                    .padding(10).frame(maxWidth: .infinity, minHeight: 54)
+                    .background(brand, in: RoundedRectangle(cornerRadius: 17))
+            }.accessibilityIdentifier("event-details-completion")
+            if editable {
+                Button(role: .destructive) { deleting = true } label: {
+                    Image(systemName: "trash").font(.title3).foregroundStyle(.red)
+                        .frame(width: 54, height: 54).background(.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 17))
+                }.accessibilityLabel("Delete Event").accessibilityIdentifier("event-details-delete")
+            }
+        }.buttonStyle(.plain).disabled(busy).padding(.horizontal, 18).padding(.vertical, 14)
+            .background(Color(uiColor: .secondarySystemGroupedBackground)).overlay(alignment: .top) { Divider() }
     }
     private func update(_ body: Data) async throws {
         let owner = model.profile?.id

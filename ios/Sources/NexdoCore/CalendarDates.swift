@@ -1,5 +1,43 @@
 import Foundation
 
+/// Calendar dates use the event's zone; durations measure elapsed time even across DST.
+public struct EventDayCard {
+    public let month, day, date, range, detail: String
+
+    public init?(startAt: String, endAt: String, allDay: Bool, zone: TimeZone) {
+        guard let start = ServerDate.parse(startAt), let end = ServerDate.parse(endAt), end >= start else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = zone
+        func format(_ instant: Date, _ template: String) -> String {
+            formatter.setLocalizedDateFormatFromTemplate(template)
+            return formatter.string(from: instant)
+        }
+        month = format(start, "MMM").uppercased()
+        day = format(start, "d")
+        // All-day end dates are exclusive. A timed event ending at midnight still shows both dates.
+        let last = allDay && end > start ? end.addingTimeInterval(-1) : end
+        let singleDay = calendar.isDate(start, inSameDayAs: last)
+        date = singleDay ? format(start, "EEEEyMMMd") : format(start, "yMMMd") + " – " + format(last, "yMMMd")
+        let changesOffset = zone.secondsFromGMT(for: start) != zone.secondsFromGMT(for: end)
+        let clock = changesOffset ? "jmmz" : "jmm"
+        range = allDay ? "All day" : format(start, clock) + " – " + format(end, clock)
+        let name = zone.localizedName(for: .generic, locale: .current) ?? zone.identifier.replacingOccurrences(of: "_", with: " ")
+        let zoneText = changesOffset ? name : name + " (" + format(start, "z") + ")"
+        if allDay {
+            detail = zoneText
+        } else {
+            let duration = DateComponentsFormatter()
+            duration.allowedUnits = [.hour, .minute]
+            duration.unitsStyle = .short
+            let length = duration.string(from: end.timeIntervalSince(start)) ?? ""
+            detail = length.isEmpty ? zoneText : length + " · " + zoneText
+        }
+    }
+}
+
 public enum CalendarSearch {
     public static func matches(_ title: String, query: String) -> Bool {
         let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { Alert, Linking, Platform, StyleSheet } from 'react-native';
 
 import type { CalendarEvent } from '../../../api/types';
@@ -33,7 +33,7 @@ jest.mock('../../../api/calendarEvent', () => ({
 
 import { EventDetailsScreen } from '../EventDetailsScreen';
 import { EventEditorScreen, eventEditPayload } from '../EventEditorScreen';
-import { eventDateText, intelligenceHeading, openInCalendarURL, reviewableConflicts } from '../eventDetails';
+import { eventDateText, eventDayCard, intelligenceHeading, openInCalendarURL, reviewableConflicts } from '../eventDetails';
 
 /** `CalendarEventDetailsView` and its editor (ios/App/CalendarEventDetailsView.swift). */
 
@@ -92,20 +92,43 @@ afterEach(() => {
 });
 
 describe('Event Details', () => {
+  it('shows a single local date card, editable empty fields and a separate delete confirmation on Android', async () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'android');
+    try {
+      await open({ ...OWN, title: 'Go for shopping', location: null, notes: null, timeZone: 'America/Los_Angeles',
+        startAt: '2026-12-26T00:00:00Z', endAt: '2026-12-26T00:30:00Z' });
+      expect(screen.getByTestId('event-details-date')).toHaveTextContent('Friday, Dec 25, 2026');
+      expect(screen.getByTestId('event-details-time')).toHaveTextContent('4:00 PM – 4:30 PM');
+      expect(screen.getByTestId('event-details-zone')).toHaveTextContent('30 min · Pacific Time (PST)');
+      expect(screen.getByLabelText('Add notes')).toBeTruthy();
+      expect(screen.getByLabelText('Add location')).toBeTruthy();
+      await fireEvent.press(screen.getByLabelText('Delete Event'));
+      expect(alertButtons()[0].style).toBe('cancel');
+      expect(mockApi.remove).not.toHaveBeenCalled();
+    } finally { platform.restore(); }
+  });
+
+  it('keeps long notes in the scroll content and the completion button outside it', async () => {
+    const notes = 'Shopping list '.repeat(100).trim();
+    await open({ ...OWN, notes });
+    expect(within(screen.getByTestId('event-details-scroll')).getByText(notes)).toBeTruthy();
+    expect(within(screen.getByTestId('event-details-footer')).getByLabelText('Mark Complete')).toBeTruthy();
+  });
+
   it('shows the event at once, then the server’s copy', async () => {
     await open(OWN, { ...OWN, title: 'Dentist (moved)' });
     await waitFor(() => expect(screen.getByTestId('event-details-title')).toHaveTextContent('Dentist (moved)'));
     expect(screen.getByRole('header')).toHaveTextContent('Event Details');
-    expect(screen.getAllByText('NexDo')).toHaveLength(2);
+    expect(screen.getAllByText('NexDo')).toHaveLength(1);
     expect(screen.getByTestId('event-details-status')).toHaveTextContent('Upcoming');
-    expect(screen.getByTestId('event-details-start')).toHaveTextContent('Start' + 'Sep 16, 2099 at 9:30 AM');
-    expect(screen.getByTestId('event-details-end')).toHaveTextContent('End' + 'Sep 16, 2099 at 10:30 AM');
-    expect(screen.getByTestId('event-details-zone')).toHaveTextContent('Time Zone' + ZONE);
-    expect(screen.getByTestId('event-details-calendar')).toHaveTextContent('Calendar' + 'NexDo');
-    expect(screen.getByTestId('event-details-location')).toHaveTextContent('Location' + 'MG Road');
-    expect(screen.getByTestId('event-details-notes')).toHaveTextContent('Bring the forms.');
+    expect(screen.getByTestId('event-details-date')).toHaveTextContent('Wednesday, Sep 16, 2099');
+    expect(screen.getByTestId('event-details-time')).toHaveTextContent('9:30 AM – 10:30 AM');
+    expect(screen.getByTestId('event-details-zone')).toHaveTextContent(/^1 hr · (India|Kolkata|Calcutta)/);
+    expect(screen.getByTestId('event-details-calendar')).toHaveTextContent('NexDo');
+    expect(within(screen.getByTestId('event-details-location')).getByText('MG Road')).toBeTruthy();
+    expect(screen.getAllByText('Bring the forms.')).toHaveLength(1);
     expect(screen.getByLabelText('Mark Complete')).toBeTruthy();
-    // Only the completion action that applies (Android ahead of iOS).
+    // Only the completion action that applies.
     expect(screen.queryByLabelText('Mark Incomplete')).toBeNull();
     expect(screen.getByLabelText('Add to Tasks')).toBeTruthy();
     expect(screen.getByTestId('event-details-delete')).toBeTruthy();
@@ -115,10 +138,11 @@ describe('Event Details', () => {
     await open(GOOGLE);
     expect(screen.getAllByText('Google').length).toBeGreaterThan(0);
     expect(screen.getByTestId('event-details-status')).toHaveTextContent('Past');
-    expect(screen.getByTestId('event-details-zone')).toHaveTextContent('Time ZoneUTC');
-    expect(screen.getByTestId('event-details-start')).toHaveTextContent('StartJan 2, 2020 at 3:00 PM');
-    expect(screen.getByTestId('event-details-notes')).toHaveTextContent('No notes added.');
-    expect(screen.queryByTestId('event-details-location')).toBeNull();
+    expect(screen.getByTestId('event-details-zone')).toHaveTextContent(/UTC|Universal/);
+    expect(screen.getByTestId('event-details-time')).toHaveTextContent('3:00 PM – 4:00 PM');
+    expect(within(screen.getByTestId('event-details-notes')).getByText('No notes added.')).toBeTruthy();
+    expect(within(screen.getByTestId('event-details-location')).getByText('No location added')).toBeTruthy();
+    expect(screen.getByLabelText('Mark Complete')).toBeTruthy();
     expect(screen.queryByTestId('event-details-edit-bar')).toBeNull();
     expect(screen.queryByTestId('event-details-edit-notes')).toBeNull();
     expect(screen.queryByTestId('event-details-delete')).toBeNull();
@@ -136,19 +160,14 @@ describe('Event Details', () => {
     expect(screen.queryByTestId('event-details-complete')).toBeNull();
   });
 
-  it('the "…" menu toggles completion; Mark Incomplete sends false', async () => {
+  it('pins both actions outside the scroll content and undoes completion without a menu', async () => {
     mockApi.setCompleted.mockResolvedValue({ event: OWN });
     await open({ ...OWN, completedAt: '2099-09-16T05:00:00Z' });
-    await waitFor(() => expect(screen.getByTestId('event-details-status')).toHaveTextContent('Completed'));
-    await fireEvent.press(screen.getByLabelText('More event actions'));
-    expect(screen.getByTestId('event-details-menu-complete')).toHaveTextContent('Mark Incomplete');
-    // `Button(_:systemImage:)`: Mark Incomplete carries `xmark.circle`, Delete Event `trash`.
-    const glyphs = (node: { props: { name?: string }; children: unknown[] }): string[] => [
-      ...(node.props.name ? [node.props.name] : []),
-      ...node.children.flatMap((child) => (typeof child === 'object' && child ? glyphs(child as typeof node) : [])),
-    ];
-    expect(glyphs(screen.getByTestId('event-details-menu-complete') as never)).toEqual(['close-circle-outline']);
-    expect(glyphs(screen.getByTestId('event-details-menu-delete') as never)).toEqual(['trash-outline']);
+    expect(screen.queryByLabelText('More event actions')).toBeNull();
+    const footer = within(screen.getByTestId('event-details-footer'));
+    expect(footer.getByLabelText('Mark Incomplete')).toBeTruthy();
+    expect(footer.getByLabelText('Delete Event')).toBeTruthy();
+    expect(within(screen.getByTestId('event-details-scroll')).queryByTestId('event-details-footer')).toBeNull();
     await fireEvent.press(screen.getByTestId('event-details-incomplete'));
     await waitFor(() => expect(mockApi.setCompleted).toHaveBeenCalledWith('e1', false));
   });
@@ -196,8 +215,9 @@ describe('Event Details', () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     await open(OWN);
     await fireEvent.press(screen.getByTestId('event-details-edit-bar'));
-    await fireEvent.press(screen.getByTestId('event-details-edit-notes'));
-    expect(mockPush).toHaveBeenCalledTimes(2);
+    await fireEvent.press(screen.getByTestId('event-details-notes'));
+    await fireEvent.press(screen.getByTestId('event-details-location'));
+    expect(mockPush).toHaveBeenCalledTimes(3);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/calendar/event/edit', params: { id: 'e1' } });
     await fireEvent.press(screen.getByTestId('event-details-open'));
     expect(openURL).toHaveBeenCalledWith(openInCalendarURL(OWN.startAt, 'ios'));
@@ -228,7 +248,7 @@ describe('Event Details for a device event', () => {
     await openDevice({ ...DEVICE, startAt: new Date(start).toISOString(), endAt: new Date(start + 1_800_000).toISOString() });
     expect(mockApi.get).not.toHaveBeenCalled();
     expect(screen.getByTestId('event-details-device-note')).toHaveTextContent('On this iPhone · Edit this event in Apple Calendar.');
-    expect(screen.getAllByText('Apple Calendar')).toHaveLength(2);
+    expect(screen.getAllByText('Apple Calendar')).toHaveLength(1);
     expect(screen.getByTestId('event-details-status')).toHaveTextContent('Upcoming');
     expect(screen.queryByTestId('event-details-complete')).toBeNull();
     expect(screen.queryByTestId('event-details-add-task')).toBeNull();
@@ -236,7 +256,7 @@ describe('Event Details for a device event', () => {
     expect(screen.queryByTestId('event-details-edit-bar')).toBeNull();
     expect(screen.queryByTestId('event-details-edit-notes')).toBeNull();
     expect(screen.queryByTestId('event-details-delete')).toBeNull();
-    expect(screen.getByTestId('event-details-zone')).toHaveTextContent('Time ZoneAsia/Kolkata');
+    expect(screen.getByTestId('event-details-zone')).toHaveTextContent(/India|Kolkata|Calcutta/);
   });
 
   it('Open in Calendar opens THAT event in the phone’s calendar, and falls back to the day', async () => {
@@ -258,7 +278,7 @@ describe('Event Details for a device event', () => {
     try {
       await openDevice();
       expect(screen.getByTestId('event-details-device-note')).toHaveTextContent('On this phone · Edit this event in Phone calendar.');
-      expect(screen.getAllByText('Phone calendar')).toHaveLength(2);
+      expect(screen.getAllByText('Phone calendar')).toHaveLength(1);
       expect(screen.queryByText(/iPhone/)).toBeNull();
       await act(async () => fireEvent.press(screen.getByTestId('event-details-open')));
       expect(mockOpenDeviceEvent).toHaveBeenCalledWith({ id: 'ev1', instanceStartDate: new Date(DEVICE.startAt) });
@@ -320,6 +340,15 @@ describe('Edit Event', () => {
 });
 
 describe('the pure parts', () => {
+  it('handles exclusive all-day ends, overnight appointments, and elapsed time during DST', () => {
+    const event = { ...OWN, startAt: '2026-12-25T08:00:00Z', endAt: '2026-12-26T08:00:00Z' };
+    const zone = 'America/Los_Angeles';
+    expect(eventDayCard({ ...event, allDay: true }, zone)).toMatchObject({ day: '25', date: 'Friday, Dec 25, 2026', range: 'All day' });
+    expect(eventDayCard(event, zone)?.date).toBe('Dec 25, 2026 – Dec 26, 2026');
+    expect(eventDayCard({ ...event, startAt: '2026-03-08T09:45:00Z', endAt: '2026-03-08T10:15:00Z' }, zone)?.detail).toContain('30 min');
+    expect(eventDayCard({ ...event, timeZone: 'bad zone' }, zone)?.day).toBe('25');
+    expect(eventDayCard({ ...event, startAt: 'bad time' }, zone)).toBeNull();
+  });
   it('formats dates in the event’s zone, all-day as the date alone', () => {
     expect(eventDateText('2026-10-05T09:30:00Z', 'UTC', false)).toBe('Oct 5, 2026 at 9:30 AM');
     expect(eventDateText('2026-10-05T00:00:00Z', 'UTC', true)).toBe('Oct 5, 2026 · All day');
