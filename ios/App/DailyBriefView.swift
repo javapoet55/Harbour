@@ -29,7 +29,6 @@ struct DailyBriefView: View {
     let voiceReplyError: String?
     var openBriefModule: ((NexdoTab) -> Void)? = nil
     @State private var pendingModule: NexdoTab?
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedSection: SectionRoute?
     /// Keyed by the section's title, not its position: completing the last task a section names removes it from
     /// visibleSections, and the page must keep its title rather than go blank or show the next section.
@@ -48,30 +47,7 @@ struct DailyBriefView: View {
                         .background(Color.blue.opacity(0.09), in: Circle())
                 }.accessibilityLabel("Close " + screenTitle)
             }
-            if typeSize.isAccessibilitySize {
-                greeting
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        greeting.frame(minWidth: 165)
-                        BriefArtwork(part: .robot).frame(width: 210, height: 110).accessibilityHidden(true)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        greeting
-                        BriefArtwork(part: .robot).frame(width: 270, height: 125)
-                            .frame(maxWidth: .infinity, alignment: .trailing).accessibilityHidden(true)
-                    }
-                }
-            }
-            HStack(spacing: 14) {
-                Image(systemName: "sparkles").font(.title).foregroundStyle(.purple)
-                    .frame(width: 48, height: 48).background(.purple.opacity(0.09), in: RoundedRectangle(cornerRadius: 15))
-                Text(introduction)
-                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(.purple.opacity(0.07), in: RoundedRectangle(cornerRadius: 22))
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white, lineWidth: 1))
-
+            greeting
             if let voiceReplyError { ReadAloudError(message: voiceReplyError) }
             ForEach(Array(visibleSections.enumerated()), id: \.offset) { index, section in
                 sectionCard(index, section)
@@ -139,14 +115,6 @@ struct DailyBriefView: View {
         default: "Here’s what you need to know today."
         }
     }
-    private var introduction: String {
-        switch intent {
-        case .topFocusTasks: "Your focus recommendations, \(name). Prioritize what matters most."
-        case .deadlinesAndRisks: "Your deadlines and risks, \(name). See what needs attention."
-        case .findScheduleTime: "Your schedule insights, \(name). Make room for your next move."
-        default: "Here’s your quick briefing for today, \(name). Focus on what matters most."
-        }
-    }
 
     private var greeting: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -201,11 +169,10 @@ struct DailyBriefView: View {
 
 /// Sprite regions keep the supplied artwork intact; text and counts remain native and dynamic.
 private struct BriefArtwork: View {
-    enum Part: CaseIterable { case logo, robot, priority, calendar, warning, lightbulb
+    enum Part: CaseIterable { case logo, priority, calendar, warning, lightbulb
         var rect: CGRect {
             switch self {
             case .logo: CGRect(x: 30, y: 30, width: 418, height: 109)
-            case .robot: CGRect(x: 713, y: 8, width: 515, height: 237)
             case .priority: CGRect(x: 59, y: 487, width: 126, height: 100)
             case .calendar: CGRect(x: 222, y: 487, width: 132, height: 100)
             case .warning: CGRect(x: 390, y: 487, width: 128, height: 100)
