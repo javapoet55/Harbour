@@ -19,14 +19,14 @@ function englishTitle(title:string) {
 const video = z.object({
   id: videoId,
   snippet: z.object({
-    channelId:z.string().optional(), defaultAudioLanguage: english, defaultLanguage: english,
+    channelId:z.string().trim().min(1), defaultAudioLanguage: english, defaultLanguage: english,
     publishedAt: z.string().datetime(), title: z.string().trim().min(1),
     channelTitle: z.string().trim().min(1), liveBroadcastContent: z.literal('none')
   }),
   status: z.object({privacyStatus:z.literal('public'), uploadStatus:z.literal('processed')}),
   statistics: z.object({viewCount:count, likeCount:count})
 });
-type Candidate = Pick & {channelId?:string};
+type Candidate = Pick & {channelId:string};
 type Pick = {id:string; title:string; channel:string; publishedAt:string; views:number; likes:number};
 type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]; selection?:{eligible:number;channels:number;latest:number;complete:boolean;keywords?:number;websites?:number}};
 const cache = new Map<string,{until:number; pending:Promise<Result>}>();
@@ -492,7 +492,6 @@ async function collect(queries:string[], key:string, category:string, now:number
   let searchFailed=false;
   let uploadsComplete=false;
   let minAge = 0, complete = true;
-  const rank = (a:Pick,b:Pick)=>b.likes-a.likes || byViews(a,b);
   for (const maxAge of windows) {
     const batch=uploads.filter(v=>{
       const age=now-Date.parse(v.publishedAt);
@@ -500,7 +499,7 @@ async function collect(queries:string[], key:string, category:string, now:number
     });
     const enough=()=>{
       const preview=[...picks];
-      addCreators(preview,batch,rank);
+      addCreators(preview,batch,byViews);
       return preview.length===10;
     };
     const queue=queries.map(query=>({query,token:undefined as string|undefined}));
@@ -543,7 +542,7 @@ async function collect(queries:string[], key:string, category:string, now:number
     }
     const unique = [...new Map(batch.map(v=>[v.id,v])).values()];
     pool.push(...unique);
-    addCreators(picks,unique,rank);
+    addCreators(picks,unique,byViews);
     if (picks.length===10 || !complete) break;
     minAge = maxAge;
   }
@@ -552,7 +551,7 @@ async function collect(queries:string[], key:string, category:string, now:number
     const entry=cache.get(cacheKey);
     if (entry) entry.until=Date.now()+5*60000;
   }
-  return ready(picks,pool,complete && searched && (!searchFailed || (uploadsComplete && picks.length===10)));
+  return ready(picks.sort(byViews),pool,complete && searched && (!searchFailed || (uploadsComplete && picks.length===10)));
 }
 
 export async function youtubePicks(category:string, rule?:InterestSources):Promise<Result> {
