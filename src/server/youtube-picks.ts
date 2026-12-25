@@ -39,10 +39,13 @@ async function request(endpoint:string, params:Record<string,string>, key:string
   const send = () => fetch(url, {headers:{'X-Goog-Api-Key':key}, redirect:'error',
     cache:'no-store', signal:AbortSignal.timeout(6000)});
   let res = await send().catch(error=>{
-    if (endpoint==='playlistItems' && error?.name==='TimeoutError') return send();
+    if (endpoint!=='search' && (error?.name==='TimeoutError' || error instanceof TypeError)) return send();
     throw error;
   });
-  if (endpoint==='playlistItems' && res.status>=500) res=await send();
+  if (endpoint!=='search' && (res.status>=500 || res.status===429)) {
+    await new Promise(resolve=>setTimeout(resolve,250+Math.floor(Math.random()*250)));
+    res=await send();
+  }
   if (endpoint==='search' && (res.status===403 || res.status===429)) throw new SearchLimit();
   if (!res.ok) throw Error('Video discovery unavailable');
   return z.object({items:z.array(z.unknown()).max(50),nextPageToken:z.string().optional()}).parse(await res.json());
