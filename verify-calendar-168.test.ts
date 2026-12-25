@@ -33,7 +33,8 @@ it('replays the iOS Save anyway command after a conflict and verifies exact row 
   expect(await count()).toBe(1);
   expect(creates).toBe(1);
   const retries=await Promise.all(Array.from({length:5},()=>send(yes)));
-  for (const retry of retries) expect(retry.result).toMatchObject({success:true,event:{id:first.result.event.id}});
+  for (const retry of retries) expect(retry).toMatchObject({status:200,result:{success:true,event:{id:first.result.event.id}}});
+  expect(mock.write).toHaveBeenCalledTimes(1);
   expect(await count()).toBe(1);
   expect(creates).toBe(1);
   expect(await prisma.calendarEvent.count({where:{userId}})).toBe(2);
@@ -46,6 +47,19 @@ it('replays the iOS Save anyway command after a conflict and verifies exact row 
   console.log('Concurrent first approval: rows',rows,'provider creates',creates-1,'HTTP statuses',race.map(r=>r.status));
   expect(rows).toBe(1);
   expect(creates).toBe(2);
-  expect(race.some(r=>r.result.success)).toBe(true);
-  expect(race.every(r=>r.result.success)).toBe(true);
+  const winner=await prisma.calendarEvent.findFirstOrThrow({where:{userId,title:parallel.arguments.title}});
+  for(const response of race) expect(response).toMatchObject({status:200,result:{success:true,event:{id:winner.id}}});
+  expect(mock.write).toHaveBeenCalledTimes(2);
+  for(let index=0;index<10;index++){
+    const next={...yes,sessionId:crypto.randomUUID(),callId:crypto.randomUUID(),arguments:{...yes.arguments,title:'Stress '+index}};
+    const responses=await Promise.all(Array.from({length:6},()=>send(next)));
+    const saved=await prisma.calendarEvent.findMany({where:{userId,title:next.arguments.title}});
+    expect(saved).toHaveLength(1);
+    for(const response of responses) expect(response).toMatchObject({status:200,result:{success:true,event:{id:saved[0].id}}});
+  }
+  expect(creates).toBe(12);
+  expect(mock.write).toHaveBeenCalledTimes(12);
+  expect(await prisma.calendarEvent.count({where:{userId}})).toBe(13);
+  expect(await prisma.calendarEvent.findUnique({where:{id:busy.id}})).toEqual(busy);
+  console.log('PASS: 10 more rounds of 6 simultaneous approvals, 60 HTTP 200s, 10 new rows, 10 provider writes, event IDs matched.');
 });

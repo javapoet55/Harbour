@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { executeVoiceTool, validateVoiceTool } from './tools';
-import { pushTaskToExternal } from '@/server/calendar-sync';
+import { pushEventToExternal, pushTaskToExternal } from '@/server/calendar-sync';
+const readWinner = vi.hoisted(() => vi.fn());
 const mocks = vi.hoisted(() => ({ createTask: vi.fn(), updateTask: vi.fn(), scheduleTask: vi.fn(), completeTask: vi.fn(), deleteTask: vi.fn(), reminders: vi.fn(), requestedReminder: vi.fn(), tasks: vi.fn(), owned: vi.fn(), events: vi.fn(), eventSave: vi.fn(), categories: vi.fn(), categoryCreate: vi.fn(), taskUpdate: vi.fn(), reminderSave: vi.fn(), recurrenceSave: vi.fn(), user: vi.fn(), context: vi.fn(), recommend: vi.fn(), availability: vi.fn() }));
 vi.mock('@/server/availability', () => ({ checkCreationAvailability: mocks.availability }));
 vi.mock('@/server/tasks', () => mocks);
@@ -10,7 +11,7 @@ vi.mock('@/server/reminders', () => ({ scheduleDefaultReminders: mocks.reminders
 vi.mock('@/server/calendar-sync', () => ({ pushTaskToExternal: vi.fn(), pushEventToExternal: vi.fn(async () => ({ status: 'not_connected', total: 0, succeeded: 0 })) }));
 vi.mock('@/server/replanner', () => ({ generateReplanProposal: vi.fn() }));
 vi.mock('@/server/agenda', () => ({ listEventsInRange: mocks.events }));
-vi.mock('@/server/db', () => ({ prisma: { task: { findMany: mocks.tasks, findFirst: mocks.owned, update: mocks.taskUpdate }, category: { findMany: mocks.categories, create: mocks.categoryCreate }, user: { findUniqueOrThrow: mocks.user }, calendarEvent: { upsert: mocks.eventSave }, reminder: { deleteMany: vi.fn(), upsert: mocks.reminderSave }, recurrenceRule: { deleteMany: vi.fn(), upsert: mocks.recurrenceSave } } }));
+vi.mock('@/server/db', () => ({ prisma: { task: { findMany: mocks.tasks, findFirst: mocks.owned, update: mocks.taskUpdate }, category: { findMany: mocks.categories, create: mocks.categoryCreate }, user: { findUniqueOrThrow: mocks.user }, calendarEvent: { upsert: mocks.eventSave, findUnique: readWinner }, reminder: { deleteMany: vi.fn(), upsert: mocks.reminderSave }, recurrenceRule: { deleteMany: vi.fn(), upsert: mocks.recurrenceSave } } }));
 const task = { id: 'task1', title: 'Call Damien', status: 'PLANNED', priority: 'NORMAL', durationMin: 30, startAt: new Date('2099-01-01T10:00:00Z'), dueAt: null, critical: false };
 const args = { title: 'Call Damien', scheduledAt: '2099-01-01T10:00:00Z', durationMin: 30 };
 it('reads a fresh clock in the account timezone without changing tasks', async () => {
@@ -80,6 +81,30 @@ it('creates a calendar event in the owned timezone with a stable key and no invi
   expect(mocks.eventSave.mock.calls[0][0].where).toEqual(mocks.eventSave.mock.calls[1][0].where);
   await expect(executeVoiceTool('u', 's', 'bad', 'create_calendar_event', { ...input, endAt: input.startAt })).rejects.toThrow();
 });
+it('returns the winning calendar event when concurrent Save anyway requests collide', async () => {
+  const input = { title: 'Shopping', startAt: '2099-01-01T11:00:00Z', endAt: '2099-01-01T11:30:00Z', allowScheduleConflict: true };
+  const winner = { id: 'evt', title: input.title };
+  mocks.eventSave.mockResolvedValueOnce(winner).mockRejectedValueOnce({ code: 'P2002', meta: { target: ['syncKey'] } });
+  readWinner.mockResolvedValueOnce(winner);
+  const save = () => executeVoiceTool('u', 'session', 'call', 'create_calendar_event', input);
+  const results = await Promise.all([save(), save()]);
+  for (const result of results) expect(result).toMatchObject({ success: true, event: winner });
+  const { where, select } = mocks.eventSave.mock.calls[0][0];
+  expect(readWinner).toHaveBeenCalledWith({ where: { ...where, userId: 'u', deletedAt: null }, select });
+  expect(pushEventToExternal).toHaveBeenCalledWith('u', winner.id, { skipPushed: true });
+});
+
+it('does not report a successful save for other errors or a missing winner', async () => {
+  const input = { title: 'Shopping', startAt: '2099-01-01T11:00:00Z', endAt: '2099-01-01T11:30:00Z', allowScheduleConflict: true };
+  readWinner.mockResolvedValueOnce(null);
+  for (const error of [{ code: 'P2002', meta: { target: ['id'] } }, { code: 'P2024' }, { code: 'P2002', meta: { target: ['syncKey'] } }]) {
+    mocks.eventSave.mockRejectedValueOnce(error);
+    await expect(executeVoiceTool('u', 'session', 'call', 'create_calendar_event', input)).rejects.toBe(error);
+  }
+  expect(readWinner).toHaveBeenCalledTimes(1);
+  expect(pushEventToExternal).not.toHaveBeenCalled();
+});
+
 it('assigns an existing owned category and preserves the exact requested reminder time', async () => {
   mocks.categories.mockResolvedValue([{ id: 'health', name: 'Health' }]);
   mocks.taskUpdate.mockResolvedValue(task);
@@ -155,4 +180,3 @@ it('reports, rather than hides, a failed calendar push', async () => {
   const result = await executeVoiceTool('u', 's', 'push-fail', 'create_task', args);
   expect(result).toMatchObject({ success: true, warnings: expect.arrayContaining(['Task saved, but connected calendar sync failed.']) });
 });
-
