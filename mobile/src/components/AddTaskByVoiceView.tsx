@@ -78,7 +78,7 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
     voice.reset();
     if (onClose) onClose(); else router.back();
   }
-  const action = (title: string, press: () => void, primary = false, disabled = false) => (
+  const action = (title: string, press: () => void = close, primary = false, disabled = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={press}
       style={[styles.done, { alignItems: 'center', backgroundColor: primary ? colors.tint : 'transparent', opacity: disabled ? 0.5 : 1 }]}>
       <Text style={[styles.headline, { color: primary ? '#FFFFFF' : colors.link }]}>{title}</Text>
@@ -87,11 +87,11 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
-        {action('Close', close)}
+        {action('Close')}
         <View style={styles.grow} />
         <Text accessibilityRole="header" style={[styles.headline, { color: colors.ink }]}>Add by Voice</Text>
         <View style={styles.grow} />
-        {action('Done', close)}
+        {action('Done')}
       </View>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <Text style={[styles.largeTitle, styles.centred, { color: colors.ink }]}>
@@ -105,7 +105,7 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
           <View style={[styles.consent, { backgroundColor: colors.surface }]} testID="voice-consent">
             <Text style={[typography.body, { color: colors.ink }]}>Your phone transcribes your voice. NexDo screens the text before sharing it with OpenAI. Nothing is saved until you tap Create Event.</Text>
             {action('Allow and start', () => useConsent.getState().setConsent({ ai: true, voice: true }), true)}
-            {action('Not now', close)}
+            {action('Not now')}
           </View>
         ) : event ? (
           <View style={[styles.consent, { backgroundColor: colors.surface }]}>
@@ -128,7 +128,7 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
             </> : action(voice.phase === 'Saving…' ? voice.phase : voice.draft?.conflict ? 'Save anyway' : 'Create Event',
               () => void voice.save(), true, voice.phase === 'Saving…')}
             {action('Dictate again', () => { voice.reset(); void voice.listen(); }, false, voice.phase === 'Saving…')}
-            {action('Cancel', close, false, voice.phase === 'Saving…')}
+            {action('Cancel', undefined, false, voice.phase === 'Saving…')}
           </View>
         ) : (
           <>
