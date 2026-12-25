@@ -38,6 +38,7 @@ final class SpokenTaskSession: ObservableObject {
     private let playback = VoicePlayback()
     private let input: any TaskSpeechInput
     @Published private(set) var appointment: SpokenCalendarPlan.Appointment?
+    @Published private(set) var duplicateAppointment = false
     @Published private(set) var alternatives: [String] = []
     private var calendarOnly = false
     private var appointmentCallID = UUID()
@@ -169,6 +170,7 @@ final class SpokenTaskSession: ObservableObject {
         appointment = nil
         alternatives = []
         dictatedAppointment = false
+        duplicateAppointment = false
         draft = SpokenDraft()
         askingForMore = false
         onFinish = nil
@@ -612,7 +614,9 @@ final class SpokenTaskSession: ObservableObject {
         }
         let options = times.isEmpty ? CalendarConflictChoice.prompt :
             "That overlaps. I found " + times.joined(separator: " or ") + ". Which works? You can also say save anyway or cancel."
-        let prompt = repeatedConflictPrompt ? CalendarConflictChoice.retry : options
+        let prompt = duplicateAppointment
+            ? CalendarConflictChoice.duplicatePrompt(times: times, retry: repeatedConflictPrompt)
+            : (repeatedConflictPrompt ? CalendarConflictChoice.retry : options)
         let token = generation
         phase = .assistantSpeaking
         work = Task { [self] in
@@ -637,6 +641,10 @@ final class SpokenTaskSession: ObservableObject {
     func chooseAlternative(_ index: Int, minutes: Int? = nil) {
         guard calendarConflict, alternatives.indices.contains(index),
               let revised = appointment?.moving(to: alternatives[index], minutes: minutes) else { return }
+        saveRevisedAppointment(revised)
+    }
+
+    private func saveRevisedAppointment(_ revised: SpokenCalendarPlan.Appointment) {
         endConflictTurn()
         appointmentCallID = UUID()
         saveAppointment(revised, overridingConflict: false)
@@ -647,16 +655,24 @@ final class SpokenTaskSession: ObservableObject {
             chooseAlternative(choice.index, minutes: choice.minutes)
             return
         }
+        if duplicateAppointment,
+           let zone = TimeZone(identifier: model?.profile?.timeZone ?? TimeZone.current.identifier),
+           let revised = appointment?.movingAfterDuplicate(words, in: zone) {
+            saveRevisedAppointment(revised)
+            return
+        }
         switch CalendarConflictChoice(words) {
-        case .save: confirmAppointment()
+        case .save where !duplicateAppointment: confirmAppointment()
         case .cancel: finishSession()
         case .dictateAgain:
             endConflictTurn()
             appointment = nil
+            duplicateAppointment = false
+            alternatives = []
             conflict = nil
             draft = SpokenDraft()
             listen()
-        case .unclear:
+        case .save, .unclear:
             endConflictTurn()
             guard !repeatedConflictPrompt else { return }
             repeatedConflictPrompt = true
@@ -664,7 +680,15 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
+    func retryDuplicateTime() {
+        guard duplicateAppointment, calendarConflict, phase == .idle else { return }
+        dictatedAppointment = true
+        repeatedConflictPrompt = false
+        askAboutConflict()
+    }
+
     func confirmAppointment() {
+        guard !duplicateAppointment else { return }
         if calendarConflict { endConflictTurn() }
         guard calendarOnly, phase == .idle, conflict != nil, let event = appointment else { return }
         saveAppointment(event, overridingConflict: true)
@@ -673,6 +697,7 @@ final class SpokenTaskSession: ObservableObject {
     private func saveAppointment(_ event: SpokenCalendarPlan.Appointment, overridingConflict: Bool) {
         guard valid(generation), let executor, let model else { return }
         var input = event
+        duplicateAppointment = false
         alternatives = []
         if overridingConflict { input.allowScheduleConflict = true }
         let token = generation
@@ -685,6 +710,7 @@ final class SpokenTaskSession: ObservableObject {
                 let success: Bool
                 let event: CalendarEvent?
                 let alternatives: [String]?
+                let duplicate: Bool?
                 let requiresConfirmation: Bool?
                 let uncertain: Bool?
                 let warnings: [String]?
@@ -696,14 +722,19 @@ final class SpokenTaskSession: ObservableObject {
                 guard valid(token) else { return }
                 let result = try JSONDecoder().decode(Result.self, from: data)
                 if result.uncertain == true { throw APIError.invalidResponse }
-                if result.requiresConfirmation == true {
+                if result.duplicate == true || result.requiresConfirmation == true {
                     finishAfterSave = false
-                    conflict = result.warnings?.joined(separator: "\n") ?? "This time overlaps your schedule."
-                    alternatives = Array((result.alternatives ?? []).filter { event.moving(to: $0) != nil }.prefix(2))
+                    duplicateAppointment = result.duplicate == true
+                    conflict = duplicateAppointment
+                        ? "This event already exists. Choose a different time or cancel."
+                        : (result.warnings?.joined(separator: "\n") ?? "This time overlaps your schedule.")
+                    alternatives = Array((result.alternatives ?? []).filter {
+                        ServerDate.parse($0) != ServerDate.parse(event.startAt) && event.moving(to: $0) != nil
+                    }.prefix(2))
                     appointment = event
                     phase = .idle
                     repeatedConflictPrompt = false
-                    if input.allowScheduleConflict != true { askAboutConflict() }
+                    if duplicateAppointment || input.allowScheduleConflict != true { askAboutConflict() }
                     return
                 }
                 guard result.success else { recover(result.error ?? "No event was saved. Try again."); return }
