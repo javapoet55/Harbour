@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQueryClient } from '@tanstack/react-query';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -120,6 +120,12 @@ export default function Calendar() {
   const [criticalOnly, setCriticalOnly] = useState(false);
   const [completedOnly, setCompletedOnly] = useState(false);
 
+  const { briefingToday } = useLocalSearchParams<{briefingToday?: string}>();
+  useEffect(() => {
+    if (!briefingToday) return;
+    setMode('Schedule'); setRange('Today'); setSelected(Date.now()); setSearching(false); setSearchText('');
+    setShowTasks(false); setShowEvents(true); setCriticalOnly(false); setCompletedOnly(false);
+  }, [briefingToday]);
   const tasks = useTasks();
   const intelligence = useScheduleIntelligence();
 

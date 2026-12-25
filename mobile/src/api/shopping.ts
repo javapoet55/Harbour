@@ -300,7 +300,7 @@ export type ShoppingStoreSuggestion = { id: string; name: string; address: strin
 export type StoreBrandMetadata = { displayName: string; logoUrl?: string | null };
 
 /** The photo identification answer (src/app/api/shopping/recognize/route.ts:11-14). 422 when unsure. */
-export type ShoppingRecognition = { name: string; brand: string; category: string; confidence: 'high' | 'medium' | 'low' };
+export type ShoppingRecognition = { name: string; brand: string; category: string; size: string; notes: string; confidence: 'high' | 'medium' | 'low' };
 
 /** `ShoppingRecommendationRequest` (AskNexdoView.swift `askShopping`; recommendations/route.ts:8). */
 export type ShoppingRecommendationInput = { prompt: string; listName: string; itemNames: string[] };
@@ -314,9 +314,9 @@ export const shoppingStoresApi = {
   brand: (listId: string, client: ApiClient = getApi()) =>
     client.get<{ brand: StoreBrandMetadata }>(`/api/shopping/store-brand?listId=${encodeURIComponent(listId)}`, { timeoutMs: 20_000 }),
 
-  /** `POST /api/shopping/recognize` (ShoppingItemEditor.swift:170): a base64 JPEG, consent `true`, 40 s. */
-  recognize: (imageData: string, client: ApiClient = getApi()) =>
-    client.post<ShoppingRecognition>('/api/shopping/recognize', { imageData, consent: true }, { timeoutMs: 40_000 }),
+  /** Only screened on-device observations, never image bytes. */
+  recognize: (observations: { labels: string[]; text: string[] }, client: ApiClient = getApi()) =>
+    client.post<ShoppingRecognition>('/api/shopping/recognize', { labels: observations.labels, text: observations.text, consent: true }, { timeoutMs: 40_000 }),
 
   /** `POST /api/shopping/recommendations`: answers in the assistant's turn shape, 40 s (NexdoApp.swift:810). */
   recommendations: (input: ShoppingRecommendationInput, client: ApiClient = getApi()) =>

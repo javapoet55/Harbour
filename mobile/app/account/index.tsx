@@ -50,7 +50,7 @@ function AccountSheet() {
   const theme = useTheme({ elevated: true });
   const { data: profile } = useMe();
   // `.task { await model.refreshVoiceUsage() }` (ProfileView.swift:97): asked every time Account opens.
-  const { data: voiceUsage } = useVoiceUsage();
+  const { data: voiceUsage, isLoading: voiceLoading, refetch: refreshVoiceUsage } = useVoiceUsage();
   const queryClient = useQueryClient();
   // `.task { try? await model.reloadProfile() … }` (ProfileView.swift:79-82): fresh each time Account opens.
   useEffect(() => {
@@ -130,7 +130,7 @@ function AccountSheet() {
         </View>
 
         {/* 2. The Real-time Voice card (`:77`, card `:101-132`). */}
-        <VoiceUsageCard usage={voiceUsage} />
+        <VoiceUsageCard usage={voiceUsage} loading={voiceLoading} retry={() => void refreshVoiceUsage()} />
 
         {/* 3-4. The account actions in one card, in Swift's order since 6f079c0 / d511fef (ProfileView.swift:84-89):
             Edit profile and settings, Feedback, Help, Report Bugs, Change password. Report Bugs is a `Button`,

@@ -231,32 +231,37 @@ export function createApiClient(options: ApiClientOptions) {
    * route uses to mean "no card saved". Errors travel as JSON there, so they still go through the
    * shared decoding below.
    */
-  async function requestBytes(path: string, { timeoutMs = 60_000 }: { timeoutMs?: number } = {}): Promise<{ base64: string; mime: string } | null> {
+  async function requestBytes(path: string, { timeoutMs = 60_000, body, accept }: { timeoutMs?: number; body?: unknown; accept?: string } = {}): Promise<{ base64: string; mime: string } | null> {
     if (!path.startsWith('/api/') || /[\\\s]/.test(path)) {
       throw new ApiError({ status: 0, code: 'INSECURE_URL', message: messages.insecureUrl });
     }
     const url = baseUrl + path;
+    const method = body === undefined ? 'GET' : 'POST';
+    let payload: unknown;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const started = Date.now();
     let response: Response;
     let bytes: ArrayBuffer;
     try {
-      response = await doFetch(url, { method: 'GET', headers: { Accept: path.startsWith('/api/listen/daily?') ? 'audio/wav' : path.startsWith('/api/listen?') ? 'audio/mpeg' : 'image/jpeg, image/png' }, credentials: 'include', redirect: 'manual', signal: controller.signal });
+      response = await doFetch(url, { method, ...(body === undefined ? {} : {body: JSON.stringify(body)}), headers: { ...(body === undefined ? {} : {'Content-Type': 'application/json'}), Accept: accept ?? (path.startsWith('/api/listen/daily?') ? 'audio/wav' : path.startsWith('/api/listen?') ? 'audio/mpeg' : 'image/jpeg, image/png') }, credentials: 'include', redirect: 'manual', signal: controller.signal });
       // A 404 is "no card", not a failure, and its body is JSON — read it as text either way.
       bytes = response.ok ? await response.arrayBuffer() : new ArrayBuffer(0);
+      if (!response.ok && body !== undefined) payload = await response.json().catch(() => null);
     } catch (cause) {
-      options.onExchange?.({ method: 'GET', path, status: null, setCookieVisible: false, bodyText: '', durationMs: Date.now() - started, error: String(cause) });
+      options.onExchange?.({ method, path, status: null, setCookieVisible: false, bodyText: '', durationMs: Date.now() - started, error: String(cause) });
       throw new ApiError({ status: 0, code: 'NETWORK', message: messages.network });
     } finally {
       clearTimeout(timer);
     }
-    options.onExchange?.({ method: 'GET', path, status: response.status, setCookieVisible: false, bodyText: '', durationMs: Date.now() - started });
+    options.onExchange?.({ method, path, status: response.status, setCookieVisible: false, bodyText: '', durationMs: Date.now() - started });
     if (response.status === 401 || isLoginRedirect(response, baseUrl)) {
       options.onSignedOut?.();
       throw new ApiError({ status: 401, code: 'SIGNED_OUT', message: messages.signedOut });
     }
-    if (response.status === 404) return null;
+    if (response.status === 404 && body === undefined) return null;
+    const limit = voiceLimitError(response.status, payload);
+    if (limit) throw limit;
     if (!response.ok) throw new ApiError({ status: response.status, message: messages.response(response.status) });
     return { base64: bytesToBase64(new Uint8Array(bytes)), mime: response.headers.get('content-type') ?? 'image/jpeg' };
   }

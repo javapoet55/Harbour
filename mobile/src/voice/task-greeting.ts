@@ -12,3 +12,15 @@ export function nextPending(prior: string | undefined, transcript: string, reset
   const combined = [prior, transcript].filter(Boolean).join(' ');
   return combined.length <= 1000 ? combined : undefined;
 }
+
+export type SavedVoiceTask = {id:string;title:string;startAt?:string|null;durationMin:number};
+/** Bind correction exclusively to the last confirmed task; never accept a model-selected ID. */
+export function taskToolRequest(plan: Extract<TaskVoicePlan,{action:'create'|'correct'}>, last: SavedVoiceTask|null, now=Date.now()) {
+  const correction=plan.action==='correct';
+  if(correction&&!last)return null;
+  if(!plan.title.trim()||!Number.isInteger(plan.durationMin)||plan.durationMin<1||plan.durationMin>1440)return null;
+  if(plan.scheduledAt && (!Number.isFinite(Date.parse(plan.scheduledAt))||Date.parse(plan.scheduledAt)<=now))return null;
+  return {name:correction?'update_task':'create_task',arguments:{title:plan.title,durationMin:plan.durationMin,
+    ...(plan.scheduledAt?{scheduledAt:plan.scheduledAt}:correction?{}:{scheduledAt:new Date(now+60000).toISOString()}),
+    ...(correction?{taskId:last!.id}:{})}};
+}

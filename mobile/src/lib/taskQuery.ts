@@ -30,6 +30,7 @@ export type TaskHistoryRange = (typeof TASK_HISTORY_RANGES)[number];
 
 /** `TaskQuery` (TaskQuery.swift:44-51). */
 export type TaskQuery = {
+  briefingToday?: boolean;
   date: TaskDateFilter;
   search: string;
   status: 'Open' | 'Completed' | 'All';
@@ -222,7 +223,9 @@ export function snapshot(query: TaskQuery, tasks: NexdoTask[], timeZone: string,
     const scheduled = parseServerDate(task.startAt ?? task.dueAt) ?? DISTANT_FUTURE;
     for (const filter of TASK_DATE_FILTERS) {
       const interval = intervals[filter];
-      const inHistory = scheduled >= interval.start && scheduled < interval.end;
+      const start = parseServerDate(task.startAt), due = parseServerDate(task.dueAt);
+      const briefingMatch = !done && ((start !== null && start < interval.end && start + task.durationMin * 60000 > interval.start) || (due !== null && due >= interval.start && due < interval.end));
+      const inHistory = query.briefingToday && filter === 'Today' ? briefingMatch : scheduled >= interval.start && scheduled < interval.end;
       const upcomingOpen = filter === 'All' && query.historyRange !== 'This Month' && !done && scheduled >= tomorrow;
       // `allDateSearch` (TaskQuery.swift:110-111): All time, or any search term, spans every date.
       const allDateSearch = filter === 'All' && (query.historyRange === 'All time' || term.length > 0);
@@ -268,7 +271,7 @@ export function snapshot(query: TaskQuery, tasks: NexdoTask[], timeZone: string,
  * completion states. `earliestFirst` is left as it is.
  */
 export function beginSearch(query: TaskQuery): TaskQuery {
-  return { ...query, ...SEARCH_FILTERS, search: '' };
+  return { ...query, ...SEARCH_FILTERS, briefingToday: false, search: '' };
 }
 
 /**
@@ -277,8 +280,8 @@ export function beginSearch(query: TaskQuery): TaskQuery {
  * All used to reset a search's status to Open and hide its completed matches.
  */
 export function selectDate(query: TaskQuery, date: TaskDateFilter, searching: boolean): TaskQuery {
-  if (date === 'All' && query.date !== 'All' && !searching) return { ...query, date, historyRange: 'This Month', status: 'Open' };
-  return { ...query, date };
+  if (date === 'All' && query.date !== 'All' && !searching) return { ...query, briefingToday: false, date, historyRange: 'This Month', status: 'Open' };
+  return { ...query, briefingToday: false, date };
 }
 
 /** The filters `beginSearch` resets, at the values it sets. */

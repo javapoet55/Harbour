@@ -127,7 +127,7 @@ describe('nothing Phase 12 writes sends a null into a bare zod .optional()', () 
   it.each([
     ['search by area', (client: ApiClient) => shoppingStoresApi.search({ name: 'Safeway', area: 'Danville' }, client)],
     ['search by coordinates', (client: ApiClient) => shoppingStoresApi.search({ name: 'Safeway', latitude: 37.82, longitude: -121.99 }, client)],
-    ['recognize', (client: ApiClient) => shoppingStoresApi.recognize('AAAA', client)],
+    ['recognize', (client: ApiClient) => shoppingStoresApi.recognize({labels:['Fruit'],text:['Apple']}, client)],
     ['recommendations', (client: ApiClient) => shoppingStoresApi.recommendations({ prompt: 'p', listName: 'Groceries', itemNames: [] }, client)],
   ])('shopping stores %s sends no null', async (_name, send) => {
     expect(await nullsIn(send)).toEqual([]);

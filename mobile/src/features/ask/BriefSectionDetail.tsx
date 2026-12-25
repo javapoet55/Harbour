@@ -1,5 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
+import { DEFAULT_TASK_QUERY } from '../../lib/taskQuery';
+import { useTaskQuery } from '../../store/taskQuery';
 import { useRef } from 'react';
 import { Alert, Pressable, ScrollView, Share, StyleSheet, View, type ImageSourcePropType, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,7 +11,7 @@ import type { NexdoTask } from '../../api';
 import { withAlpha } from '../../components/SignInBackdrop';
 import { TaskSymbol, type TaskSymbolName } from '../../components/TaskSymbol';
 import { Text } from '../../components/Text';
-import { briefDetailCopy, briefHelpQuery, briefItemCount, briefTask } from '../../lib/dailyBrief';
+import { briefDetailCopy, briefHelpQuery, briefItemCount, briefTask, todayCommitmentCounts } from '../../lib/dailyBrief';
 import type { TaskActionChannel } from '../../lib/todayActionQueue';
 import { useMinuteTick } from '../../lib/useMinuteTick';
 import { isConflictCancelled, isStaleWrite, useCompleteTask, useTasks, type ScheduleConflict } from '../../query/useTasks';
@@ -136,6 +138,23 @@ export function BriefSectionDetail({
           </View>
 
           {items.map((item, index) => {
+            const counts = todayCommitmentCounts(title, item);
+            if (counts) return (
+              <View key={index} style={styles.card}>
+                {(['calendar', 'tasks'] as const).map((module) => (
+                  <Pressable key={module} accessibilityRole="button" testID={'brief-today-'+module}
+                    style={[styles.insight, { minHeight: 52 }]} onPress={() => {
+                      if (module === 'tasks') useTaskQuery.getState().replace({...DEFAULT_TASK_QUERY, briefingToday: true});
+                      if (router.canDismiss()) router.dismissAll();
+                      router.navigate({pathname: module === 'tasks' ? '/tasks' : '/calendar', params: { briefingToday: String(Date.now()) }});
+                    }}>
+                    <TaskSymbol color={briefColors.blue} name={module === 'calendar' ? 'calendar' : 'checkmark.circle.fill'} size={26}/>
+                    <Text style={[styles.headline, styles.grow, {color: briefInk}]}>{module === 'calendar' ? counts.calendar+' calendar appointment'+(counts.calendar===1?'':'s') : counts.tasks+' open task'+(counts.tasks===1?'':'s')}</Text>
+                    <TaskSymbol color={briefSecondary} name="chevron.right" size={14}/>
+                  </Pressable>
+                ))}
+              </View>
+            );
             const task = briefTask(tasks, item);
             return task ? (
               <BriefTaskCard busy={busy} context={item} index={index} key={`${index}-${item}`} onComplete={() => complete.mutate(task)} task={task} />

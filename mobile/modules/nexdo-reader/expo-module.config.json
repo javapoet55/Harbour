@@ -5,12 +5,15 @@
   ],
   "apple": {
     "modules": [
-      "NexdoReaderModule", "NexdoVoiceModule"
+      "NexdoReaderModule",
+      "NexdoVoiceModule"
     ]
   },
   "android": {
     "modules": [
-      "expo.modules.nexdoreader.NexdoReaderModule", "expo.modules.nexdoreader.NexdoVoiceModule"
+      "expo.modules.nexdoreader.NexdoReaderModule",
+      "expo.modules.nexdoreader.NexdoVoiceModule",
+      "expo.modules.nexdoreader.NexdoPhotoModule"
     ]
   }
 }
