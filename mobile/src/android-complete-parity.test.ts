@@ -3,7 +3,7 @@ import { DEFAULT_TASK_QUERY, snapshot } from './lib/taskQuery';
 import { fillMissingPhotoFields, screenedObservations } from './features/shopping/photo-observations';
 import type { GroceryItem } from './api/shopping';
 import type { NexdoTask } from './api';
-import { listenTabs } from './listen-discovery';
+import { listenTabs } from './android-listen-tabs';
 
 test('today summary has two separate commitment counts, including zero',()=>{
  expect(todayCommitmentCounts('Today At A Glance','1 calendar appointments · 5 open tasks')).toEqual({calendar:1,tasks:5});
@@ -26,3 +26,14 @@ test('product recognition never overwrites manually entered fields',()=>{
  expect(result).toMatchObject({name:'My apples',brand:'My brand',quantity:'2',category:'Produce',size:'3 lb',notes:'My note'});
 });
 test('radio is accessible as a separate Listen destination',()=>expect(listenTabs).toContain('My AI Radio'));
+
+import { taskToolRequest } from './voice/task-greeting';
+test('voice tools create future tasks and correct only the last confirmed task',()=>{
+ const now=Date.parse('2026-12-24T12:00:00Z');
+ const plan={action:'create' as const,title:'Call dentist',durationMin:15,scheduledAt:null};
+ expect(taskToolRequest(plan,null,now)).toEqual({name:'create_task',arguments:{title:'Call dentist',durationMin:15,scheduledAt:'2026-12-24T12:01:00.000Z'}});
+ const correction={...plan,action:'correct' as const,title:'Call doctor'};
+ expect(taskToolRequest(correction,null,now)).toBeNull();
+ expect(taskToolRequest(correction,{id:'last-confirmed',title:'Call dentist',durationMin:15},now)).toEqual({name:'update_task',arguments:{title:'Call doctor',durationMin:15,taskId:'last-confirmed'}});
+ expect(taskToolRequest({...plan,scheduledAt:'2026-12-23T12:00:00Z'},null,now)).toBeNull();
+});

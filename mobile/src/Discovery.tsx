@@ -17,13 +17,14 @@ function Chip({label,active=false,press,disabled=false}:{label:string;active?:bo
     <Text style={{fontWeight:'600',color:active?'white':'#35235e'}}>{label}</Text>
   </Pressable>;
 }
-export function Discovery({library=false,radioOnly=false,reader,owner}:{library?:boolean;radioOnly?:boolean;reader:Reader;owner:string}){
+export function Discovery({library=false,libraryVideos,radioOnly=false,seeLineup,reader,owner}:{library?:boolean;libraryVideos?:boolean;radioOnly?:boolean;seeLineup?:()=>void;reader:Reader;owner:string}){
   const s=useDiscovery(load,post),dark=useColorScheme()==='dark';
-  const [videos,setVideos]=useState(false);
+  const [videoTab,setVideos]=useState(false);
+  const videos=libraryVideos??videoTab;
   const rows=library?s.data?.saved??[]:s.items;
   const color=dark?'#f6f3ff':'#251844';
   return <>
-    {radioOnly&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
+    {!library&&!videos&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)} compact={!radioOnly} seeLineup={seeLineup}/>}
     <View style={[styles.panel,{backgroundColor:dark?'#17142b':'#fff'}]}>
     <Text style={[styles.heading,{color}]}>{radioOnly?'Radio preferences':library?'Saved for later':'Your daily picks'}</Text>
     <View style={styles.row}>
@@ -34,7 +35,7 @@ export function Discovery({library=false,radioOnly=false,reader,owner}:{library?
     {!!s.error&&<Text accessibilityRole="alert" style={{color}}>{s.error}</Text>}
     {!s.data&&!s.error&&<Text style={{color}}>Loading picks…</Text>}
     {s.editing&&s.data&&<ListenInterestEditor data={s.data} busy={s.busy} color={color} apply={s.applySettings}/>}
-    {!radioOnly&&!s.editing&&s.data&&<View style={styles.row}>
+    {!radioOnly&&libraryVideos===undefined&&!s.editing&&s.data&&<View style={styles.row}>
       <Chip label={library?'Saved picks':'Articles & audio'} active={!videos} press={()=>setVideos(false)}/>
       <Chip label={library?'Saved videos':'Videos'} active={videos} press={()=>setVideos(true)}/>
     </View>}

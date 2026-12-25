@@ -1,7 +1,9 @@
 import { Stations } from './radio-actions';
 import { StudioPanel, send } from './Studio';
 import { runtime } from './radio-plan';
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { pickSubject } from './pick-art';
 import { Text, View, Pressable, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Storage from '@react-native-async-storage/async-storage';
@@ -33,9 +35,9 @@ function Action({
     </Pressable>
   );
 }
-export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader: Reader; tune: () => void }) {
+export function RadioCard({ data, reader, tune, compact=false, seeLineup }: { data: DiscoveryData; reader: Reader; tune: () => void; compact?:boolean; seeLineup?:()=>void }) {
   const s = useRadio(data, reader, Storage, send),
-    [open, setOpen] = useState(false),
+    [open, setOpen] = useState(true),
     [settings, configure] = useState(false);
   const lang = s.studio.profile?.language ?? data.language;
   if (reader.station) return null;
@@ -84,9 +86,9 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         {!!s.items.length && (
           <Action selected disabled={!s.ready} title={'▶  ' + (s.offset ? s.label : 'Play All')} press={() => s.play()} />
         )}
-        <Pressable accessibilityRole="button" accessibilityState={{expanded:settings}} style={css.button} onPress={()=>configure(!settings)}>
+        {compact && seeLineup ? <Action title="See lineup" press={seeLineup}/> : <Pressable accessibilityRole="button" accessibilityState={{expanded:settings}} style={css.button} onPress={()=>configure(!settings)}>
           <Text style={css.white}>{settings?'Done':'Customize'}</Text>
-        </Pressable>
+        </Pressable>}
         {!s.items.length && <Action title="Interests" press={tune} />}
       </View>
       {s.studio.daily && !!s.items.length && <Text style={[css.light,{fontSize:12,lineHeight:17}]}>New mixes use voice minutes and send story text and preferences to OpenAI. Replays use saved audio.</Text>}
@@ -130,7 +132,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
         </>
       )}
       </View>}
-      {!!s.items.length && (
+      {!compact && !!s.items.length && (
         <>
           <Pressable
             accessibilityRole="button"
@@ -149,13 +151,15 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
                 accessibilityRole="button"
                 disabled={!s.ready}
                 onPress={() => s.play(i)}
-                style={{ padding: 14, gap: 5, borderRadius: 14, backgroundColor: '#ffffff14' }}
+                style={{ padding: 10, gap: 10, flexDirection:'row',alignItems:'center',borderRadius: 14, backgroundColor: '#ffffff14' }}
               >
-                <Text style={css.light}>
+                <StoryCover subject={pickSubject(item)}/>
+                <View style={{flex:1,gap:4}}><Text style={css.light}>
                   {i + 1} · {topicName(item.category)} · {item.publisher} · {item.language}
                   {s.plan[i] ? ' · ~' + runtime(s.plan[i].seconds) : ''}
                 </Text>
-                <Text style={[css.white, { fontSize: 17, fontWeight: '700' }]}>{item.title}</Text>
+                <Text style={[css.white, { fontSize: 17, fontWeight: '700' }]}>{item.title}</Text></View>
+                <Ionicons name="play-circle-outline" size={27} color="#a5f8df"/>
               </Pressable>
             ),
           )}
@@ -163,6 +167,18 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
       )}
     </LinearGradient>
   );
+}
+const coverIcons: Record<string, ComponentProps<typeof Ionicons>['name']> = {
+  basketball:'basketball-outline',soccer:'football-outline',tennis:'tennisball-outline',baseball:'baseball-outline',
+  ai:'sparkles-outline',chip:'hardware-chip-outline',phone:'phone-portrait-outline',software:'code-slash-outline',
+  markets:'trending-up-outline',bank:'cash-outline',company:'business-outline',world:'globe-outline',
+  space:'planet-outline',research:'flask-outline',medicine:'medkit-outline',fitness:'fitness-outline',
+  school:'school-outline',travel:'airplane-outline',energy:'flash-outline',startup:'rocket-outline',news:'newspaper-outline',
+};
+function StoryCover({subject}:{subject:string}){
+  return <LinearGradient colors={['#8760d7','#342b68']} style={{width:58,height:58,borderRadius:12,alignItems:'center',justifyContent:'center'}} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <Ionicons name={coverIcons[subject]??'headset-outline'} color="#e6dcff" size={32}/>
+  </LinearGradient>;
 }
 export function RadioControls({ reader: r }: { reader: Reader }) {
   const s = r.station!,

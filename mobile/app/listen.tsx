@@ -3,7 +3,7 @@ import { ReaderPanel, loadReading } from '../src/ReaderPanel';
 import { useReader } from '../src/use-reader';
 import { ListenStations } from '../src/ListenStations';
 import { Discovery } from '../src/Discovery';
-import { listenTabs } from '../src/listen-discovery';
+import { listenTabs } from '../src/android-listen-tabs';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, useColorScheme, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -361,10 +361,10 @@ function Library({ owner }: { owner: string }) {
         </Pressable>)}
       </View>
       <ReaderPanel reader={reader}/>
-      {tab==='My Library' && <Choice items={['Podcasts','Saved picks & videos','Saved stations']} value={librarySection} set={setLibrarySection}/>}
+      {tab==='My Library' && <Choice items={['Podcasts','Saved stories','Saved stations','Saved videos']} value={librarySection} set={setLibrarySection}/>}
       {(tab==='Stations'||(tab==='My Library'&&librarySection==='Saved stations'))&&<ListenStations reader={reader} library={tab==='My Library'} owner={owner}/>}
       {tab==='My AI Radio' && <Discovery radioOnly reader={reader} owner={owner}/>}
-      {tab==='Discover' && <Discovery reader={reader} owner={owner}/>} 
+      {tab==='Discover' && <Discovery reader={reader} owner={owner} seeLineup={()=>setTab('My AI Radio')}/>} 
       {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
@@ -439,7 +439,7 @@ function Library({ owner }: { owner: string }) {
         </View>
       ))}
       </>}
-      {tab==='My Library' && librarySection==='Saved picks & videos' && <Discovery library reader={reader} owner={owner}/>}
+      {tab==='My Library' && (librarySection==='Saved stories'||librarySection==='Saved videos') && <Discovery key={librarySection} library libraryVideos={librarySection==='Saved videos'} reader={reader} owner={owner}/>}
     </ScrollView>
     {station?.channelId&&transport&&<View style={{backgroundColor:'#30225c',padding:14,paddingBottom:24,flexDirection:'row',alignItems:'center'}}>
       <Pressable accessibilityRole="button" onPress={()=>view.current?.scrollTo({y:0,animated:true})} style={{flex:1,minHeight:44}}>

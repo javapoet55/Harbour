@@ -18,11 +18,11 @@ import { useAppearance } from '../store/appearance';
 import { useConsent } from '../store/consent';
 import { useSession } from '../store/session';
 import { useTheme } from '../theme';
-import { nextPending, taskGreeting, type TaskVoicePlan } from '../voice/task-greeting';
+import { nextPending, taskGreeting, taskToolRequest, type SavedVoiceTask, type TaskVoicePlan } from '../voice/task-greeting';
 
 const voice = requireOptionalNativeModule<{ listen(): Promise<string>; stop(): Promise<void>; inputs(): Promise<string[]>; selectInput(name:string): Promise<boolean>; releaseInput(): Promise<void> }>('NexdoVoice');
 type Draft = Extract<TaskVoicePlan, { action: 'create' | 'correct' }>;
-type Saved = {id: string; title: string; startAt?: string | null; durationMin: number};
+type Saved = SavedVoiceTask;
 type ToolResult = {success: boolean; task?: Saved; requiresConfirmation?: boolean; warnings?: string[]; error?: string; uncertain?: boolean};
 /** Dedicated Android task input: microphone stays on device, only screened text goes to task-plan. */
 export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; onClose?: () => void }) {
@@ -105,13 +105,11 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
     }
     async function save(plan:Draft) {
       const correction=plan.action==='correct';
-      if(correction && !last.current) return null;
-      const args={title:plan.title,durationMin:plan.durationMin,
-        ...(plan.scheduledAt ? {scheduledAt:plan.scheduledAt} : correction ? {} : {scheduledAt:new Date(Date.now()+60000).toISOString()}),
-        ...(correction?{taskId:last.current!.id}:{})};
+      const tool=taskToolRequest(plan,last.current);
+      if(!tool)return null;
       const submit=(override=false)=>getApi().post<ToolResult>('/api/realtime/tool',{
-        consent:true,scope:'general',sessionId,callId:randomUUID(),name:correction?'update_task':'create_task',
-        ...(!correction&&projectId?{projectId}:{}),arguments:{...args,...(override?{allowScheduleConflict:true}:{})}
+        consent:true,scope:'general',sessionId,callId:randomUUID(),name:tool.name,
+        ...(!correction&&projectId?{projectId}:{}),arguments:{...tool.arguments,...(override?{allowScheduleConflict:true}:{})}
       });
       saveLock.current=true;
       try {
