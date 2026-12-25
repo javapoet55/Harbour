@@ -57,6 +57,7 @@ struct CalendarView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var conflicts = false
     @State private var expanded = false
+    @State private var expandedUpcomingDays: Set<String> = []
     @State private var expandedEmptyDays: Set<String> = []
     @State private var showTasks = true
     @State private var showEvents = true
@@ -145,14 +146,20 @@ struct CalendarView: View {
                         if loading { ProgressView("Loading calendar…").frame(maxWidth: .infinity) }
                         if currentData != nil || indexedRangeID == requestID {
                             if mode == .schedule {
-                                upcoming
-                                if completedOnly {
-                                    DatePicker("Starting date", selection: $selected, displayedComponents: .date)
-                                    Text("Events appear after their end time. Choose a date to view past appointments.").font(.caption).foregroundStyle(Color.nexdoSecondary)
+                                VStack(alignment: .leading, spacing: 10) {
+                                    upcoming
+                                    if completedOnly {
+                                        DatePicker("Starting date", selection: $selected, displayedComponents: .date)
+                                        Text("Events appear after their end time. Choose a date to view past appointments.").font(.caption).foregroundStyle(Color.nexdoSecondary)
+                                    }
+                                    summary
+                                    if hasSearch { searchResults }
+                                    else if completedOnly {
+                                        ForEach(visibleDays, id: \.self) { day in daySection(day, relative: true) }
+                                    } else {
+                                        ForEach(visibleDays, id: \.self) { day in upcomingCard(day) }
+                                    }
                                 }
-                                summary
-                                if hasSearch { searchResults }
-                                else { ForEach(visibleDays, id: \.self) { day in daySection(day, relative: true) } }
                                 if !completedOnly {
                                 DisclosureGroup(isExpanded: $expanded) {
                                     if backlog.isEmpty { Text("No unscheduled or overdue tasks.").font(.subheadline).padding(.vertical) }
@@ -164,7 +171,9 @@ struct CalendarView: View {
                                     }
                                 } label: {
                                     HStack(spacing: 10) {
+                                        Image(systemName: "clock").foregroundStyle(calendarAccent)
                                         Text("Unscheduled & overdue").font(.subheadline.weight(.semibold))
+                                        Spacer(minLength: 0)
                                         Text("\(backlog.count)")
                                             .font(.subheadline.weight(.bold))
                                             .foregroundStyle(.white)
@@ -232,6 +241,7 @@ struct CalendarView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
+            .onChange(of: requestID) { _, _ in expandedUpcomingDays.removeAll() }
             .task(id: requestID) { await load() }
             .task(id: indexRequestID) { await rebuildDayIndex() }
             .task {
@@ -512,8 +522,88 @@ struct CalendarView: View {
     private var summary: some View {
         let total = visibleDays.reduce(0) { $0 + count($1) }
         let deadlines = Set(visibleDays.flatMap { day in tasks(day).filter { $0.dueAt.flatMap { ServerDate.day($0, timeZone: zone) } == dates.key(day) }.map(\.id) }).count
-        return summaryCard("\(itemCount(total)) · \(deadlines) \(deadlines == 1 ? "deadline" : "deadlines")", detail: completedOnly ? "Completed tasks and events in the selected dates" : "\(openTasks.filter { overdue($0) }.count) overdue tasks overall · \(visibleDays.contains { dates.calendar.isDate($0, inSameDayAs: Date()) } ? "Includes today" : label(visibleDays[0], "MMM d"))")
+        let title = "\(itemCount(total)) · \(deadlines) \(deadlines == 1 ? "deadline" : "deadlines")"
+        let overdueCount = openTasks.filter { overdue($0) }.count
+        let period = visibleDays.contains { dates.calendar.isDate($0, inSameDayAs: Date()) } ? "Includes today" : label(visibleDays[0], "MMM d")
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline.bold()).foregroundStyle(calendarAccent)
+            if completedOnly {
+                Text("Completed tasks and events in the selected dates")
+            } else if overdueCount > 0 {
+                Text("\(overdueCount) overdue \(overdueCount == 1 ? "task" : "tasks") overall · \(period)")
+            }
+        }.font(.caption).foregroundStyle(Color.nexdoSecondary).padding(.bottom, 4)
     }
+
+    private func upcomingCount(_ total: Int) -> some View {
+        let foreground: Color = total == 0 ? .nexdoSecondary : calendarAccent
+        let background: Color = total == 0 ? .secondary : calendarAccent
+        return Text(itemCount(total))
+            .font(.subheadline.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(background.opacity(0.13), in: Capsule())
+            .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private func upcomingCard(_ day: Date) -> some View {
+        let key = dates.key(day)
+        let isOpen = expandedUpcomingDays.contains(key)
+        let total = count(day)
+        let due = tasks(day).filter { $0.dueAt.flatMap { ServerDate.day($0, timeZone: zone) } == key }.count
+        let today = dates.calendar.isDate(day, inSameDayAs: Date())
+        let tomorrow = dates.calendar.isDate(day, inSameDayAs: dates.addingDays(1, to: Date()))
+        let name = today ? "Today" : tomorrow ? "Tomorrow" : label(day, "EEEE")
+        let deadline = "\(due) \(due == 1 ? "deadline" : "deadlines")"
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    if isOpen { expandedUpcomingDays.remove(key) }
+                    else { expandedUpcomingDays.insert(key) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        Text(label(day, "MMM").uppercased()).font(.caption2.bold())
+                        Text(label(day, "d")).font(.title3.bold().monospacedDigit())
+                    }
+                    .foregroundStyle(today ? calendarAccent : Color.primary)
+                    .frame(minWidth: 46, minHeight: 48)
+                    .padding(.horizontal, 2)
+                    .background(today ? calendarAccent.opacity(0.16) : Color.secondary.opacity(0.09),
+                                in: RoundedRectangle(cornerRadius: 11))
+                    layout {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(name).font(.headline)
+                            if due > 0 {
+                                Label(deadline, systemImage: "flag.fill").font(.caption.bold())
+                                    .foregroundStyle(colorScheme == .dark ? Color.yellow : Color(red: 0.55, green: 0.28, blue: 0))
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        upcomingCount(total)
+                    }
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(.caption.bold()).foregroundStyle(Color.nexdoSecondary)
+                }.padding(12).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dayTitle(day, true) + ", " + itemCount(total) + (due > 0 ? ", " + deadline : ""))
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityHint(isOpen ? "Collapse this day" : "Expand this day")
+            .accessibilityIdentifier("calendar.upcoming." + key)
+            if isOpen {
+                dayContents(day).padding(.horizontal, 10).padding(.bottom, 6)
+            }
+        }
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+        .overlay(shape.stroke(calendarSeparator.opacity(colorContrast == .increased ? 1 : 0.5), lineWidth: separatorWidth)
+            .allowsHitTesting(false))
+    }
+
     private func summaryCard(_ title: String, detail: String) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "sparkles").font(.title2).foregroundStyle(calendarAccent)
@@ -591,8 +681,14 @@ struct CalendarView: View {
                 if !relative { filters }
             }.padding(.bottom, 16)
             }
+            if isExpanded { dayContents(day) }
+        }
+    }
+
+    private func dayContents(_ day: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             calendarRule
-            if empty && isExpanded {
+            if count(day) == 0 {
                 Text(!showTasks || !showEvents || criticalOnly || completedOnly ? "No items match your filters." : "Nothing scheduled. Room to breathe.")
                     .font(.subheadline).foregroundStyle(Color.nexdoSecondary).padding(.vertical, 26).frame(maxWidth: .infinity, alignment: .leading)
             }
