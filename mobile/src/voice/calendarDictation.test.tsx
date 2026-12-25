@@ -38,17 +38,19 @@ function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(<QueryClientProvider client={client}><AddTaskByVoiceView calendarOnly onClose={mockClose} /></QueryClientProvider>);
 }
+const originalState = AppState.currentState;
 beforeEach(() => {
   jest.clearAllMocks();
   jest.replaceProperty(Platform, 'OS', 'android' as typeof Platform.OS);
-  jest.replaceProperty(AppState, 'currentState', 'active');
+  Object.assign(AppState, { currentState: 'active' });
+  jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   useSession.setState({ status: 'signedIn', profile: {
     id: 'u1', name: 'Test', email: 'test@example.test', timeZone: 'America/Los_Angeles',
   } });
   useConsent.setState({ ai: true, voice: true });
   mockUsage.mockResolvedValue({ remainingSeconds: 60 });
 });
-afterEach(() => { jest.restoreAllMocks(); });
+afterEach(() => { Object.assign(AppState, { currentState: originalState }); jest.restoreAllMocks(); });
 
 it('requires consent, reviews before writing, and requires separate overlap approval with the same IDs', async () => {
   useConsent.setState({ voice: false });
