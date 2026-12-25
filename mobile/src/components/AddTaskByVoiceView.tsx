@@ -12,6 +12,7 @@ import { useVoiceSession } from '../voice/useVoiceSession';
 import type { VoiceScope } from '../voice/protocol';
 import type { FoodVoiceContext } from '../features/shopping/foodVoice';
 import { brand, useTheme } from '../theme';
+import { AndroidTaskVoice } from './AndroidTaskVoice';
 import { CalendarPushNote } from './CalendarPushNote';
 import { withAlpha } from './SignInBackdrop';
 import { TaskSymbol } from './TaskSymbol';
@@ -23,7 +24,7 @@ import { Text } from './Text';
  * Children followed: the private `orb` (`:138-160`), and `VoiceConversationSession`
  * (ios/Sources/NexdoCore/VoiceConversationSession.swift:81) via `src/voice/useVoiceSession.ts`.
  *
- * Android Calendar uses on-device dictation. Other modes retain their own voice shell.
+ * Android Calendar and Tasks use on-device dictation. Other modes retain their own voice shell.
  */
 export type AddTaskByVoiceViewProps = {
   /** `AddTaskByVoiceView(askMode:)` (`:20`). */
@@ -60,6 +61,8 @@ const CONSENT_BODY =
 export function AddTaskByVoiceView(props: AddTaskByVoiceViewProps) {
   if (Platform.OS === 'android' && props.calendarOnly && !props.foodContext)
     return <AndroidCalendarVoice onClose={props.onClose} />;
+  if (Platform.OS === 'android' && !props.askMode && !props.calendarOnly && !props.foodContext)
+    return <AndroidTaskVoice projectId={props.projectId} onClose={props.onClose} />;
   return <LegacyVoiceView {...props} />;
 }
 

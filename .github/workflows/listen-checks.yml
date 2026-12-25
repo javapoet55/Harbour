@@ -25,7 +25,15 @@ on:
       - 'mobile/modules/nexdo-reader/**'
       - 'src/lib/use-reader.ts'
       - 'mobile/src/Discovery.tsx'
+      - 'mobile/src/ListenVideoPicks.tsx'
+      - 'mobile/src/ListenInterestEditor.tsx'
+      - 'mobile/src/ListenParityScreens.test.tsx'
+      - 'mobile/src/listen-video-picks.ts'
+      - 'mobile/src/listen-custom-topics.ts'
+      - 'mobile/src/listen-parity.test.ts'
+      - 'mobile/src/components/AndroidTaskVoice.tsx'
       - 'mobile/src/components/AddTaskByVoiceView.tsx'
+      - 'mobile/src/voice/task-greeting.ts'
       - 'mobile/src/voice/calendar*.ts*'
       - 'mobile/src/voice/useCalendarDictation.ts'
       - 'mobile/src/ListenStations*.tsx'
@@ -81,7 +89,7 @@ jobs:
       - run: npm ci
       - run: npm test -- --runInBand src/voice/calendarDictation.test.tsx src/voice/toolExecutor.test.ts
       - run: npm run typecheck
-      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx
+      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx src/listen-parity.test.ts src/ListenParityScreens.test.tsx
       - name: Check native reader registration
         run: |
           for platform in apple android; do
