@@ -1,3 +1,4 @@
+import { existingVoiceItem } from './duplicate';
 import { moduleSchemas, isModuleTool, executeModuleTool } from '../assistant-modules';
 import { voiceClock } from './time-context';
 import { ScheduleWarning } from '@/lib/schedule-warning';
@@ -101,6 +102,14 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
   }
   const args = input as Record<string, unknown>;
   if (typeof args.scheduledAt === 'string' && +new Date(args.scheduledAt) <= Date.now()) throw new Error('Schedule must be in the future');
+  if (name === 'create_task' || name === 'create_calendar_event') {
+    const event = name === 'create_calendar_event';
+    const start = new Date(String(event ? args.startAt : args.scheduledAt));
+    const key = (event ? 'voice-event:' : 'voice:') + createHash('sha256').update([userId, sessionId, callId].join(':')).digest('hex');
+    if (await existingVoiceItem(prisma, userId, String(args.title), start, projectId, event, key)) {
+      return { success: false, duplicate: true, error: 'A matching ' + (event ? 'event' : 'task') + ' already exists at that time. Nothing new was added.' };
+    }
+  }
   if (['create_task', 'create_calendar_event'].includes(name) && args.allowScheduleConflict !== true) {
     const start = new Date(String(name === 'create_task' ? args.scheduledAt : args.startAt));
     const end = name === 'create_task' ? new Date(+start + Number(args.durationMin) * 60000) : new Date(String(args.endAt));

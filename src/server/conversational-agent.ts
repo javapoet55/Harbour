@@ -1,3 +1,4 @@
+import { existingVoiceItem, sameVoiceTitle } from './voice/duplicate';
 import { classifyNewTask } from './task-agent/service';
 import { observedFetch } from '@/server/health/telemetry';
 import { withNexdoPersonality } from "./assistant-personality";
@@ -189,6 +190,18 @@ function validDate(value: string | null) {
 
 async function validatePlan(userId: string, plan: AgentPlan, db: Prisma.TransactionClient = prisma) {
   if (!Array.isArray(plan.actions) || plan.actions.length > 25) throw new Error('Invalid action plan');
+  const additions = plan.actions.filter(action => action.type === 'CREATE_TASK' && action.title?.trim());
+  for (const [index, action] of additions.entries()) {
+    const start = validDate(action.start_at) ?? null;
+    if (!start && action.due_at) continue;
+    const repeated = additions.slice(0, index).some(other =>
+      (other.project_id ?? null) === (action.project_id ?? null) &&
+      (start ? validDate(other.start_at)?.getTime() === +start : !other.start_at && !other.due_at) &&
+      sameVoiceTitle(other.title!, action.title!));
+    if (repeated || await existingVoiceItem(db, userId, action.title!, start, action.project_id)) {
+      return 'That task appears twice or already exists. Please check Tasks or give it a different name or time.';
+    }
+  }
   const referenced = [...new Set(plan.actions.flatMap((action) => [...(action.task_ids || []), ...(action.depends_on_ids || [])]))];
   const owned = referenced.length ? await db.task.findMany({ where: { userId, id: { in: referenced }, deletedAt: null }, select: { id: true } }) : [];
   const ownedIds = new Set(owned.map((task) => task.id));

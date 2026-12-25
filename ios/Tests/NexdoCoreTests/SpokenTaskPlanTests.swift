@@ -198,3 +198,24 @@ import Testing
     #expect(SpokenTurn("second one").option(count: 1) == nil)
     #expect(SpokenTurn("no, not the first one").option(count: 2) == nil)
 }
+
+@Test func phaseThreeRecallIsLocalBoundedAndNeverAWrite() {
+    var memory = VoiceTurnMemory()
+    #expect(memory.recall(SpokenTurn("repeat that")) == nil)
+    memory.remember("Call Alex", id: "a")
+    memory.remember("Haircut", id: "b")
+    #expect(memory.recall(SpokenTurn("What was the second one?")) == "Haircut")
+    memory.remember("Call Kim", id: "a")
+    #expect(memory.recall(SpokenTurn("What did you add?")) == "Haircut Call Kim")
+    #expect(memory.recall(SpokenTurn("Move the second one")) == nil)
+    for n in 1...9 { memory.remember(String(n), id: String(n)) }
+    #expect(memory.recall(SpokenTurn("repeat the first one")) == "2")
+    #expect(memory.recall(SpokenTurn("repeat that")) == "9")
+}
+
+@Test func phaseThreeStopsWithoutShorteningFragments() {
+    #expect(SpokenTurn("wait").quickReply)
+    #expect(!SpokenTurn("tomorrow at").quickReply)
+    #expect(SpokenTurn("actually").interrupts("Saved. Anything else?"))
+    #expect(!SpokenTurn("wait").interrupts("Please wait"))
+}

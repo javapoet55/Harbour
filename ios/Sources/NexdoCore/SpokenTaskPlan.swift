@@ -231,7 +231,7 @@ struct SpokenTurn {
         let output = Set(SpokenTurn(spoken).phrase.split(separator: " "))
         let input = phrase.split(separator: " ")
         guard !input.isEmpty, !output.isEmpty else { return false }
-        if ["stop", "stop talking", "cancel", "no", "yes", "wait"].contains(phrase) {
+        if ["stop", "stop talking", "cancel", "no", "yes", "wait", "pause", "actually", "correction", "hold on", "one moment"].contains(phrase) {
             return input.allSatisfy { !output.contains($0) }
         }
         return input.filter { !output.contains($0) }.count >= 2
@@ -304,5 +304,37 @@ struct SpokenDraft {
         self.question = question
         field = next
         return true
+    }
+}
+
+/// Session-local, read-only history. Never feed a receipt back into a write.
+struct VoiceTurnMemory {
+    private var entries: [(id: String, text: String)] = []
+    mutating func remember(_ text: String, id: String) {
+        entries.removeAll { $0.id == id }
+        entries.append((id, text))
+        if entries.count > 8 { entries.removeFirst() }
+    }
+    func recall(_ turn: SpokenTurn) -> String? {
+        guard !entries.isEmpty else { return nil }
+        switch turn.phrase {
+        case "repeat that", "say that again", "repeat your answer", "what was the last one":
+            return entries.last?.text
+        case "what was the first one", "repeat the first one": return entries.first?.text
+        case "what was the second one", "repeat the second one":
+            return entries.count < 2 ? "I only have one item so far." : entries[1].text
+        case "what was the previous one", "repeat the previous one":
+            return entries.dropLast().last?.text ?? "There is no earlier item."
+        case "what did you save", "what did you add", "what did i just add", "recap this session":
+            return entries.suffix(3).map(\.text).joined(separator: " ")
+        default: return nil
+        }
+    }
+}
+
+extension SpokenTurn {
+    // Preserve thinking time on fragments. Shorten only definite turn boundaries.
+    var quickReply: Bool {
+        endsSession || recall || ["stop", "stop talking", "wait", "repeat that", "say that again"].contains(phrase)
     }
 }
