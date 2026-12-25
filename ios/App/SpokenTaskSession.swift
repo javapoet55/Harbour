@@ -66,7 +66,6 @@ final class SpokenTaskSession: ObservableObject {
         if limitReached { return "Voice limit reached" }
         if calendarConflict && capturing { return "Listening for your choice…" }
         if conflict != nil { return "Schedule conflict" }
-        if appointment != nil && phase == .idle { return "Review event" }
         switch phase {
         case .connecting: return "Preparing microphone…"
         case .listening: return "Listening…"
@@ -117,10 +116,12 @@ final class SpokenTaskSession: ObservableObject {
                 fail("Couldn’t check voice usage. Please try again.")
                 return
             }
-            listen()
-            return
+            if self.askMode || model.voiceUsage?.remainingSeconds == 0 {
+                listen()
+                return
+            }
         }
-        guard let greeting = welcome.take(profileName: model.profile?.name ?? "") else {
+        guard let greeting = welcome.take(profileName: model.profile?.name ?? "", calendarOnly: calendarOnly) else {
             listen()
             return
         }
@@ -428,17 +429,17 @@ final class SpokenTaskSession: ObservableObject {
         do {
             let plan = try await model.spokenCalendarPlan(text, pending: pending)
             guard valid(token) else { return }
-            finishAfterSave = false
             switch plan.action {
             case .finish: finishSession()
             case .clarify:
+                finishAfterSave = false
                 pending = String([pending, text].compactMap { $0 }.joined(separator: " ").suffix(1000))
                 await speak(plan.question ?? "What date, start time and duration?", token: token)
             case .review:
-                appointment = try plan.appointment()
+                let event = try plan.appointment()
                 appointmentCallID = UUID()
                 pending = nil
-                phase = .idle // Microphone is off; only the review button may create the event.
+                saveAppointment(event, overridingConflict: false)
             }
         } catch {
             if valid(token), !stopIfLimited(error) { fail(error.localizedDescription) }
@@ -504,10 +505,14 @@ final class SpokenTaskSession: ObservableObject {
 
     func confirmAppointment() {
         if calendarConflict { endConflictTurn() }
-        guard calendarOnly, phase == .idle, let event = appointment, valid(generation),
-              let executor, let model else { return }
+        guard calendarOnly, phase == .idle, conflict != nil, let event = appointment else { return }
+        saveAppointment(event, overridingConflict: true)
+    }
+
+    private func saveAppointment(_ event: SpokenCalendarPlan.Appointment, overridingConflict: Bool) {
+        guard valid(generation), let executor, let model else { return }
         var input = event
-        if conflict != nil { input.allowScheduleConflict = true }
+        if overridingConflict { input.allowScheduleConflict = true }
         let token = generation
         phase = .toolExecution
         conflict = nil
@@ -516,6 +521,7 @@ final class SpokenTaskSession: ObservableObject {
             guard valid(token) else { return }
             struct Result: Decodable {
                 let success: Bool
+                let event: CalendarEvent?
                 let requiresConfirmation: Bool?
                 let warnings: [String]?
                 let error: String?
@@ -536,9 +542,26 @@ final class SpokenTaskSession: ObservableObject {
                 }
                 guard result.success else { fail(result.error ?? "No event was saved. Try again."); return }
                 model.calendarDidChange()
+                // Read back the write without ever replaying the creation request.
+                guard let saved = result.event, !saved.id.isEmpty,
+                      let start = ServerDate.parse(event.startAt), let end = ServerDate.parse(event.endAt)
+                else { throw APIError.invalidResponse }
+                let dates = CalendarDates(timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
+                let agenda = try await model.calendarAgenda(from: dates.key(start), days: 1)
+                guard valid(token) else { return }
+                let matches = agenda.events.filter {
+                    $0.title == event.title && ServerDate.parse($0.startAt) == start && ServerDate.parse($0.endAt) == end
+                }
+                guard matches.count == 1, matches.first?.id == saved.id else {
+                    fail(matches.count > 1 ? "Multiple matching events found. Check Calendar before adding another." :
+                         "I couldn’t verify the event in Calendar. Check your schedule before trying again.")
+                    return
+                }
                 if let warnings = result.warnings, !warnings.isEmpty { error = warnings.joined(separator: "\n") }
                 if finishAfterSave && error == nil { finishSession(); return }
-                await speak("Added “\(event.title)” to Calendar. Anything else?", token: token,
+                let zone = TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current
+                let range = event.displayRange(in: zone).map { "\n" + $0 } ?? ""
+                await speak("Added “\(event.title)” to Calendar.\(range)", token: token,
                             spoken: "Event saved. Anything else to add?")
             } catch {
                 if valid(token) { fail("I couldn’t confirm the save. Check Calendar before trying again.") }

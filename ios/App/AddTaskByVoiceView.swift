@@ -71,6 +71,7 @@ struct AddTaskByVoiceView: View {
 private struct VoiceConversationView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var voice: VoiceConversationSession
@@ -137,10 +138,10 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Say the event, date, start time and duration. Review it before saving." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Include the date, time and duration." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
-                        if usesDeviceDictation && !needsConsent {
+                        if usesDeviceDictation && !needsConsent && !calendarOnly {
                             Text("Replies use an AI-generated OpenAI voice.").font(.footnote).foregroundStyle(Color.nexdoSecondary)
                         }
                         Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && phase == .toolExecution ? "Looking up food information…" : usesDeviceDictation ? spoken.status : voice.status).font(.title2.bold()).foregroundStyle(usesDeviceDictation && !askMode ? Color.primary : Color.nexdoIndigo)
@@ -160,9 +161,9 @@ private struct VoiceConversationView: View {
                             Text(warning).multilineTextAlignment(.center)
                             Button("Save anyway") { spoken.confirmConflict() }.voicePrimary()
                             Button("Cancel") { spoken.stop() }
-                        } else if needsConsent && isVisible {
+                        } else if needsConsent && isVisible && !calendarOnly {
                             consentCard
-                        } else if phase == .idle && !starting && !microphoneDenied && startupError == nil && voiceError == nil {
+                        } else if !needsConsent && phase == .idle && !starting && !microphoneDenied && startupError == nil && voiceError == nil {
                             Button("Start listening") { startupRequest = UUID() }
                             .voicePrimary()
                             .accessibilityIdentifier("voice-start-listening")
@@ -194,7 +195,7 @@ private struct VoiceConversationView: View {
                                     .textFieldStyle(.roundedBorder)
                                     .lineLimit(1...5)
                                     .accessibilityIdentifier("voice-task-draft")
-                                Button(calendarOnly ? "Review event" : askMode ? "Ask Nexdo" : "Send task") {
+                                Button(calendarOnly ? "Add event" : askMode ? "Ask Nexdo" : "Send task") {
                                     spoken.submitKeyboard(taskDraft) { dismiss() }
                                     taskDraft = ""
                                 }
@@ -221,12 +222,19 @@ private struct VoiceConversationView: View {
                                 }
                             }
                         } else if transcript.isEmpty && !spoken.limitReached {
-                            VStack(spacing: 12) {
-                                Text("Try saying something like:").foregroundStyle(Color.nexdoSecondary)
-                                Text(foodContext != nil ? "“Which item has more protein?”" : calendarOnly ? "“Dentist appointment tomorrow at 11 AM for 30 minutes”" : askMode ? "“What birthdays are coming up?”" : "“Call Damien tomorrow at 11 AM”")
-                                Text(foodContext != nil ? "“What allergens are declared?”" : calendarOnly ? "“Team meeting Friday at 2 PM for an hour”" : askMode ? "“Add two gallons of milk to my shopping list”" : "“Actually make that noon”")
-                                Text(foodContext != nil ? "“How can I use this in a recipe?”" : calendarOnly ? "“That’s all”" : askMode ? "“Remind me to call Damien at 11 AM”" : "“That’s all”")
-                            }.font(.subheadline).padding()
+                            if calendarOnly {
+                                Text("“Lunch Friday at noon for an hour”")
+                                    .font(.subheadline)
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                                    .accessibilityIdentifier("calendar-voice-example")
+                            } else {
+                                VStack(spacing: 12) {
+                                    Text("Try saying something like:").foregroundStyle(Color.nexdoSecondary)
+                                    Text(foodContext != nil ? "“Which item has more protein?”" : askMode ? "“What birthdays are coming up?”" : "“Call Damien tomorrow at 11 AM”")
+                                    Text(foodContext != nil ? "“What allergens are declared?”" : askMode ? "“Add two gallons of milk to my shopping list”" : "“Actually make that noon”")
+                                    Text(foodContext != nil ? "“How can I use this in a recipe?”" : askMode ? "“Remind me to call Damien at 11 AM”" : "“That’s all”")
+                                }.font(.subheadline).padding()
+                            }
                         }
                     }.padding(24)
                 }
@@ -258,7 +266,7 @@ private struct VoiceConversationView: View {
                         .voicePrimary().disabled(phase == .closing)
                 }.padding(24)
             }
-        }.tint(.nexdoIndigo)
+        }.tint(calendarOnly && colorScheme == .dark ? Color(red: 0.77, green: 0.72, blue: 1) : .nexdoIndigo)
         .sheet(isPresented: $showingSpeaker) {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
@@ -384,11 +392,10 @@ private struct VoiceConversationView: View {
 
     private var consentCard: some View {
         VStack(alignment: usesDeviceDictation && !askMode ? .center : .leading, spacing: 12) {
-            Text(foodContext != nil ? "Ask about food by voice?" : calendarOnly ? "Use voice to add calendar events?" : askMode ? "Ask Nexdo by voice?" : "Use voice to manage tasks?")
+            Text(foodContext != nil ? "Ask about food by voice?" : askMode ? "Ask Nexdo by voice?" : "Use voice to manage tasks?")
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
-                 : calendarOnly ? "Your iPhone transcribes your voice. OpenAI uses the text to prepare an event. Nothing is saved until you tap Create Event."
                  : askMode && usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your question and relevant account details to answer. Review proposed changes before approving them."
                  : usesDeviceDictation ? "Your iPhone transcribes your voice.\nOpenAI uses your first name, transcript\nand last task for replies. No calls or emails."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
@@ -411,11 +418,10 @@ private struct VoiceConversationView: View {
 
     private func reviewAppointment(_ event: SpokenCalendarPlan.Appointment) -> some View {
         let zone = TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current
-        let format = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone)
         return VStack(spacing: 12) {
             Text(event.title).font(.headline)
-            if let start = ServerDate.parse(event.startAt), let end = ServerDate.parse(event.endAt) {
-                Text(start.formatted(format) + " – " + end.formatted(format))
+            if let range = event.displayRange(in: zone) {
+                Text(range)
                 Text(zone.identifier).font(.caption)
             }
             if !event.location.isEmpty { Label(event.location, systemImage: "mappin") }
@@ -426,7 +432,7 @@ private struct VoiceConversationView: View {
                     Text("Say “Save anyway”, “Dictate again”, or “Cancel”.").font(.callout)
                 }
             }
-            Button(spoken.conflict == nil ? "Create Event" : "Save anyway") {
+            Button("Save anyway") {
                 spoken.confirmAppointment()
             }.voicePrimary().accessibilityIdentifier("voice-calendar-confirm")
             Button("Dictate again") { spoken.stop(); startupRequest = UUID() }

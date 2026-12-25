@@ -136,3 +136,15 @@ import Testing
     #expect(throws: Error.self) { try parse(raw).appointment(now: .distantFuture) }
     #expect(throws: Error.self) { try parse(#"{"action":"review","title":"Dentist"}"#).appointment() }
 }
+
+@Test func calendarVoiceShowsEndDateOnlyAcrossLocalMidnight() throws {
+    let event = SpokenCalendarPlan.Appointment(title: "Shopping", startAt: "2026-12-25T23:00:00Z",
+        endAt: "2026-12-26T00:30:00Z", location: "", notes: "")
+    let end = try #require(ServerDate.parse(event.endAt))
+    let pacific = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let utc = try #require(TimeZone(secondsFromGMT: 0))
+    let localEnd = end.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: pacific))
+    let utcEnd = end.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: utc))
+    #expect(event.displayRange(in: pacific)?.hasSuffix(" – " + localEnd) == true)
+    #expect(event.displayRange(in: utc)?.hasSuffix(" – " + utcEnd) == true)
+}

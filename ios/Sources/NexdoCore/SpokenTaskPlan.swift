@@ -108,13 +108,14 @@ enum SpokenTaskConfirmation {
 struct SpokenTaskWelcome {
     private var greeted = false
 
-    mutating func take(profileName: String) -> String? {
+    mutating func take(profileName: String, calendarOnly: Bool = false) -> String? {
         guard !greeted else { return nil }
         greeted = true
         let first = ProfileName.firstName(from: profileName) ?? ""
         let usable = first.count <= 40 && first.first?.isLetter == true &&
             first.allSatisfy { $0.isLetter || "-’'".contains($0) }
         let name = usable ? first : "there"
+        if calendarOnly { return "Hi \(name)! What event would you like to add?" }
         return "Hi \(name)! What task can I create for you? Please include the due date and time."
     }
 }
@@ -186,6 +187,16 @@ struct SpokenCalendarPlan: Decodable, Sendable {
     struct Appointment: Encodable, Sendable {
         let title, startAt, endAt, location, notes: String
         var allowScheduleConflict: Bool?
+
+        func displayRange(in zone: TimeZone) -> String? {
+            guard let start = ServerDate.parse(startAt), let end = ServerDate.parse(endAt) else { return nil }
+            var calendar = Calendar.current
+            calendar.timeZone = zone
+            let sameDay = calendar.isDate(start, inSameDayAs: end)
+            let full = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone)
+            let time = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone)
+            return start.formatted(full) + " – " + end.formatted(sameDay ? time : full)
+        }
     }
 
     func appointment(now: Date = Date()) throws -> Appointment {
