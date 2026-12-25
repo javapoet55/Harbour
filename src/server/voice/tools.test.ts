@@ -11,7 +11,7 @@ vi.mock('@/server/reminders', () => ({ scheduleDefaultReminders: mocks.reminders
 vi.mock('@/server/calendar-sync', () => ({ pushTaskToExternal: vi.fn(), pushEventToExternal: vi.fn(async () => ({ status: 'not_connected', total: 0, succeeded: 0 })) }));
 vi.mock('@/server/replanner', () => ({ generateReplanProposal: vi.fn() }));
 vi.mock('@/server/agenda', () => ({ listEventsInRange: mocks.events }));
-vi.mock('@/server/db', () => ({ prisma: { task: { findMany: mocks.tasks, findFirst: mocks.owned, update: mocks.taskUpdate }, category: { findMany: mocks.categories, create: mocks.categoryCreate }, user: { findUniqueOrThrow: mocks.user }, calendarEvent: { upsert: mocks.eventSave, findUnique: readWinner }, reminder: { deleteMany: vi.fn(), upsert: mocks.reminderSave }, recurrenceRule: { deleteMany: vi.fn(), upsert: mocks.recurrenceSave } } }));
+vi.mock('@/server/db', () => ({ prisma: { $transaction<T>(fn: (db: unknown) => T) { return fn(this); }, task: { findMany: mocks.tasks, findFirst: mocks.owned, update: mocks.taskUpdate }, category: { findMany: mocks.categories, create: mocks.categoryCreate }, user: { findUniqueOrThrow: mocks.user }, calendarEvent: { findMany: mocks.events, upsert: mocks.eventSave, findUnique: readWinner }, reminder: { deleteMany: vi.fn(), upsert: mocks.reminderSave }, recurrenceRule: { deleteMany: vi.fn(), upsert: mocks.recurrenceSave } } }));
 const task = { id: 'task1', title: 'Call Damien', status: 'PLANNED', priority: 'NORMAL', durationMin: 30, startAt: new Date('2099-01-01T10:00:00Z'), dueAt: null, critical: false };
 const args = { title: 'Call Damien', scheduledAt: '2099-01-01T10:00:00Z', durationMin: 30 };
 it('reads a fresh clock in the account timezone without changing tasks', async () => {
@@ -192,4 +192,20 @@ it('offers only two available same-day choices on conflict without writing', asy
     alternatives: ['2099-01-01T10:30:00.000Z', '2099-01-01T11:30:00.000Z'] });
   expect(JSON.stringify(result)).not.toContain('Private');
   expect(mocks.eventSave).not.toHaveBeenCalled();
+});
+
+it('rejects rephrased duplicates even on Save anyway, without repeating external writes', async () => {
+  mocks.events.mockResolvedValueOnce([{ title: 'Haircut appointment', syncKey: 'other' }]);
+  const result = await executeVoiceTool('u','s','different','create_calendar_event',{
+    title: 'Schedule a hair cut', startAt: args.scheduledAt, endAt: '2099-01-01T10:30:00Z',
+    notes: '', location: '', allowScheduleConflict: true
+  });
+  expect(result).toMatchObject({success:false, duplicate:true});
+  expect(mocks.eventSave).not.toHaveBeenCalled();
+  expect(pushEventToExternal).not.toHaveBeenCalled();
+  mocks.tasks.mockResolvedValueOnce([{title:'Call Damien', idempotencyKey:'old'}]);
+  expect(await executeVoiceTool('u','s','new','create_task',args)).toMatchObject({duplicate:true});
+  expect(mocks.createTask).not.toHaveBeenCalled();
+  expect(mocks.tasks).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({userId:'u',deletedAt:null,
+    startAt:{gte:new Date(args.scheduledAt),lt:new Date('2099-01-01T10:01:00Z')}})}));
 });

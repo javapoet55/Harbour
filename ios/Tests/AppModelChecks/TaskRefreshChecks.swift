@@ -234,7 +234,7 @@ struct TaskRefreshChecks {
         for count in [0, 2] { try await checkCalendarMicrophone(overlap: false, expectedCopies: count) }
         try await checkAssistantSession()
         try await checkSpokenTask()
-        for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "fragmentPause", "repeatTask", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
+        for scenario in ["recoverBackground", "done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "fragmentPause", "repeatTask", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
             try await checkVoiceTurn(scenario)
         }
     }
@@ -617,6 +617,14 @@ struct TaskRefreshChecks {
             mic.emit(.failed("The recording was silent."))
             try await wait { session.error != nil }
             expect(!dismissed && session.phase == .idle, "Expected a visible retry")
+        case "recoverBackground":
+            mic.emit(.words("Costco", final: false))
+            try await wait { session.transcript == "Costco" }
+            session.backgrounded()
+            expect(session.canUseKeyboard && session.recoveryText == "Costco", "Keep interrupted words for review")
+            expect(MockProtocol.state.count(saving) == 0, "Never save a partial background turn")
+            session.submitKeyboard("Costco milk") { dismissed = true }
+            try await wait { session.capturing && session.tasks.count == 1 }
         case "pause":
             mic.emit(.activity)
             mic.emit(.words("Costco", final: false))

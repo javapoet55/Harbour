@@ -39,3 +39,7 @@ jobs:
         run: |
           npm run db:migrate:deploy
           node tests/reminder-postgres-concurrency.mjs
+      - name: Race independent voice requests on separate PostgreSQL connections
+        env:
+          HARBOR_DATABASE_URL: postgresql://reminder_test:reminder_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/reminder_test?connection_limit=4
+        run: npx vitest run --config tests/voice-postgres.config.ts
