@@ -225,11 +225,62 @@ struct TaskRefreshChecks {
         print("PASS: bulk conflicts and recovery from partial failure")
 
         try await checkAskMicrophone()
+        try await checkCalendarMicrophone()
         try await checkAssistantSession()
         try await checkSpokenTask()
         for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "fragmentPause", "repeatTask", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
             try await checkVoiceTurn(scenario)
         }
+    }
+
+    @MainActor static func checkCalendarMicrophone() async throws {
+        let account = try model()
+        account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: TimeZone.autoupdatingCurrent.identifier)
+        account.aiConsent = true
+        account.voiceConsent = true
+        let mic = SpeechFixture()
+        let session = SpokenTaskSession(input: mic)
+        func wait(_ until: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if until() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            preconditionFailure("Calendar mic stalled at \(session.status)")
+        }
+        MockProtocol.state.configure { request in
+            switch request.url?.path {
+            case "/api/voice/usage":
+                return Reply(body: #"{"month":"2026-12","usedSeconds":15,"limitMinutes":100,"remainingSeconds":5985,"asOf":"2026-12-24"}"#)
+            case "/api/voice/task-plan":
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(payload["scope"] as? String == "calendar" && payload["realtime"] == nil, "Wrong planning scope")
+                expect(payload["transcript"] as? String == "Dentist" && payload["audio"] == nil, "Only send text")
+                return Reply(body: #"{"action":"review","title":"Dentist","startAt":"2099-01-01T11:00:00-08:00","endAt":"2099-01-01T11:30:00-08:00","location":"Suite 4"}"#)
+            case "/api/realtime/tool":
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(payload["name"] as? String == "create_calendar_event", "Calendar attempted to write a task")
+                let args = payload["arguments"] as! [String: Any]
+                expect(args["location"] as? String == "Suite 4" && args["allowScheduleConflict"] == nil, "Wrong event or implicit approval")
+                return Reply(body: #"{"success":false,"requiresConfirmation":true,"warnings":["Overlap"]}"#)
+            default: preconditionFailure("Unexpected Calendar voice route: \(request.url!.path)")
+            }
+        }
+        await session.start(model: account, executor: SpeechExecutor(account), calendarOnly: true) {}
+        try await wait { session.capturing }
+        mic.emit(.words("Dentist", final: true))
+        mic.emit(.words("Dentist", final: true))
+        try await wait { session.appointment != nil }
+        expect(!session.capturing && MockProtocol.state.count("/api/voice/task-plan") == 1, "Duplicate turn")
+        expect(MockProtocol.state.count("/api/realtime/tool") == 0, "Event saved before review")
+        session.confirmAppointment()
+        session.confirmAppointment()
+        try await wait { session.conflict != nil }
+        expect(session.conflict == "Overlap" && session.appointment?.location == "Suite 4", "Lost appointment on conflict")
+        session.stop()
+        session.confirmAppointment()
+        expect(MockProtocol.state.count("/api/realtime/tool") == 1, "Duplicate save or automatic conflict override")
+        await account.reset()
+        print("PASS: Calendar mic, screened draft, explicit save and conflict review")
     }
 
     @MainActor static func checkAskMicrophone() async throws {

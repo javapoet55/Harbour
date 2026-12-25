@@ -640,6 +640,16 @@ final class AppModel: ObservableObject {
         if profile?.id == owner { calendarDidChange() }
     }
 
+    func spokenCalendarPlan(_ text: String, pending: String?) async throws -> SpokenCalendarPlan {
+        struct Input: Encodable { let consent = true; let scope = "calendar"; let transcript: String; let pending: String? }
+        guard aiConsent, voiceConsent, profile != nil else { throw APIError.signedOut }
+        try Task.checkCancellation()
+        let input = Input(transcript: text, pending: pending)
+        return try await assistantResponse {
+            try await api.request("/api/voice/task-plan", method: "POST", body: JSONEncoder().encode(input), timeout: 30)
+        }
+    }
+
     func spokenTaskPlan(_ text: String, pending: String?, last: NexdoTask?) async throws -> SpokenTaskPlan {
         struct Last: Encodable { let title: String; let scheduledAt: String?; let durationMin: Int }
         struct Input: Encodable { let consent = true; let realtime = true; let transcript: String; let pending: String?; let last: Last? }
