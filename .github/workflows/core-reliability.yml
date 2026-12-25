@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'src/server/calendar-*.ts'
+      - 'src/server/event-calendar-writeback.integration.test.ts'
+      - 'src/server/voice/tools*.ts'
+      - 'src/app/api/realtime/tool/**'
       - 'src/server/core-reliability*.ts'
       - 'src/server/tasks.ts'
       - 'src/server/execute-email/**'
@@ -49,6 +52,9 @@ jobs:
           src/server/calendar-sync-auth.integration.test.ts
           src/server/calendar-sync-batching.integration.test.ts
           src/server/event-calendar-writeback.integration.test.ts
+          src/server/voice/tools.test.ts
+          src/server/voice/manual-calendar.test.ts
+          src/app/api/realtime/tool/route.test.ts
           src/server/executive-readiness.integration.test.ts
           src/server/harbor.integration.test.ts
           src/server/task-lifecycle.integration.test.ts

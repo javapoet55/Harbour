@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@/generated/prisma';
 import type { CalendarWrite } from '@/providers/types';
 import { POST } from '@/app/api/calendar/events/route';
+import { POST as voiceTool } from '@/app/api/realtime/tool/route';
 import { PATCH, DELETE, GET } from '@/app/api/calendar/events/[id]/route';
 import { POST as addEventTask } from '@/app/api/calendar/events/[id]/task/route';
 import { syncConnection } from './calendar-sync';
@@ -124,11 +125,28 @@ describe('Nexdo event write-back to the connected calendar', () => {
     await connect();
     const requestId = crypto.randomUUID();
     expect((await create({ requestId })).status).toBe(200);
+    const [original] = await saved();
+    expect(original.pushedExternalId).toBe('google-1');
     expect((await create({ requestId })).status).toBe(200);
-    expect(await saved()).toHaveLength(1);
-    expect(mocks.upsert).toHaveBeenCalledTimes(2);
-    expect(mocks.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ externalId: 'google-1' }));
-    expect((await saved())[0].pushedExternalId).toBe('google-1');
+    expect(await saved()).toMatchObject([{ id: original.id, pushedExternalId: 'google-1' }]);
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns one event for simultaneous Calendar voice Save anyway requests', async () => {
+    await connect();
+    const body = JSON.stringify({
+      consent: true, scope: 'calendar', sessionId: crypto.randomUUID(), callId: crypto.randomUUID(),
+      name: 'create_calendar_event', arguments: event,
+    });
+    const approve = () => voiceTool(new Request('https://nexdo.test/api/realtime/tool', { method: 'POST', body }));
+    const responses = await Promise.all(Array.from({ length: 4 }, approve));
+    const rows = await saved();
+    expect(rows).toMatchObject([{ pushedExternalId: 'google-1' }]);
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ success: true, event: { id: rows[0].id } });
+    }
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
   });
 
   it('keeps events local when no calendar accepts writes', async () => {
