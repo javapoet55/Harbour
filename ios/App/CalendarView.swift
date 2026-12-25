@@ -53,6 +53,7 @@ struct CalendarView: View {
     @State private var failure: String?
     @State private var ask = false
     @State private var addingVoice = false
+    @State private var showingVoiceConsent = false
     @State private var addingManually = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var conflicts = false
@@ -457,22 +458,25 @@ struct CalendarView: View {
     private var calendarCreationCards: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         let needsPermission = !model.aiConsent || !model.voiceConsent
-        let notice = "Add by Voice shares your first name and transcript with OpenAI for AI voice replies. Events save automatically unless there’s a conflict."
-        return VStack(spacing: 8) {
-            if needsPermission {
-                Text(notice).font(.footnote).foregroundStyle(Color.nexdoSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        return layout {
+            calendarCreationCard("Add by Voice", subtitle: "Tap and speak", voice: true) {
+                guard model.profile != nil else { return }
+                if needsPermission { showingVoiceConsent = true }
+                else { addingVoice = true }
             }
-            layout {
-                calendarCreationCard("Add by Voice", subtitle: needsPermission ? "Allow and start" : "Tap and speak", voice: true) {
+            .accessibilityHint(needsPermission ? "Review voice permissions" : "Start dictating an event")
+            .alert("Use Add by Voice?", isPresented: $showingVoiceConsent) {
+                Button("Not now", role: .cancel) {}
+                Button("Allow and start") {
                     guard model.profile != nil else { return }
                     model.aiConsent = true
                     model.voiceConsent = true
                     addingVoice = true
                 }
-                .accessibilityHint(needsPermission ? notice : "Start dictating an event")
-                calendarCreationCard("Add Manually", subtitle: "Type an event", voice: false) { addingManually = true }
+            } message: {
+                Text("NexDo shares your first name and transcript with OpenAI for AI voice replies. Events save automatically unless there’s a conflict.")
             }
+            calendarCreationCard("Add Manually", subtitle: "Type an event", voice: false) { addingManually = true }
         }
     }
     private func calendarCreationCard(_ title: String, subtitle: String, voice: Bool, action: @escaping () -> Void) -> some View {
