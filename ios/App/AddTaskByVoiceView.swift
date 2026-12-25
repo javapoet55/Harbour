@@ -181,7 +181,7 @@ private struct VoiceConversationView: View {
                         } else if !usesDeviceDictation && phase == .paused {
                             Button("Resume") { Task { await voice.resumeAfterAudioInterruption() } }
                                 .voicePrimary()
-                        } else if (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering && !spoken.limitReached {
+                        } else if spoken.appointment == nil && (startupError != nil || spoken.error != nil && phase == .idle || phase == .connectionLost) && !recovering && !spoken.limitReached {
                             Button("Try again") {
                                 if phase == .idle { taskDraft = ""; startupRequest = UUID() }
                                 else { beginAutomaticRecovery(resetAttempts: true) }
@@ -420,7 +420,12 @@ private struct VoiceConversationView: View {
             }
             if !event.location.isEmpty { Label(event.location, systemImage: "mappin") }
             if !event.notes.isEmpty { Text(event.notes) }
-            if let warning = spoken.conflict { Text(warning).foregroundStyle(.orange) }
+            if let warning = spoken.conflict {
+                Text(warning).foregroundStyle(.orange)
+                if spoken.capturing || phase == .assistantSpeaking || phase == .connecting {
+                    Text("Say “Save anyway”, “Dictate again”, or “Cancel”.").font(.callout)
+                }
+            }
             Button(spoken.conflict == nil ? "Create Event" : "Save anyway") {
                 spoken.confirmAppointment()
             }.voicePrimary().accessibilityIdentifier("voice-calendar-confirm")

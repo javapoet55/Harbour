@@ -2,6 +2,19 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func calendarConflictOnlyAcceptsAnExplicitStandaloneOverride() {
+    #expect(CalendarConflictChoice("  Yes, save it anyway! ") == .save)
+    #expect(CalendarConflictChoice("Save anyway.") == .save)
+    #expect(CalendarConflictChoice("Dictate again") == .dictateAgain)
+    #expect(CalendarConflictChoice("Change the time") == .dictateAgain)
+    #expect(CalendarConflictChoice("Cancel.") == .cancel)
+    #expect(CalendarConflictChoice("Don’t save") == .cancel)
+    for words in ["", "yes", "okay", "save", "do not save anyway", "save anyway or cancel",
+                  "save anyway at noon", CalendarConflictChoice.prompt, CalendarConflictChoice.retry] {
+        #expect(CalendarConflictChoice(words) == .unclear)
+    }
+}
+
 @Test func spokenTaskChecksRealSamplesBeforeListeningAndRetriesSilenceOnce() {
     var mic = TaskVoiceSignal()
     #expect(mic.sample(seconds: 0, rms: 1, peak: 1) == .none)

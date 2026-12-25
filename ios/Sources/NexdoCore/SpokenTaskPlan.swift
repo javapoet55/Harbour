@@ -156,6 +156,27 @@ struct SpokenTaskPlan: Decodable, Sendable {
     }
 }
 
+/// A reply to the overlap prompt is a local command, never a planner request.
+enum CalendarConflictChoice: Equatable {
+    case save, dictateAgain, cancel, unclear
+
+    static let prompt = "This time conflicts with your schedule. What would you like to do? Say save anyway, dictate again, or cancel."
+    static let retry = "I didn’t catch that. Please say save anyway, dictate again, or cancel."
+
+    init(_ words: String) {
+        let command = words.lowercased().split { $0.isWhitespace || $0.isPunctuation }.joined(separator: " ")
+        switch command {
+        case "save anyway", "save it anyway", "yes save anyway", "yes save it anyway", "save anyway please":
+            self = .save
+        case "dictate again", "try again", "start over", "change the time", "reschedule":
+            self = .dictateAgain
+        case "cancel", "cancel it", "no", "stop", "never mind", "nevermind", "don t save", "do not save":
+            self = .cancel
+        default: self = .unclear
+        }
+    }
+}
+
 /// Calendar drafts never inherit task defaults, identifiers, or conflict approval.
 struct SpokenCalendarPlan: Decodable, Sendable {
     enum Action: String, Decodable { case review, clarify, finish }

@@ -69,7 +69,7 @@ export function AddTaskByVoiceView(props: AddTaskByVoiceViewProps) {
 function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClose'>) {
   const { colors, typography } = useTheme();
   const zone = useSession(s => s.profile?.timeZone);
-  const voice = useCalendarDictation();
+  const voice = useCalendarDictation(close);
   const event = voice.draft?.event;
   const dismissed = useRef(false);
   function close() {
@@ -95,7 +95,7 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
       </View>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <Text style={[styles.largeTitle, styles.centred, { color: colors.ink }]}>
-          {event ? 'Review event' : 'Speak your appointment'}
+          {voice.draft?.conflict ? 'Schedule conflict' : event ? 'Review event' : 'Speak your appointment'}
         </Text>
         {!event && <Text style={[typography.body, styles.centred, { color: colors.secondary }]}>
           Say the event, date, start time and duration. Review it before saving.
@@ -114,10 +114,15 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
             {!!zone && <Text style={{ color: colors.secondary }}>{zone}</Text>}
             {!!event.location && <Text style={[typography.body, { color: colors.ink }]}>{event.location}</Text>}
             {!!event.notes && <Text style={[typography.body, { color: colors.secondary }]}>{event.notes}</Text>}
-            {!!voice.draft?.conflict && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{voice.draft.conflict}</Text>}
-            {action(voice.phase || (voice.draft?.conflict ? 'Save anyway' : 'Create Event'), () => void voice.save(), true, !!voice.phase)}
-            {action('Dictate again', () => { voice.reset(); void voice.listen(); }, false, !!voice.phase)}
-            {action('Cancel', close, false, !!voice.phase)}
+            {!!voice.draft?.conflict && <>
+              <Text style={{ color: colors.danger }}>{voice.draft.conflict}</Text>
+              {(voice.phase === 'Speaking…' || voice.phase === 'Listening…') &&
+                <Text style={[typography.body, { color: colors.ink }]}>{voice.phase} Say “Save anyway”, “Dictate again”, or “Cancel”.</Text>}
+            </>}
+            {action(voice.phase === 'Saving…' ? voice.phase : voice.draft?.conflict ? 'Save anyway' : 'Create Event',
+              () => void voice.save(), true, voice.phase === 'Saving…')}
+            {action('Dictate again', () => { voice.reset(); void voice.listen(); }, false, voice.phase === 'Saving…')}
+            {action('Cancel', close, false, voice.phase === 'Saving…')}
           </View>
         ) : (
           <>

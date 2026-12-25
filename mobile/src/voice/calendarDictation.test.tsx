@@ -13,6 +13,14 @@ const mockUsage = jest.fn();
 const mockPost = jest.fn();
 const mockRequest = jest.fn();
 const mockClose = jest.fn();
+const mockPlay = jest.fn();
+const mockStopAudio = jest.fn();
+jest.mock('./speech', () => ({
+  playSpeech: (chunks: string[], handlers: unknown) => {
+    mockPlay(chunks, handlers);
+    return { stop: mockStopAudio };
+  },
+}));
 jest.mock('expo', () => ({
   ...jest.requireActual('expo'),
   requireOptionalNativeModule: (name: string) => name === 'NexdoVoice'
@@ -44,6 +52,7 @@ function show() {
 const originalState = AppState.currentState;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPlay.mockImplementation((_chunks, handlers) => handlers.onFinished());
   jest.replaceProperty(Platform, 'OS', 'android' as typeof Platform.OS);
   Object.assign(AppState, { currentState: 'active' });
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
@@ -56,6 +65,7 @@ beforeEach(() => {
 afterEach(() => { Object.assign(AppState, { currentState: originalState }); jest.restoreAllMocks(); });
 
 it('requires consent, reviews before writing, and requires separate overlap approval with the same IDs', async () => {
+  mockPlay.mockImplementationOnce(() => {}); // a tap can interrupt the prompt
   useConsent.setState({ voice: false });
   mockListen.mockResolvedValueOnce('Dentist tomorrow at ten AM for 30 minutes');
   mockPost.mockResolvedValueOnce(review);
@@ -72,6 +82,7 @@ it('requires consent, reviews before writing, and requires separate overlap appr
   expect(mockRequest).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByText('Create Event'));
   await screen.findByText('Busy');
+  await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(1));
   expect(mockRequest).toHaveBeenCalledTimes(1);
   const [path, request] = mockRequest.mock.calls[0];
   expect(path).toBe('/api/realtime/tool');
@@ -79,10 +90,81 @@ it('requires consent, reviews before writing, and requires separate overlap appr
   expect(request.body.arguments).toEqual(event);
   await fireEvent.press(screen.getByText('Save anyway'));
   await screen.findByText(/Event saved/);
+  expect(mockStopAudio).toHaveBeenCalled();
+  await act(async () => { mockPlay.mock.calls[0][1].onFinished(); });
+  expect(mockListen).toHaveBeenCalledTimes(1);
   expect(mockRequest).toHaveBeenCalledTimes(2);
   expect(mockRequest.mock.calls[1][1].body).toEqual({
     ...request.body, arguments: { ...event, allowScheduleConflict: true },
   });
+});
+
+async function startConflict() {
+  mockListen.mockResolvedValueOnce('Dentist tomorrow at ten AM for 30 minutes');
+  mockPost.mockResolvedValueOnce(review);
+  mockRequest.mockResolvedValueOnce({ success: false, requiresConfirmation: true, warnings: ['Busy'] });
+  await show();
+  await fireEvent.press(await screen.findByText('Create Event'));
+  await screen.findByText('Busy');
+  await waitFor(() => expect(mockPlay).toHaveBeenCalled());
+}
+
+it('waits for speech to finish and only overrides the same event on a local explicit reply', async () => {
+  mockPlay.mockImplementationOnce(() => {});
+  await startConflict();
+  expect(mockPlay.mock.calls[0][0][0]).toMatch(/conflicts.*save anyway.*dictate again.*cancel/i);
+  expect(mockListen).toHaveBeenCalledTimes(1);
+  mockListen.mockResolvedValueOnce('Yes, save it anyway!');
+  mockRequest.mockResolvedValueOnce({ success: true });
+  await act(async () => { mockPlay.mock.calls[0][1].onFinished(); });
+  await screen.findByText(/Event saved/);
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(mockRequest).toHaveBeenCalledTimes(2);
+  expect(mockRequest.mock.calls[1][1].body).toEqual({
+    ...mockRequest.mock.calls[0][1].body, arguments: { ...event, allowScheduleConflict: true },
+  });
+});
+
+it('rejects partial and negative phrases, then leaves the draft available for touch', async () => {
+  mockPlay.mockImplementationOnce(() => {});
+  await startConflict();
+  mockListen.mockResolvedValueOnce('save').mockResolvedValueOnce('do not save anyway');
+  await act(async () => { mockPlay.mock.calls[0][1].onFinished(); });
+  await waitFor(() => expect(mockListen).toHaveBeenCalledTimes(3));
+  expect(mockPlay).toHaveBeenCalledTimes(2);
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Save anyway')).toBeTruthy();
+});
+
+it('cancels by voice without sending another plan or write', async () => {
+  mockPlay.mockImplementationOnce(() => {});
+  await startConflict();
+  mockListen.mockResolvedValueOnce('Cancel.');
+  await act(async () => { mockPlay.mock.calls[0][1].onFinished(); });
+  await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+});
+
+it('starts fresh dictation without carrying over the conflict override', async () => {
+  mockPlay.mockImplementationOnce(() => {});
+  await startConflict();
+  mockListen.mockResolvedValueOnce('Dictate again').mockResolvedValueOnce('New event at noon tomorrow');
+  mockPost.mockResolvedValueOnce({ ...review, title: 'New event' });
+  await act(async () => { mockPlay.mock.calls[0][1].onFinished(); });
+  await screen.findByText('New event');
+  expect(screen.getByText('Create Event')).toBeTruthy();
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+  expect(mockPost).toHaveBeenCalledTimes(2);
+});
+
+it('does not open the microphone after playback failure', async () => {
+  mockPlay.mockImplementationOnce((_chunks, handlers) => handlers.onError('Unavailable'));
+  await startConflict();
+  expect(mockListen).toHaveBeenCalledTimes(1);
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Save anyway')).toBeTruthy();
 });
 
 it('keeps clarification text for keyboard fallback without starting another recording', async () => {
