@@ -1,3 +1,4 @@
+import { backupChannels } from './youtube-backup-channels';
 import { z } from 'zod';
 import { topics, type InterestSources } from '@/lib/listen-discovery';
 import { isCustom, labelOf, validInterest } from '@/lib/custom-interests';
@@ -323,9 +324,10 @@ function ready(selected:Candidate[], pool:Candidate[], complete:boolean):Result 
 }
 
 // Use actual uploads rather than matching channel names in free-text search.
-async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups|'basketball'|'wellness',
+const uploadGroups = {...creatorGroups,...backupChannels,basketball:basketballChannels,wellness:wellnessChannels};
+async function creatorPicks(key:string, now:number, topic:keyof typeof uploadGroups,
   pool:Candidate[]=[], signal?:RegExp, requestKey:string=topic):Promise<Result> {
-  const creators = topic==='basketball' ? basketballChannels : topic==='wellness' ? wellnessChannels : creatorGroups[topic];
+  const creators = uploadGroups[topic];
   const owners = new Map<string,string>();
   const published = new Map<string,number>();
   let failed = false;
@@ -462,6 +464,15 @@ function customQueries(category:string, rule?:InterestSources) {
 // A broad view-count search often exhausts its first pages on unrelated
 // Shorts. Try narrower searches inside the current band before going older.
 function searchPlan(category:string, rule?:InterestSources) {
+  // Only use the topic's own publishers when search is sparse or unavailable.
+  if (Object.hasOwn(backupChannels,category)) {
+    const uploads=category as keyof typeof backupChannels;
+    const signal = uploads==='business' ? businessSignal
+      : uploads==='startups' ? /\b(?:entrepreneur\w*|start[ -]?ups?|founders?|business\w*|companies|company|invest\w*|venture|sales|marketing|customers?|profits?|revenue|pitch\w*|funding|raise[ds]?|build\w*|launch\w*|scale|scaling|ceos?|saas|y combinator|techcrunch|starter story|hormozi|my first million)\b/i
+      : uploads==='leadership' ? /\b(?:lead\w*|manag\w*|coach\w*|teams?|success\w*|habit\w*|communicat\w*|influence|decision\w*|confidence|discipline|mindset|motivat\w*|trust|resilience|career\w*|skills?|goals?|productiv\w*|culture|ceos?|mentors?|simon sinek|john maxwell|jocko|harvard business review)\b/i
+      : /./;
+    return {uploads,signal,extra:[]};
+  }
   if (category==='markets') return {
     uploads:'money' as const,
     extra:[],
@@ -472,9 +483,12 @@ function searchPlan(category:string, rule?:InterestSources) {
     extra:['nutrition health','fitness workout','sleep longevity','mental health'],
     signal:/\b(?:health\w*|wellness|wellbeing|doctor\w*|dr|medicine|medical|hospital|clinic|yoga|anatomy|calisthenics|therapy|skincare|mental health|hydration|running|mobility|lifting|nutri\w*|diet\w*|protein|fitness|exercise\w*|workouts?|sleep\w*|longevity|weight loss|fat loss|metaboli\w*|muscle\w*|cardio|strength training|stress|anxiety|blood pressure|blood sugar|diabetes|cholesterol|heart disease|gut microbiome|meditation)\b/i
   };
-  if (isCustom(category) && rule?.id===category && /^pro basketball$/i.test(labelOf(category))) {
+  if (isCustom(category) && rule?.id===category) {
     const league = rule.keywords.find(k=>/^nba$/i.test(k));
-    if (league || rule.urls.some(url=>new URL(url).hostname==='nba.com')) return {
+    if (league || /\b(?:nba|wnba|basketball)\b/i.test(labelOf(category)) || rule.urls.some(url=>{
+      const u=new URL(url);
+      return /(^|\.)nba\.com$/i.test(u.hostname) || /^\/nba(?:\/|$)/i.test(u.pathname);
+    })) return {
       uploads:'basketball' as const,
       extra:['NBA','NBA highlights'],
       signal:/\b(?:nba\w*|wnba|basketball|hoops|lakers|celtics|chicago bulls|golden state warriors|lebron|steph curry|jokic|doncic|wembanyama)\b/i
@@ -486,6 +500,7 @@ function searchPlan(category:string, rule?:InterestSources) {
 async function collect(queries:string[], key:string, category:string, now:number, cacheKey:string, rule?:InterestSources):Promise<Result> {
   const picks:Candidate[] = [], pool:Candidate[] = [];
   const plan=searchPlan(category,rule);
+  const focusSearch=!!plan && !Object.hasOwn(backupChannels,category);
   const uploads:Candidate[]=[];
   let searched=false;
   let blocked=false;
@@ -510,9 +525,9 @@ async function collect(queries:string[], key:string, category:string, now:number
     for (const [index,{query,token}] of queue.entries()) {
       if (blocked || ((minAge || index>=queries.length) && enough())) break;
       try {
-        const result=await search(query,key,category,now,minAge,maxAge,token,!!plan);
+        const result=await search(query,key,category,now,minAge,maxAge,token,focusSearch);
         searched=true;
-        batch.push(...result.rows.filter(v=>!plan || plan.signal.test(v.title+' '+v.channel)));
+        batch.push(...result.rows.filter(v=>!focusSearch || plan.signal.test(v.title+' '+v.channel)));
         if (!token && result.next && (!plan || index<queries.length)) {
           queue.push({query,token:result.next});
         }
@@ -547,7 +562,7 @@ async function collect(queries:string[], key:string, category:string, now:number
     minAge = maxAge;
   }
   if (!searched && !picks.length) throw Error('No successful video lookup');
-  if (plan && picks.length<10) {
+  if (plan && (picks.length<10 || (searchFailed && !uploadsComplete))) {
     const entry=cache.get(cacheKey);
     if (entry) entry.until=Date.now()+5*60000;
   }
