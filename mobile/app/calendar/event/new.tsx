@@ -2,7 +2,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { randomUUID } from 'expo-crypto';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoTaskBackdrop, StickyFooter, TaskSymbol, Text } from '../../../src/components';
 import { MonthCalendar } from '../../../src/components/MonthCalendar';
@@ -13,34 +13,18 @@ import { useCreateCalendarEvent } from '../../../src/query/useCalendar';
 import { type ScheduleConflict } from '../../../src/query/useTasks';
 import { useSession } from '../../../src/store/session';
 import {
-  ANDROID_LABEL_GAP,
-  ANDROID_LABEL_ICON,
   androidChip,
   androidChipScroll,
   androidField,
-  androidLabel,
-  androidLabelRow,
   inputText,
   isAndroid,
   textStyles,
   useTheme,
 } from '../../../src/theme';
 
-/**
- * Port of `CalendarEventEditor` (ios/App/CalendarView.swift), built from `body` at `:518-588`.
- * Child view files followed: `NexdoTaskBackdrop` and `TaskEditorLabel` (`RootView.swift:2231`,
- * `:2207`), both ported in Phase 3.
- *
- * FIELD SET, which is smaller than the brief describes: title, start, end, repeat (with a weekday
- * grid and an until date), location and notes. There is **no all-day toggle, no attendees and no
- * calendar/account selection** in Swift.
- *
- * CREATE ONLY. Both call sites construct `CalendarEventEditor()` with no arguments
- * (`CalendarView.swift:162`, `RootView.swift:14`), it holds no event, and there is no update or
- * delete path anywhere in the app. So there is no edit route and no delete confirmation to port.
- */
 export default function NewCalendarEvent() {
   const theme = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   // `TaskCreationStyle` (RootView.swift:2190-2204). Its accent and input fill are NOT the app tint
   // and the grouped background: the accent is its own pair of literals, and the input fill is
   // `.tertiarySystemGroupedBackground`, which is #2C2C2E in dark mode where `groupedBackground` is
@@ -62,10 +46,10 @@ export default function NewCalendarEvent() {
   const [weekdays, setWeekdays] = useState<number[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ScheduleConflict | null>(null);
-  const [picking, setPicking] = useState<'start' | 'end' | 'until' | null>(null);
+  const [picking, setPicking] = useState<'date' | 'start' | 'end' | 'until' | null>(null);
   const [repeatOpen, setRepeatOpen] = useState(false);
   // Which input has focus, for the Android field's accent border (docs/android-polish.md §3).
-  const [focused, setFocused] = useState<'title' | 'location' | 'notes' | null>(null);
+  const [focused, setFocused] = useState<'location' | 'notes' | null>(null);
   /** Android: every field here sits on the card, so it takes the raised field surface. */
   const field = (name: typeof focused) => androidField(theme, name !== null && focused === name, { raised: true });
   const capsule = androidField(theme, false, { raised: true, padded: false });
@@ -97,11 +81,12 @@ export default function NewCalendarEvent() {
 
   /**
    * `.onChange(of: start)` (CalendarView.swift:587): moving the start drags the end with it, keeping
-   * at least five minutes between them, and clamps `repeatUntil` into the allowed year.
+   * the selected duration, and clamps `repeatUntil` into the allowed year.
    */
   const moveStart = (next: number) => {
-    setEnd((currentEnd) => next + Math.max(300_000, currentEnd - start));
+    setEnd((currentEnd) => next + (currentEnd > start ? currentEnd - start : 1_800_000));
     setRepeatUntil((current) => Math.max(next, Math.min(current, next + 365 * 86_400_000)));
+    setFailure(null);
     setStart(next);
   };
 
@@ -136,66 +121,95 @@ export default function NewCalendarEvent() {
     );
   };
 
-  const dateTimeLabel = (at: number) =>
-    `${new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(at))} ${serverTime(new Date(at).toISOString(), zone)}`;
+  const dark = theme.scheme === 'dark';
+  const surface = { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator };
+  const compact = width < 370 || fontScale > 1.1;
+  const day = (at: number, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('en-US', { timeZone: zone, ...options }).format(at);
+  const dateLabel = (at: number) => day(at, { month: 'short', day: 'numeric', year: 'numeric' });
+  const clock = (at: number) => serverTime(new Date(at).toISOString(), zone);
+  const length = Math.round((end - start) / 60000);
+  const overnight = calendarKey(start, zone) !== calendarKey(end, zone);
+
+  const timeButton = (key: 'start' | 'end', at: number) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={key === 'start' ? 'Starts' : 'Ends'}
+      accessibilityValue={{ text: dateLabel(at) + ' ' + clock(at) }}
+      onPress={() => setPicking(key)} style={styles.clock} testID={'event-' + key}>
+      <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>{key === 'start' ? 'Starts' : 'Ends'}</Text>
+      <Text style={[styles.time, { color: theme.colors.ink }]} testID={'event-' + key + '-value'}>{clock(at)}</Text>
+      {key === 'end' && overnight ? <Text style={[styles.caption, { color: accent }]}>{dateLabel(end)}</Text> : null}
+    </Pressable>
+  );
 
   return (
-    // The keyboard OVERLAYS the window on this build rather than resizing it — measured on the
-    // device: with the keyboard up, the notes field and the pinned footer both stayed at their
-    // full-height positions while the keyboard covered everything below its top edge. So `padding`
-    // is needed on Android too, not just iOS; without it the footer and any field below the fold sit
-    // behind the keyboard with no way to reach them.
     <KeyboardAvoidingView behavior="padding" style={styles.fill}>
       <NexdoTaskBackdrop />
       <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={styles.scroll}>
-        <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator }]}>
-          <LabeledField title="APPOINTMENT / EVENT" icon="calendar" accent={accent}>
-            <TextInput
-              accessibilityLabel="Event title"
-              placeholder="What’s on your calendar?"
-              placeholderTextColor={theme.colors.placeholder}
-              value={title}
-              onChangeText={setTitle}
-              onFocus={() => setFocused('title')}
-              onBlur={() => setFocused(null)}
-              multiline
-              style={[styles.input, styles.titleInput, { color: theme.colors.ink, backgroundColor: inputFill }, field('title')]}
-              testID="event-title"
-            />
-          </LabeledField>
-          <Text style={[styles.caption, { color: theme.colors.secondary }]}>Create a calendar event or appointment.</Text>
+        <LinearGradient colors={dark ? ['#232439', '#312952', '#253558'] : ['#F0F1FF', '#E6E2FF', '#DCE6FF']}
+          start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+          <View pointerEvents="none" style={styles.wave} />
+          <View pointerEvents="none" style={[styles.wave, styles.violet]} />
+          <TextInput accessibilityLabel="Event title" placeholder="Event title" placeholderTextColor={theme.colors.secondary}
+            value={title} onChangeText={setTitle} multiline maxLength={200}
+            style={[styles.titleInput, { color: theme.colors.ink }]} testID="event-title" />
+          <Pressable accessibilityRole="button" accessibilityLabel="Event date" accessibilityValue={{ text: dateLabel(start) }}
+            onPress={() => setPicking('date')} style={styles.dayRow} testID="event-date">
+            <View style={[styles.tile, { backgroundColor: theme.colors.surface }]} importantForAccessibility="no-hide-descendants">
+              <LinearGradient colors={SELECTED_GRADIENT}>
+                <Text style={styles.month}>{day(start, { month: 'short' }).toUpperCase()}</Text>
+              </LinearGradient>
+              <Text style={[styles.day, { color: theme.colors.ink }]}>{day(start, { day: 'numeric' })}</Text>
+            </View>
+            <View style={styles.grow}>
+              <Text style={[styles.heading, { color: theme.colors.ink }]}>
+                {day(start, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}
+              </Text>
+              <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>{zoneName(start, zone)}</Text>
+            </View>
+            <TaskSymbol name="chevron.right" color={accent} size={17} />
+          </Pressable>
+        </LinearGradient>
 
+        <View style={[styles.card, surface, styles.schedule]}>
+          <View style={[styles.clockRow, fontScale > 1.3 && styles.stacked]}>
+            {timeButton('start', start)}
+            {fontScale <= 1.3 ? <TaskSymbol name="arrow.right" size={22} color={accent} /> : null}
+            {timeButton('end', end)}
+          </View>
           <Divider />
-          <LabeledField title="SCHEDULE" icon="clock" accent={accent}>
-            <FieldRow label="Starts" value={dateTimeLabel(start)} fill={inputFill} capsule={capsule} onPress={() => setPicking('start')} testID="event-start" />
-          </LabeledField>
-          <FieldRow label="Ends" value={dateTimeLabel(end)} fill={inputFill} capsule={capsule} onPress={() => setPicking('end')} testID="event-end" />
-          {/* Says why Create Event is disabled when the end isn't after the start (QA M-01). */}
-          {end <= start ? (
+          <View style={styles.presets}>
+            {[15, 30, 60, 0].map((minutes) => {
+              const selected = minutes ? length === minutes : ![15, 30, 60].includes(length);
+              const label = minutes === 0 ? 'Custom' : minutes === 60 ? '1 hr' : minutes + ' min';
+              return (
+                <Pressable key={minutes} testID={'event-duration-' + minutes} accessibilityRole="button"
+                  accessibilityState={{ selected }} accessibilityLabel={label}
+                  onPress={() => {
+                    if (!minutes) setPicking('end');
+                    else { setEnd(start + minutes * 60000); setFailure(null); }
+                  }}
+                  style={[styles.preset, compact && styles.widePreset, { backgroundColor: selected ? '#5036D8' : dark ? '#393451' : '#EFECFF' }]}>
+                  <Text style={[styles.presetText, { color: selected ? '#FFFFFF' : theme.colors.ink }]}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {end <= start || end - start > 7 * 86_400_000 ? (
             <Text accessibilityLiveRegion="polite" style={[styles.caption, { color: theme.colors.danger }]} testID="event-end-error">
-              The end time must be after the start time.
+              {end <= start ? 'The end time must be after the start time.' : 'Events can last up to 7 days.'}
             </Text>
           ) : null}
-          <Text style={[styles.caption, { color: theme.colors.secondary }]}>{zone}</Text>
+        </View>
 
-          <Divider />
-          <LabeledField title="REPEAT" icon="repeat" accent={accent}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Repeat"
-              accessibilityValue={{ text: REPEAT_LABELS[repeatFrequency] }}
-              onPress={() => setRepeatOpen((open) => !open)}
-              // Android: a dropdown field like every other one (docs/android-polish.md §4).
-              style={[styles.menuPicker, field(null), isAndroid() && styles.androidMenuPicker]}
-              testID="event-repeat"
-            >
-              {/* `.pickerStyle(.menu)` (CalendarView.swift:541): the current value in the accent
-                  colour with an up/down chevron, on the card — not a filled field. On Android it
-                  is a filled field, with the value and chevron unchanged. */}
-              <Text style={[theme.typography.body, { color: accent }]}>{REPEAT_LABELS[repeatFrequency]}</Text>
-              <TaskSymbol name="chevron.down" size={13} color={accent} />
-            </Pressable>
-          </LabeledField>
+        <View style={[styles.card, surface]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Repeat" accessibilityState={{ expanded: repeatOpen }}
+            accessibilityValue={{ text: REPEAT_LABELS[repeatFrequency] }} onPress={() => setRepeatOpen(!repeatOpen)}
+            style={styles.option} testID="event-repeat">
+            <TaskSymbol name="repeat" color={accent} size={22} />
+            <Text style={[styles.optionLabel, { color: theme.colors.ink }]}>Repeat</Text>
+            <Text style={[styles.subheadline, { flexShrink: 1, color: theme.colors.secondary }]}>{REPEAT_LABELS[repeatFrequency]}</Text>
+            <TaskSymbol name="chevron.right" color={accent} size={15} />
+          </Pressable>
           {repeatOpen ? (
             <View style={[styles.menu, { backgroundColor: inputFill }, capsule]} testID="event-repeat-menu">
               {Object.entries(REPEAT_LABELS).map(([value, name]) => (
@@ -267,104 +281,61 @@ export default function NewCalendarEvent() {
           ) : null}
 
           <Divider />
-          <LabeledField title="LOCATION" icon="mappin.and.ellipse" accent={accent}>
-            <TextInput
-              accessibilityLabel="Location"
-              placeholder="Add a location (optional)"
-              placeholderTextColor={theme.colors.placeholder}
-              value={location}
-              onChangeText={setLocation}
-              multiline
-              maxLength={200}
-              onFocus={() => setFocused('location')}
-              onBlur={() => setFocused(null)}
-              style={[styles.input, styles.bodyInput, { color: theme.colors.ink, backgroundColor: inputFill }, field('location')]}
-              testID="event-location"
-            />
-          </LabeledField>
-
+          <ExtraField name="location" value={location} onChange={setLocation} accent={accent}
+            fill={inputFill} onFocus={setFocused} fieldStyle={field('location')} />
           <Divider />
-          <LabeledField title="NOTES" icon="text.alignleft" accent={accent}>
-            <TextInput
-              accessibilityLabel="Notes"
-              placeholder="Add details (optional)"
-              placeholderTextColor={theme.colors.placeholder}
-              value={notes}
-              onChangeText={setNotes}
-              onFocus={() => setFocused('notes')}
-              onBlur={() => setFocused(null)}
-              multiline
-              style={[styles.input, styles.bodyInput, styles.notesInput, { color: theme.colors.ink, backgroundColor: inputFill }, field('notes')]}
-              testID="event-notes"
-            />
-          </LabeledField>
-
-          {failure !== null ? (
-            <Text style={[styles.subheadline, { color: theme.colors.danger }]} testID="event-failure">
-              {failure}
-            </Text>
-          ) : null}
+          <ExtraField name="notes" value={notes} onChange={setNotes} accent={accent}
+            fill={inputFill} onFocus={setFocused} fieldStyle={field('notes')} />
         </View>
       </KeyboardAwareScrollView>
-
-      {/* `.safeAreaInset(edge: .bottom)` (CalendarView.swift:578-586) */}
       <StickyFooter background={theme.colors.surface}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={saving ? 'Creating…' : 'Create Event'}
-          accessibilityState={{ disabled: !canSave }}
-          disabled={!canSave}
-          onPress={save}
-          testID="event-create"
-        >
-          {canSave ? (
-            <LinearGradient colors={SELECTED_GRADIENT} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.saveButton}>
-              {saving ? <ActivityIndicator color="#FFFFFF" /> : null}
-              <Text style={[styles.saveLabel, { color: '#FFFFFF' }]}>{saving ? 'Creating…' : 'Create Event'}</Text>
-              <TaskSymbol name="arrow.right" size={17} color="#FFFFFF" />
-            </LinearGradient>
-          ) : (
-            <View style={[styles.saveButton, { backgroundColor: inputFill }]}>
-              {/* `.foregroundStyle(canSave ? .white : Color.secondary)` on the whole HStack, which
-                  still holds the arrow when disabled (CalendarView.swift:579-582). */}
-              <Text style={[styles.saveLabel, { color: theme.colors.secondaryLabel }]}>Create Event</Text>
-              <TaskSymbol name="arrow.right" size={17} color={theme.colors.secondaryLabel} />
-            </View>
-          )}
+        {failure !== null ? (
+          <Text accessibilityLiveRegion="polite" style={[styles.subheadline, { color: theme.colors.danger }]} testID="event-failure">
+            {failure}
+          </Text>
+        ) : null}
+        <Pressable accessibilityRole="button" accessibilityLabel={saving ? 'Creating…' : 'Create Event'}
+          accessibilityState={{ disabled: !canSave }} disabled={!canSave} onPress={save} testID="event-create">
+          <LinearGradient colors={canSave || saving ? SELECTED_GRADIENT : [inputFill, inputFill]}
+            start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.saveButton}>
+            {saving ? <ActivityIndicator color="#FFFFFF" /> : <TaskSymbol name="plus" size={21} color={canSave ? '#FFFFFF' : theme.colors.secondaryLabel} />}
+            <Text style={[styles.saveLabel, { color: canSave || saving ? '#FFFFFF' : theme.colors.secondaryLabel }]}>
+              {saving ? 'Creating…' : 'Create Event'}
+            </Text>
+          </LinearGradient>
         </Pressable>
       </StickyFooter>
 
-      {/* The three `DatePicker`s, as sheets. See Visual gaps: Swift uses inline system pickers. */}
       <Modal visible={picking !== null} animationType="slide" transparent onRequestClose={() => setPicking(null)}>
         <View style={styles.sheetBackdrop}>
           <View style={[styles.sheet, { backgroundColor: theme.colors.surface }]}>
             <View style={styles.sheetBar}>
               <Text accessibilityRole="header" style={[styles.heading, { color: theme.colors.ink }]}>
-                {picking === 'start' ? 'Starts' : picking === 'end' ? 'Ends' : 'Repeat until'}
+                {picking === 'date' ? 'Event date' : picking === 'start' ? 'Starts' : picking === 'end' ? 'Ends' : 'Repeat until'}
               </Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => setPicking(null)} style={styles.sheetDone} testID="event-picker-done">
                 <Text style={[theme.typography.body, { color: theme.colors.link }]}>Done</Text>
               </Pressable>
             </View>
             {picking !== null ? (
-              <>
+              <ScrollView keyboardShouldPersistTaps="handled">
                 <MonthCalendar
-                  selected={picking === 'start' ? start : picking === 'end' ? end : repeatUntil}
+                  selected={picking === 'date' || picking === 'start' ? start : picking === 'end' ? end : repeatUntil}
                   onSelect={(next) => {
-                    if (picking === 'start') moveStart(next);
+                    if (picking === 'date' || picking === 'start') moveStart(next);
                     else if (picking === 'end') setEnd(next);
                     else setRepeatUntil(next);
                   }}
                   timeZone={zone}
                 />
-                {picking !== 'until' ? (
+                {picking !== 'until' && picking !== 'date' ? (
                   <TimeRow
                     selected={picking === 'start' ? start : end}
                     timeZone={zone}
                     onSelect={(next) => (picking === 'start' ? moveStart(next) : setEnd(next))}
                   />
                 ) : null}
-              </>
+              </ScrollView>
             ) : null}
           </View>
         </View>
@@ -377,11 +348,25 @@ export default function NewCalendarEvent() {
 function TimeRow({ selected, timeZone, onSelect }: { selected: number; timeZone: string; onSelect: (next: number) => void }) {
   const theme = useTheme();
   const midnight = startOfDay(selected, timeZone);
-  const currentSlot = Math.floor((selected - midnight) / 1_800_000);
+  const currentSlot = (Math.floor(selected / 60000) * 60000 - midnight) / 1_800_000;
+  const dayKey = calendarKey(selected, timeZone);
+  const slots = Array.from({ length: 50 }, (_, index) => midnight + index * 1_800_000);
+  while (slots.length && calendarKey(slots[slots.length - 1]!, timeZone) !== dayKey) slots.pop();
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timeRow}>
-      {Array.from({ length: 48 }, (_, slot) => {
-        const at = midnight + slot * 1_800_000;
+    <View>
+      <View style={styles.adjustment}>
+        <Pressable style={styles.step} accessibilityRole="button" accessibilityLabel="One minute earlier" testID="event-minute-minus"
+          onPress={() => onSelect(selected - 60000)}>
+          <Text style={[styles.heading, { color: theme.colors.link }]}>−1 min</Text>
+        </Pressable>
+        <Text style={[styles.heading, { color: theme.colors.ink }]}>{serverTime(new Date(selected).toISOString(), timeZone)}</Text>
+        <Pressable style={styles.step} accessibilityRole="button" accessibilityLabel="One minute later" testID="event-minute-plus"
+          onPress={() => onSelect(selected + 60000)}>
+          <Text style={[styles.heading, { color: theme.colors.link }]}>+1 min</Text>
+        </Pressable>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timeRow}>
+      {slots.map((at, slot) => {
         const isSelected = slot === currentSlot;
         return (
           <Pressable
@@ -399,42 +384,49 @@ function TimeRow({ selected, timeZone, onSelect }: { selected: number; timeZone:
           </Pressable>
         );
       })}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
-type EditorIcon = 'calendar' | 'clock' | 'repeat' | 'mappin.and.ellipse' | 'text.alignleft';
+function zoneName(at: number, timeZone: string) {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longGeneric' })
+      .formatToParts(at).find((part) => part.type === 'timeZoneName')?.value ?? timeZone;
+  } catch {
+    return timeZone.replace(/_/g, ' ');
+  }
+}
 
-/**
- * `TaskEditorLabel` (RootView.swift:2207-2217). Android draws the one shared field label instead
- * (`androidLabel`, docs/android-polish.md §4), in place of the editor accent.
- */
-function EditorLabel({ title, icon, accent }: { title: string; icon: EditorIcon; accent: string }) {
+function ExtraField({ name, value, onChange, accent, fill, fieldStyle, onFocus }: {
+  name: 'location' | 'notes'; value: string; onChange: (value: string) => void;
+  accent: string; fill: string; fieldStyle: StyleProp<ViewStyle>; onFocus: (name: 'location' | 'notes' | null) => void;
+}) {
   const theme = useTheme();
-  const android = isAndroid();
+  const [open, setOpen] = useState(false);
+  const notes = name === 'notes';
+  const label = notes ? 'Notes' : 'Location';
   return (
-    <View style={[styles.editorLabel, android && androidLabelRow]}>
-      <TaskSymbol name={icon} size={android ? ANDROID_LABEL_ICON : 13} color={android ? theme.colors.fieldLabel : accent} />
-      <Text style={[styles.editorLabelText, { color: accent }, androidLabel(theme)]}>{title}</Text>
+    <View>
+      <Pressable style={styles.option} accessibilityRole="button" accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)} testID={'event-toggle-' + name}>
+        <TaskSymbol name={notes ? 'text.alignleft' : 'mappin.and.ellipse'} size={22} color={accent} />
+        <Text style={[styles.optionLabel, { color: theme.colors.ink }]}>{value || open ? label : 'Add ' + name}</Text>
+        <TaskSymbol name={open ? 'chevron.up' : value ? 'chevron.down' : 'plus'} size={19} color={accent} />
+      </Pressable>
+      {open ? (
+        <TextInput autoFocus accessibilityLabel={label} placeholder={'Add ' + name} placeholderTextColor={theme.colors.placeholder}
+          value={value} onChangeText={onChange} multiline maxLength={notes ? 4000 : 200}
+          onFocus={() => onFocus(name)} onBlur={() => onFocus(null)}
+          style={[styles.input, styles.bodyInput, notes && styles.notesInput, { color: theme.colors.ink, backgroundColor: fill }, fieldStyle]}
+          testID={'event-' + name} />
+      ) : value ? <Text numberOfLines={1} style={[styles.preview, { color: theme.colors.secondary }]}>{value}</Text> : null}
     </View>
   );
 }
 
-/**
- * A label and the field under it. On iOS the pair sits the card's 20 apart, exactly as when they
- * were siblings; on Android the label is 8 above its field.
- */
-function LabeledField({ title, icon, accent, children }: { title: string; icon: EditorIcon; accent: string; children: React.ReactNode }) {
-  return (
-    <View style={isAndroid() ? styles.androidField : styles.labeledField}>
-      <EditorLabel title={title} icon={icon} accent={accent} />
-      {children}
-    </View>
-  );
-}
-
-/** Android: the card's 20 is cancelled so the chips scroll to its edges. */
-const CHIP_SCROLL = androidChipScroll(20);
+/** Android: the card's 16 is cancelled so the chips scroll to its edges. */
+const CHIP_SCROLL = androidChipScroll(16);
 
 /** The weekday grid (CalendarView.swift:543): a wrapping grid on iOS, a horizontal chip row on Android. */
 function WeekdayRow({ children }: { children: React.ReactNode }) {
@@ -499,18 +491,18 @@ function FieldRow({
 
 /** The `Picker` options (CalendarView.swift:535-541). */
 const REPEAT_LABELS: Record<string, string> = {
-  none: 'Does not repeat',
+  none: 'Never',
   daily: 'Daily',
   weekly: 'Weekly',
   monthly: 'Monthly',
-  weekdays: 'Particular days of the week',
+  weekdays: 'Selected days',
 };
 
 /** Indexed by the Swift weekday number, 0 = Sunday (CalendarView.swift:546). */
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** `TaskCreationStyle.selectedGradient` (RootView.swift:2199-2203). */
-const SELECTED_GRADIENT = ['#91198A', '#5930BF', '#144DAD'] as const;
+const SELECTED_GRADIENT = ['#7C38DF', '#5036D8', '#2464DF'] as const;
 
 /** `TaskCreationStyle.accent` (RootView.swift:2194-2198), rounded from its sRGB components. */
 const EDITOR_ACCENT_LIGHT = '#3D29C7'; // UIColor(red: 0.24, green: 0.16, blue: 0.78)
@@ -522,18 +514,31 @@ const EDITOR_INPUT_DARK = '#2C2C2E';
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  scroll: { padding: 20 },
-  card: { gap: 20, padding: 20, borderRadius: 26, borderWidth: StyleSheet.hairlineWidth },
-  editorLabel: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  // The card's own gap: a label and its field are 20 apart on iOS, as siblings were.
-  labeledField: { gap: 20 },
-  androidField: { gap: ANDROID_LABEL_GAP },
-  editorLabelText: { fontSize: 12, lineHeight: 16, fontWeight: '600', letterSpacing: 0.8 },
-  // `.padding(15).background(TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 15))` —
-  // the fill carries the field; Swift draws no stroke on it (CalendarView.swift:524-525).
-  input: { padding: 15, borderRadius: 15 },
-  // `.font(.title3.weight(.semibold))`; `inputText` drops the line box, which a TextInput clips.
-  titleInput: { ...inputText(textStyles.title3), fontWeight: '600', minHeight: 56 },
+  scroll: { padding: 16, gap: 15 },
+  card: { paddingHorizontal: 16, borderRadius: 24, borderWidth: StyleSheet.hairlineWidth },
+  hero: { paddingHorizontal: 20, paddingTop: 19, paddingBottom: 26, borderRadius: 24, overflow: 'hidden', gap: 16 },
+  wave: { position: 'absolute', width: 340, height: 84, right: -48, bottom: -43, borderRadius: 170, backgroundColor: 'rgba(65,117,255,0.14)', transform: [{ rotate: '-14deg' }] },
+  violet: { width: 250, height: 95, right: -90, bottom: -45, backgroundColor: 'rgba(144,62,230,0.16)', transform: [{ rotate: '-36deg' }] },
+  titleInput: { fontSize: 28, fontWeight: '700', letterSpacing: -0.7, minHeight: 44, padding: 0 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', gap: 13 },
+  tile: { minWidth: 58, borderRadius: 13, overflow: 'hidden' },
+  month: { color: '#FFFFFF', fontWeight: '700', fontSize: 13, letterSpacing: 1, textAlign: 'center', padding: 4 },
+  day: { fontWeight: '700', fontSize: 22, textAlign: 'center', paddingVertical: 4 },
+  schedule: { paddingVertical: 16, gap: 14 },
+  clockRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stacked: { flexDirection: 'column', alignItems: 'stretch' },
+  clock: { flexGrow: 1, flexShrink: 1, minHeight: 50, gap: 4 },
+  time: { fontSize: 22, fontWeight: '700' },
+  presets: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  preset: { flexGrow: 1, flexBasis: '20%', minHeight: 44, justifyContent: 'center', borderRadius: 12 },
+  widePreset: { flexBasis: '45%' },
+  presetText: { fontSize: 14, fontWeight: '600', textAlign: 'center', paddingVertical: 6 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58 },
+  optionLabel: { flex: 1, fontWeight: '500', fontSize: 17 },
+  preview: { marginLeft: 34, marginBottom: 12 },
+  input: { padding: 15, marginBottom: 14, borderRadius: 15 },
+  adjustment: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-evenly', gap: 6 },
+  step: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   bodyInput: inputText(textStyles.body),
   // `.lineLimit(3...6)` on a `.body` field: three 25pt lines plus the 15pt padding either side.
   notesInput: { minHeight: 105, maxHeight: 180, textAlignVertical: 'top' },
@@ -546,14 +551,10 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   menu: { borderRadius: 15, overflow: 'hidden' },
   menuRow: { flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 15 },
-  menuPicker: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  // The field's 14 of vertical padding would make a 72pt row; the chips' height suits a picker.
-  androidMenuPicker: { paddingVertical: 10, justifyContent: 'space-between' },
   weekdays: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   weekday: { flexGrow: 1, flexBasis: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   androidWeekday: { ...androidChip, flexGrow: 0, flexBasis: 'auto' },
   weekdayLabel: { fontSize: 15, lineHeight: 21, fontWeight: '600' },
-  footer: { paddingHorizontal: 20, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
   // A bare `HStack` spaces by 8 (CalendarView.swift:579).
   saveButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 52, borderRadius: 17 },
   saveLabel: { fontSize: 17, lineHeight: 22, fontWeight: '600' },

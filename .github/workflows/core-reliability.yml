@@ -27,6 +27,9 @@ on:
       - 'src/app/api/reminder-calls/**'
       - 'mobile/src/lib/nativePush*.ts'
       - 'mobile/app/_layout.tsx'
+      - 'mobile/app/calendar/event/new.tsx'
+      - 'mobile/app/calendar/_layout.tsx'
+      - 'mobile/src/__tests__/calendar.test.tsx'
       - 'mobile/src/features/calendar/EventDetailsScreen.tsx'
       - 'mobile/src/features/calendar/eventDetails.ts'
       - 'mobile/src/features/calendar/__tests__/eventDetails*.ts*'
@@ -96,3 +99,5 @@ jobs:
       - run: npm run typecheck
       - run: npm test -- --runInBand src/lib/nativePush.test.ts src/actions/notifications.test.ts src/lib/notificationPermission.test.ts
       - run: npm test -- --runInBand src/features/calendar/__tests__/eventDetailsScreen.test.tsx src/features/calendar/__tests__/eventDetails.test.ts src/query/useCalendarEvent.test.tsx
+      - name: Manual event Day Card and Android form regressions
+        run: npm test -- --runInBand src/__tests__/calendar.test.tsx src/__tests__/android-forms.test.tsx src/__tests__/android-labels.test.tsx -t 'Calendar event editor|New Event|Calendar write-back note'

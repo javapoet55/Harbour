@@ -2,6 +2,24 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func manualEventPreservesLengthWhenMovingAndChangingDays() throws {
+    let late = try #require(ServerDate.parse("2026-12-26T07:45:00Z"))
+    var event = ManualEventSchedule(start: late)
+    #expect(event.minutes == 30)
+    #expect(event.end == ServerDate.parse("2026-12-26T08:15:00Z"))
+    for minutes in [15, 60, 45, 30] {
+        event.selectDuration(minutes)
+        event.moveStart(to: late.addingTimeInterval(3600))
+        #expect(event.end.timeIntervalSince(event.start) == Double(minutes * 60))
+    }
+    event.end = event.start
+    #expect(!event.isValid)
+    event.selectDuration(7 * 1440)
+    #expect(event.isValid)
+    event.selectDuration(7 * 1440 + 1)
+    #expect(!event.isValid)
+}
+
 @Test func eventDayCardUsesLocalDayAndExclusiveAllDayEnd() throws {
     let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
     let start = "2026-12-25T08:00:00Z"

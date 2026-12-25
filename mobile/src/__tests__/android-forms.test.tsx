@@ -108,9 +108,12 @@ describe('New Task on iOS', () => {
 describe('New Event on Android', () => {
   beforeEach(() => onPlatform('android'));
 
-  it('draws title, location and notes as raised fields, accent on focus', async () => {
+  it('keeps the Day Card title unboxed and expanded fields raised with focus feedback', async () => {
     await wrap(<NewCalendarEvent />);
-    for (const id of ['event-title', 'event-location', 'event-notes']) {
+    expect(flat('event-title').fontSize).toBe(28);
+    await fireEvent.press(screen.getByTestId('event-toggle-location'));
+    await fireEvent.press(screen.getByTestId('event-toggle-notes'));
+    for (const id of ['event-location', 'event-notes']) {
       expect(flat(id)).toMatchObject({ ...raisedField, paddingVertical: 14, paddingHorizontal: 16 });
     }
     await fireEvent(screen.getByTestId('event-location'), 'focus');
@@ -118,10 +121,10 @@ describe('New Event on Android', () => {
     expect(flat('event-notes')).toMatchObject({ borderColor: dark.fieldBorder });
   });
 
-  it('gives the date capsules, the repeat list and the weekday chips the raised surface', async () => {
+  it('uses prominent times and keeps the repeat picker and weekday chips raised', async () => {
     await wrap(<NewCalendarEvent />);
-    expect(flat('event-start-value')).toMatchObject({ ...raisedField, paddingHorizontal: 12, paddingVertical: 7 });
-    expect(flat('event-end-value')).toMatchObject(raisedField);
+    expect(flat('event-start-value')).toMatchObject({ fontSize: 22, fontWeight: '700' });
+    expect(flat('event-end-value')).toMatchObject({ fontSize: 22, fontWeight: '700' });
 
     await fireEvent.press(screen.getByTestId('event-repeat'));
     expect(flat('event-repeat-menu')).toMatchObject(raisedField);
@@ -138,9 +141,9 @@ describe('New Event on Android', () => {
 describe('New Event on iOS', () => {
   beforeEach(() => onPlatform('ios'));
 
-  it('keeps the Swift fill with no stroke', async () => {
+  it('keeps the Day Card title and times unboxed', async () => {
     await wrap(<NewCalendarEvent />);
-    expect(flat('event-title')).toMatchObject({ backgroundColor: '#2C2C2E', borderRadius: 15, padding: 15 });
+    expect(flat('event-title')).toMatchObject({ fontSize: 28, padding: 0 });
     expect(flat('event-title').borderWidth).toBeUndefined();
     expect(flat('event-start-value').borderWidth).toBeUndefined();
   });
