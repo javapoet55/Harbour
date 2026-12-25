@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { randomUUID } from 'expo-crypto';
 import { AppState, Platform } from 'react-native';
 
 import { AddTaskByVoiceView } from '../components/AddTaskByVoiceView';
@@ -52,6 +53,7 @@ function show() {
 const originalState = AppState.currentState;
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(randomUUID).mockReturnValue('test-nonce');
   mockPlay.mockImplementation((_chunks, handlers) => handlers.onFinished());
   jest.replaceProperty(Platform, 'OS', 'android' as typeof Platform.OS);
   Object.assign(AppState, { currentState: 'active' });
@@ -209,4 +211,38 @@ it('rejects task responses, missing dates, reversed ranges and past appointments
   expect(() => calendarPlan({ ...review, startAt: null })).toThrow();
   expect(() => calendarPlan({ ...review, startAt: event.endAt })).toThrow();
   expect(() => calendarPlan(review, Date.parse(event.startAt))).toThrow();
+});
+
+it.each(['5:30 PM', 'the first one'])('speaks a duplicate and reviews the revised time for %s', async answer => {
+  let sequence = 0;
+  jest.mocked(randomUUID).mockImplementation(() => `id-${++sequence}`);
+  mockListen.mockResolvedValueOnce('Dentist at ten AM').mockResolvedValueOnce(answer);
+  mockPost.mockResolvedValueOnce(review);
+  const revised = { ...event, startAt: '2099-01-13T01:30:00.000Z', endAt: '2099-01-13T02:00:00.000Z' };
+  mockRequest.mockResolvedValueOnce({ success: false, duplicate: true, alternatives: [revised.startAt] })
+    .mockResolvedValueOnce({ success: true, event: { ...revised, id: 'new' } });
+  await show();
+  await fireEvent.press(await screen.findByText('Create Event'));
+  await waitFor(() => expect(mockListen).toHaveBeenCalledTimes(2));
+  expect(mockPlay.mock.calls[0][0][0]).toMatch(/already.*5:30.*other time/);
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  await fireEvent.press(await screen.findByText('Create Event'));
+  await screen.findByText(/Event saved/);
+  const [original, replacement] = mockRequest.mock.calls.map(call => call[1].body);
+  expect(replacement.arguments).toEqual(revised);
+  expect(replacement.callId).not.toBe(original.callId);
+});
+
+it('never overrides a duplicate even with no available suggestions', async () => {
+  mockListen.mockResolvedValueOnce('Dentist at ten AM').mockResolvedValueOnce('Save anyway').mockResolvedValueOnce('10 AM');
+  mockPost.mockResolvedValueOnce(review);
+  mockRequest.mockResolvedValueOnce({ success: false, duplicate: true });
+  await show();
+  await fireEvent.press(await screen.findByText('Create Event'));
+  await screen.findByText('Say another time');
+  expect(mockPlay).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText('Save anyway')).toBeNull();
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Suite 4')).toBeTruthy();
 });

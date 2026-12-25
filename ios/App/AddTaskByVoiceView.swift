@@ -468,7 +468,11 @@ private struct VoiceConversationView: View {
             if let warning = spoken.conflict {
                 Text(warning).foregroundStyle(.orange)
                 if spoken.capturing || phase == .assistantSpeaking || phase == .connecting {
-                    Text("Say “Save anyway”, “Dictate again”, or “Cancel”.").font(.callout)
+                    if spoken.duplicateAppointment {
+                        Text("Say a different time with AM or PM, or say “Cancel”.").font(.callout)
+                    } else {
+                        Text("Say “Save anyway”, “Dictate again”, or “Cancel”.").font(.callout)
+                    }
                 }
             }
             ForEach(Array(spoken.alternatives.enumerated()), id: \.offset) { index, instant in
@@ -476,9 +480,15 @@ private struct VoiceConversationView: View {
                     Button(range) { spoken.chooseAlternative(index) }.voicePrimary()
                 }
             }
-            Button("Save anyway") {
-                spoken.confirmAppointment()
-            }.voicePrimary().accessibilityIdentifier("voice-calendar-confirm")
+            if spoken.duplicateAppointment {
+                if phase == .idle {
+                    Button("Say another time") { spoken.retryDuplicateTime() }.voicePrimary()
+                }
+            } else {
+                Button("Save anyway") {
+                    spoken.confirmAppointment()
+                }.voicePrimary().accessibilityIdentifier("voice-calendar-confirm")
+            }
             Button("Dictate again") { spoken.stop(); startupRequest = UUID() }
             Button("Cancel") { spoken.stop(); dismiss() }
         }.multilineTextAlignment(.center)
