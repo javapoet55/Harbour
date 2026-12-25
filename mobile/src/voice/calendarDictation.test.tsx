@@ -18,7 +18,10 @@ jest.mock('expo', () => ({
   requireOptionalNativeModule: (name: string) => name === 'NexdoVoice'
     ? { listen: () => mockListen(), stop: () => mockStop() } : null,
 }));
-jest.mock('expo-router', () => ({ useFocusEffect: require('react').useEffect, router: { back: jest.fn() } }));
+jest.mock('expo-router', () => ({
+  useFocusEffect: (focus: () => void) => require('react').useEffect(focus, [focus]),
+  router: { back: jest.fn() },
+}));
 jest.mock('../query/useProfile', () => ({ synchronizeDeviceTimeZone: jest.fn(async () => {}) }));
 jest.mock('./useVoiceSession', () => ({
   useVoiceSession: () => { throw Error('Android Calendar must not open a realtime session'); },
