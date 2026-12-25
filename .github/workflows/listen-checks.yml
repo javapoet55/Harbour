@@ -34,6 +34,8 @@ on:
       - 'mobile/src/components/AndroidTaskVoice.tsx'
       - 'mobile/src/components/AddTaskByVoiceView.tsx'
       - 'mobile/src/voice/task-greeting.ts'
+      - 'mobile/src/voice/calendar*.ts*'
+      - 'mobile/src/voice/useCalendarDictation.ts'
       - 'mobile/src/ListenStations*.tsx'
       - 'mobile/src/*listen-stations.ts'
       - 'src/lib/use-listen-stations.ts'
@@ -85,6 +87,7 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
+      - run: npm test -- --runInBand src/voice/calendarDictation.test.tsx src/voice/toolExecutor.test.ts
       - run: npm run typecheck
       - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx src/listen-parity.test.ts src/ListenParityScreens.test.tsx
       - name: Check native reader registration
