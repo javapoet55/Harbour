@@ -18,7 +18,9 @@ private final class MockState: @unchecked Sendable {
         let handle = lock.withLock { requests.append(request); return handler }
         return handle(request)
     }
-    func count(_ path: String) -> Int { lock.withLock { requests.filter { $0.url?.path == path }.count } }
+    func count(_ path: String, query: String? = nil) -> Int {
+        lock.withLock { requests.filter { $0.url?.path == path && (query == nil || $0.url?.query == query) }.count }
+    }
 }
 private final class MockProtocol: URLProtocol, @unchecked Sendable {
     static let state = MockState()
@@ -62,9 +64,10 @@ private final class SpeechFixture: TaskSpeechInput, @unchecked Sendable {
 
 @MainActor private final class SpeechExecutor: VoiceToolExecuting {
     let account: AppModel
-    init(_ account: AppModel) { self.account = account }
+    let calendarOnly: Bool
+    init(_ account: AppModel, calendarOnly: Bool = false) { self.account = account; self.calendarOnly = calendarOnly }
     func execute(name: String, arguments: Data, sessionID: UUID, callID: String) async throws -> Data {
-        try await account.executeVoiceTool(name: name, arguments: arguments, sessionID: sessionID, callID: callID)
+        try await account.executeVoiceTool(name: name, arguments: arguments, sessionID: sessionID, callID: callID, calendarOnly: calendarOnly)
     }
 }
 
@@ -225,7 +228,10 @@ struct TaskRefreshChecks {
         print("PASS: bulk conflicts and recovery from partial failure")
 
         try await checkAskMicrophone()
-        try await checkCalendarMicrophone()
+        try await checkCalendarMicrophone(overlap: false)
+        try await checkCalendarMicrophone(overlap: true)
+        try await checkCalendarMicrophone(overlap: true, approve: true)
+        for count in [0, 2] { try await checkCalendarMicrophone(overlap: false, expectedCopies: count) }
         try await checkAssistantSession()
         try await checkSpokenTask()
         for scenario in ["done", "pause", "duringSave", "silent", "micRetry", "keyboard", "cancel", "latePartial", "conflict", "noise", "switchInput", "keyboardDone", "emptyFinal", "finalOnly", "partialOnly", "fragmentPause", "repeatTask", "noWords", "continuedSpeech", "noMore", "doneForNow", "yesMore", "nextMore", "cancelFarewell", "failedFarewell", "clarifyNo", "secondTask"] {
@@ -233,7 +239,8 @@ struct TaskRefreshChecks {
         }
     }
 
-    @MainActor static func checkCalendarMicrophone() async throws {
+    @MainActor static func checkCalendarMicrophone(overlap: Bool, approve: Bool = false, expectedCopies: Int = 1) async throws {
+        let record = #"{"id":"evt","title":"Dentist","startAt":"2099-01-01T19:00:00.000Z","endAt":"2099-01-01T19:30:00.000Z"}"#
         let account = try model()
         account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: TimeZone.autoupdatingCurrent.identifier)
         account.aiConsent = true
@@ -258,29 +265,73 @@ struct TaskRefreshChecks {
                 return Reply(body: #"{"action":"review","title":"Dentist","startAt":"2099-01-01T11:00:00-08:00","endAt":"2099-01-01T11:30:00-08:00","location":"Suite 4"}"#)
             case "/api/realtime/tool":
                 let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(payload["scope"] as? String == "calendar", "Calendar save used the wrong scope")
                 expect(payload["name"] as? String == "create_calendar_event", "Calendar attempted to write a task")
                 let args = payload["arguments"] as! [String: Any]
-                expect(args["location"] as? String == "Suite 4" && args["allowScheduleConflict"] == nil, "Wrong event or implicit approval")
+                expect(args["location"] as? String == "Suite 4", "Wrong event")
+                if approve && MockProtocol.state.count("/api/realtime/tool") == 2 {
+                    expect(args["allowScheduleConflict"] as? Bool == true, "Lost spoken approval")
+                    return Reply(body: #"{"success":true,"event":\#(record)}"#)
+                }
+                expect(args["allowScheduleConflict"] == nil, "Implicit approval")
+                if !overlap { return Reply(body: #"{"success":true,"event":\#(record)}"#) }
                 return Reply(body: #"{"success":false,"requiresConfirmation":true,"warnings":["Overlap"]}"#)
+            case "/api/voice/task-reply": return Reply(body: "fixture", headers: ["Content-Type": "audio/wav"])
+            case "/api/tasks" where request.httpMethod == "GET": return Reply(status: 503)
+            case "/api/agenda":
+                let rows = [record, record.replacingOccurrences(of: "evt", with: "second")].prefix(expectedCopies).joined(separator: ",")
+                return Reply(body: #"{"timeZone":"America/Los_Angeles","range":{"days":["2099-01-01"]},"tasks":[],"events":[\#(rows)],"overdue":[]}"#)
+            case "/api/schedule-intelligence": return Reply(status: 503)
             default: preconditionFailure("Unexpected Calendar voice route: \(request.url!.path)")
             }
         }
-        await session.start(model: account, executor: SpeechExecutor(account), calendarOnly: true) {}
+        await session.start(model: account, executor: SpeechExecutor(account, calendarOnly: true), calendarOnly: true) {}
         try await wait { session.capturing }
+        expect(session.reply == "Hi QA! What event would you like to add?", "Missing Calendar greeting")
+        expect(MockProtocol.state.count("/api/voice/task-reply") == 1 && MockProtocol.state.count("/api/realtime/tool") == 0, "Greeting should play once without creating events")
         mic.emit(.words("Dentist", final: true))
         mic.emit(.words("Dentist", final: true))
+        if expectedCopies != 1 {
+            try await wait { session.error != nil }
+            expect(session.reply.isEmpty && MockProtocol.state.count("/api/voice/task-reply") == 1, "False save confirmation")
+            expect(MockProtocol.state.count("/api/realtime/tool") == 1, "Repeated an uncertain save")
+            await account.reset()
+            print("PASS: Calendar withheld confirmation for \(expectedCopies) matches")
+            return
+        }
+        if !overlap {
+            try await wait { session.reply.contains("Dentist") && session.capturing }
+            expect(session.appointment == nil && session.conflict == nil, "Unexpected manual review")
+            expect(MockProtocol.state.count("/api/realtime/tool") == 1, "Duplicate automatic save")
+            session.stop()
+            await account.reset()
+            print("PASS: Calendar automatic save and resume")
+            return
+        }
         try await wait { session.appointment != nil }
-        expect(!session.capturing && MockProtocol.state.count("/api/voice/task-plan") == 1, "Duplicate turn")
-        expect(MockProtocol.state.count("/api/realtime/tool") == 0, "Event saved before review")
-        session.confirmAppointment()
-        session.confirmAppointment()
+        expect(MockProtocol.state.count("/api/voice/task-plan") == 1, "Duplicate turn")
+        expect(MockProtocol.state.count("/api/realtime/tool") == 1, "Expected exactly one automatic save attempt")
         try await wait { session.conflict != nil }
         expect(session.conflict == "Overlap" && session.appointment?.location == "Suite 4", "Lost appointment on conflict")
+        if approve {
+            try await wait { session.capturing }
+            mic.emit(.words("Save anyway", final: true))
+            session.confirmAppointment()
+            try await wait { session.reply.contains("Dentist") && session.capturing }
+            expect(MockProtocol.state.count("/api/realtime/tool") == 2, "Duplicate conflict approval")
+            // The normal dashboard refresh also reads the agenda. Only count the event-day check.
+            let day = CalendarDates(timeZone: TimeZone.autoupdatingCurrent.identifier).key(ServerDate.parse("2099-01-01T19:00:00.000Z")!)
+            expect(MockProtocol.state.count("/api/agenda", query: "from=\(day)&days=1") == 1, "Expected a single save verification")
+            session.stop()
+            await account.reset()
+            print("PASS: Spoken approval and simultaneous button tap save just once")
+            return
+        }
         session.stop()
         session.confirmAppointment()
         expect(MockProtocol.state.count("/api/realtime/tool") == 1, "Duplicate save or automatic conflict override")
         await account.reset()
-        print("PASS: Calendar mic, screened draft, explicit save and conflict review")
+        print("PASS: Calendar mic, screened draft, automatic save and conflict review")
     }
 
     @MainActor static func checkAskMicrophone() async throws {

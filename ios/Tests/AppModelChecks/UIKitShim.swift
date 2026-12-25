@@ -1,6 +1,9 @@
 #if os(macOS)
 import Foundation
 
+// Enable spoken conflict prompts without reading the Mac’s volume preferences.
+enum AppVoice { static let volume = 1.0 }
+
 // macOS stand-ins for the UIKit types AppModel uses to present its schedule-warning alert,
 // so the real AppModel compiles in these command-line checks. Checks never show that alert.
 enum UISceneActivationState { case foregroundActive, background }
