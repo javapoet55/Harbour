@@ -53,10 +53,12 @@ final class Mic: TaskSpeechInput, @unchecked Sendable {
 }
 @MainActor final class TestCalendar: VoiceToolExecuting {
     var keys:[String] = []
+    var payloads = [[String:Any]]()
     func execute(name:String,arguments:Data,sessionID:UUID,callID:String) async throws -> Data {
         let a = try JSONSerialization.jsonObject(with:arguments) as! [String:Any]
         precondition(name == "create_calendar_event" && a["title"] as? String == "Shopping")
         keys.append(sessionID.uuidString + callID)
+        payloads.append(["consent":true,"scope":"calendar","sessionId":sessionID.uuidString,"callId":callID,"name":name,"arguments":a])
         if keys.count == 1 {
             precondition(a["allowScheduleConflict"] == nil)
             return Data(#"{"success":false,"requiresConfirmation":true,"warnings":["Busy"]}"#.utf8)
@@ -116,6 +118,9 @@ final class Mic: TaskSpeechInput, @unchecked Sendable {
                 precondition(app.changed == (saved ? 1 : 0) && calendar.keys.count == (saved ? 2 : 1))
                 precondition(closed == (action == "cancel") && app.plans == 1)
                 if action == "again" { precondition(!mic.short && mic.receive != nil && session.appointment == nil) }
+            }
+            if action == "save", let path = ProcessInfo.processInfo.environment["CALENDAR_FIXTURE"] {
+                try! JSONSerialization.data(withJSONObject:calendar.payloads).write(to: URL(fileURLWithPath:path))
             }
             session.stop()
             print("PASS: " + action)
