@@ -1,5 +1,6 @@
+import { isCustom, topicLabel, preferenceRequest } from './listen-custom-topics';
 import { useEffect, useState } from 'react';
-import { filterPicks, pickLabels, type DiscoveryFilter, topics, type DiscoveryData, type DiscoveryItem } from './listen-discovery';
+import { filterPicks, pickLabels, type DiscoveryFilter, topics, type DiscoveryData, type DiscoveryItem, type InterestSources } from './listen-discovery';
 export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object)=>Promise<unknown>){
   const [filter,setFilter]=useState<DiscoveryFilter>('For You');
   const [data,setData]=useState<DiscoveryData>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -13,14 +14,21 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
       .catch(()=>{if(active)setError('Could not load daily picks. Your podcast library is still available.');});
     return ()=>{active=false;};
   },[version,load]);
-  async function change(action:object,apply:(current:DiscoveryData)=>DiscoveryData,reloadFeeds=false){
+  async function change(action:object,apply:(current:DiscoveryData)=>DiscoveryData,reloadFeeds=false,refreshTopics:string[]=[]){
     if(busy)return;
     setBusy(true);setError('');
-    try { await post(action);setData(current=>current&&apply(current));edit(false);if(reloadFeeds)refresh(v=>v+1); }
+    try {
+      await post(action);setData(current=>current&&apply(current));edit(false);
+      if(refreshTopics.length){select(refreshTopics[0]);setFilter('For You');}
+      for(const id of refreshTopics){
+        await post({action:'refresh',category:id}).catch(()=>setError('Interests saved. Some articles are still updating; refresh later.'));
+      }
+      if(reloadFeeds)refresh(v=>v+1);
+    }
     catch(e){setError(e instanceof Error?e.message:'Please try again.');}
     finally{setBusy(false);}
   }
-  const followed=topics.filter(t=>data?.interests.includes(t.id));
+  const followed=[...topics.filter(t=>data?.interests.includes(t.id)), ...(data?.interests??[]).filter(isCustom).map(id=>({id,label:topicLabel(id)}))];
   const current=followed.find(t=>t.id===selected)??followed.find(t=>{
     const f=data?.feeds.find(row=>row.category===t.id);
     return (f?.views?.['For You']??f?.items)?.some(i=>data?.language==='Any language'||i.language===data?.language);
@@ -61,6 +69,12 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
   return {filter,setFilter,labels,empty,data,error,busy:busy||checking,editing,edit,select,followed,current,feed,items,language,setLanguage,interests,saved,
     reload,status,fallbackNote,edition,
     toggle:(id:string)=>setInterests(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]),
+    applySettings:(ids:string[],lang:string,sources:InterestSources[])=>{
+      const rule = (set:InterestSources[], id:string) => set.find(r=>r.id===id && (r.urls.length||r.keywords.length));
+      const changed=ids.filter(id=>isCustom(id)&&(!data?.interests.includes(id) ||
+        JSON.stringify(rule(sources,id))!==JSON.stringify(rule(data?.interestSources??[],id))));
+      return change(preferenceRequest(ids,lang,sources),s=>({...s,interests:ids,language:lang,interestSources:sources,feeds:s.feeds.map(f=>({...f,views:undefined}))}),true,changed);
+    },
     apply:()=>change({action:'preferences',interests,language},s=>{
       return {...s,interests,language,feeds:s.feeds.map(f=>({...f,views:undefined}))};
     },true),

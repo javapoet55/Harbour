@@ -354,7 +354,7 @@ function Library({ owner }: { owner: string }) {
       </View>
       <ReaderPanel reader={reader}/>
       {(tab==='Stations'||tab==='My Library')&&<ListenStations reader={reader} library={tab==='My Library'} owner={owner}/>}
-      {tab==='Discover' && <Discovery reader={reader}/>} 
+      {tab==='Discover' && <Discovery reader={reader} owner={owner}/>} 
       {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
@@ -429,7 +429,7 @@ function Library({ owner }: { owner: string }) {
         </View>
       ))}
       </>}
-      {tab==='My Library' && <Discovery library reader={reader}/>}
+      {tab==='My Library' && <Discovery library reader={reader} owner={owner}/>}
     </ScrollView>
     {station?.channelId&&transport&&<View style={{backgroundColor:'#30225c',padding:14,paddingBottom:24,flexDirection:'row',alignItems:'center'}}>
       <Pressable accessibilityRole="button" onPress={()=>view.current?.scrollTo({y:0,animated:true})} style={{flex:1,minHeight:44}}>
