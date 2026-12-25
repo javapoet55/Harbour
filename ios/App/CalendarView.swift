@@ -578,6 +578,7 @@ struct CalendarView: View {
             }
             Image(systemName: isOpen ? "chevron.up" : "chevron.down")
                 .font(.caption.bold()).foregroundStyle(Color.nexdoSecondary)
+                .padding(.leading, 8)
         }.padding(12).contentShape(Rectangle())
     }
 
