@@ -1,5 +1,29 @@
 import Foundation
 
+/// The manual editor uses elapsed minutes, even for a meeting that crosses midnight or a DST boundary.
+public struct ManualEventSchedule {
+    public private(set) var start: Date
+    public var end: Date
+
+    public init(start: Date) {
+        self.start = start
+        end = start.addingTimeInterval(30 * 60)
+    }
+
+    public var minutes: Int { Int((end.timeIntervalSince(start) / 60).rounded()) }
+    public var isValid: Bool { end > start && end.timeIntervalSince(start) <= 7 * 86400 }
+
+    public mutating func moveStart(to date: Date) {
+        let duration = end.timeIntervalSince(start)
+        start = date
+        end = date.addingTimeInterval(duration > 0 ? duration : 30 * 60)
+    }
+
+    public mutating func selectDuration(_ minutes: Int) {
+        end = start.addingTimeInterval(TimeInterval(minutes) * 60)
+    }
+}
+
 /// Calendar dates use the event's zone; durations measure elapsed time even across DST.
 public struct EventDayCard {
     public let month, day, date, range, detail: String
