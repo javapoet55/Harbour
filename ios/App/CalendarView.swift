@@ -907,94 +907,257 @@ struct CalendarEventEditor: View {
     @State private var title = ""
     @State private var notes = ""
     @State private var location = ""
-    @State private var start = Date().addingTimeInterval(3600)
-    @State private var end = Date().addingTimeInterval(5400)
+    @State private var schedule = ManualEventSchedule(start: Date().addingTimeInterval(3600))
     @State private var saving = false
     @State private var failure: String?
     @State private var requestID = UUID()
     @State private var repeatFrequency = "none"
     @State private var repeatUntil = Date().addingTimeInterval(90 * 86400)
     @State private var weekdays: Set<Int> = []
-    private var canSave: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 200 && notes.count <= 4000 && location.count <= 200 && end > start && end.timeIntervalSince(start) <= 7 * 86400 && (repeatFrequency != "weekdays" || !weekdays.isEmpty) && !saving }
+    private enum Selector: String, Identifiable {
+        case date = "Event date", start = "Starts", end = "Ends"
+        var id: String { rawValue }
+    }
+    @State private var picker: Selector?
+    @State private var showLocation = false
+    @State private var showNotes = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var zone: TimeZone { TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current }
+    private var accent: Color { TaskCreationStyle.accent }
+    private var brand: LinearGradient {
+        LinearGradient(colors: [Color(red: 0.49, green: 0.22, blue: 0.87), .nexdoIndigo,
+                                Color(red: 0.14, green: 0.39, blue: 0.86)], startPoint: .leading, endPoint: .trailing)
+    }
+    private var start: Date { schedule.start }
+    private var end: Date { schedule.end }
+    private var startBinding: Binding<Date> {
+        Binding(get: { start }, set: { date in
+            schedule.moveStart(to: date)
+            repeatUntil = max(date, min(repeatUntil, date.addingTimeInterval(365 * 86400)))
+            failure = nil
+        })
+    }
+    private func formatted(_ value: Date, _ template: String) -> String {
+        let format = DateFormatter()
+        format.timeZone = zone
+        format.setLocalizedDateFormatFromTemplate(template)
+        return format.string(from: value)
+    }
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 200 &&
+        notes.count <= 4000 && location.count <= 200 && schedule.isValid &&
+        (repeatFrequency != "weekdays" || !weekdays.isEmpty) && !saving
+    }
+
     var body: some View {
-        ZStack {
-            NexdoTaskBackdrop()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    TaskEditorLabel(title: "APPOINTMENT / EVENT", icon: "calendar")
-                    TextField("What’s on your calendar?", text: $title, axis: .vertical)
-                        .font(.title3.weight(.semibold)).padding(15)
-                        .background(TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 15))
-                    Text("Create a calendar event or appointment.").font(.caption).foregroundStyle(Color.nexdoSecondary)
-                    Divider()
-                    TaskEditorLabel(title: "SCHEDULE", icon: "clock")
-                    DatePicker("Starts", selection: $start)
-                    DatePicker("Ends", selection: $end, in: start...)
-                    Text(model.profile?.timeZone ?? TimeZone.current.identifier).font(.caption).foregroundStyle(Color.nexdoSecondary)
-                    Divider()
-                    TaskEditorLabel(title: "REPEAT", icon: "repeat")
-                    Picker("Repeat", selection: $repeatFrequency) {
-                        Text("Does not repeat").tag("none")
-                        Text("Daily").tag("daily")
-                        Text("Weekly").tag("weekly")
-                        Text("Monthly").tag("monthly")
-                        Text("Particular days of the week").tag("weekdays")
-                    }.pickerStyle(.menu)
-                    if repeatFrequency == "weekdays" {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 8) {
-                            ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { day in
-                                Button { if weekdays.contains(day) { weekdays.remove(day) } else { weekdays.insert(day) } } label: {
-                                    Text(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day])
-                                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
-                                        .foregroundStyle(weekdays.contains(day) ? Color.white : TaskCreationStyle.accent)
-                                        .background(weekdays.contains(day) ? TaskCreationStyle.accent : TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 12))
-                                }.buttonStyle(.plain).accessibilityAddTraits(weekdays.contains(day) ? .isSelected : [])
-                            }
-                        }
-                    }
-                    if repeatFrequency != "none" {
-                        DatePicker("Repeat until", selection: $repeatUntil, in: start...start.addingTimeInterval(365 * 86400), displayedComponents: .date)
-                        Text(repeatFrequency == "monthly" ? "Repeats on the same date each month. Months without that date are skipped." : "Repeats at the same local time through this date.")
-                            .font(.caption).foregroundStyle(Color.nexdoSecondary)
-                    }
-                    Divider()
-                    TaskEditorLabel(title: "LOCATION", icon: "mappin.and.ellipse")
-                    TextField("Add a location (optional)", text: $location, axis: .vertical)
-                        .lineLimit(1...3).foregroundStyle(Color.nexdoInk).padding(15)
-                        .accessibilityLabel("Location")
-                        .background(TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 15))
-                    Divider()
-                    TaskEditorLabel(title: "NOTES", icon: "text.alignleft")
-                    TextField("Add details (optional)", text: $notes, axis: .vertical).lineLimit(3...6).padding(15)
-                        .background(TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 15))
-                    if let failure { Text(failure).font(.subheadline).foregroundStyle(.red) }
-                }.padding(20)
-                    .background(TaskCreationStyle.card, in: RoundedRectangle(cornerRadius: 26))
-                    .overlay(RoundedRectangle(cornerRadius: 26).stroke(TaskCreationStyle.border))
-                    .padding(20)
-                    .disabled(saving)
-            }.scrollDismissesKeyboard(.interactively)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                dayCard
+                timeCard
+                optionsCard
+            }.padding(16).disabled(saving)
         }
-        .environment(\.timeZone, TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current)
-        .navigationTitle("New Appointment / Event").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(saving) } }
-        .safeAreaInset(edge: .bottom) {
-            Button { saveEvent()            } label: {
-                HStack { if saving { ProgressView().tint(.white) }; Text(saving ? "Creating…" : "Create Event"); Image(systemName: "arrow.right") }
-                    .font(.headline).foregroundStyle(canSave ? Color.white : Color.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(canSave ? AnyShapeStyle(TaskCreationStyle.selectedGradient) : AnyShapeStyle(TaskCreationStyle.input), in: RoundedRectangle(cornerRadius: 17))
-            }.buttonStyle(.plain).disabled(!canSave)
-                .padding(.horizontal, 20).padding(.vertical, 12).background(.regularMaterial)
+        .scrollDismissesKeyboard(.interactively)
+        .background { TodayBackdrop(subtle: true) }
+        .foregroundStyle(Color.nexdoInk)
+        .navigationTitle("New Event").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .disabled(saving).accessibilityLabel("Close")
+            }
         }
-        .tint(TaskCreationStyle.accent).interactiveDismissDisabled(saving)
+        .safeAreaInset(edge: .bottom, spacing: 0) { createBar }
+        .sheet(item: $picker) { field in
+            NavigationStack {
+                ScrollView {
+                    if field == .end {
+                        DatePicker("Ends", selection: $schedule.end, in: start..., displayedComponents: [.date, .hourAndMinute])
+                            .datePickerStyle(.graphical).padding()
+                    } else if field == .date {
+                        DatePicker("Event date", selection: startBinding, displayedComponents: .date)
+                            .datePickerStyle(.graphical).padding()
+                    } else {
+                        DatePicker("Starts", selection: startBinding, displayedComponents: .hourAndMinute)
+                            .datePickerStyle(.wheel).labelsHidden()
+                    }
+                }
+                .navigationTitle(field.rawValue).navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { picker = nil } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .environment(\.timeZone, zone)
+        .tint(accent).interactiveDismissDisabled(saving)
         .onAppear {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-calendar-repeat-preview") { repeatFrequency = "weekdays"; weekdays = [1, 3, 5] }
             #endif
         }
-        .onChange(of: start) { old, new in end = new.addingTimeInterval(max(300, end.timeIntervalSince(old))); repeatUntil = max(new, min(repeatUntil, new.addingTimeInterval(365 * 86400))) }
     }
+
+    private var dayCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            TextField("Event title", text: $title, axis: .vertical)
+                .font(.title.bold()).lineLimit(1...4).frame(minHeight: 44)
+                .accessibilityLabel("Event title").accessibilityIdentifier("event-title")
+            Button { picker = .date } label: {
+                HStack(spacing: 14) {
+                    VStack(spacing: 0) {
+                        Text(formatted(start, "MMM").uppercased()).font(.caption.bold()).tracking(1)
+                            .padding(.horizontal, 7).padding(.vertical, 4).frame(minWidth: 60, maxWidth: .infinity)
+                            .foregroundStyle(.white).background(brand)
+                        Text(formatted(start, "d")).font(.title2.bold()).padding(.vertical, 5)
+                    }.fixedSize().background(Color(uiColor: .systemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                        .shadow(color: .indigo.opacity(0.1), radius: 6, y: 3).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(formatted(start, "EEEEyMMMd")).font(.headline)
+                        Text(zone.localizedName(for: .generic, locale: .current) ?? zone.identifier)
+                            .font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                    }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").foregroundStyle(accent)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("event-date")
+        }
+        .padding(20).padding(.bottom, 9)
+        .background {
+            ZStack(alignment: .bottomTrailing) {
+                LinearGradient(colors: [accent.opacity(0.08), .indigo.opacity(0.15), .blue.opacity(0.13)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Ellipse().fill(.blue.opacity(0.14)).frame(width: 340, height: 84)
+                    .rotationEffect(.degrees(-14)).offset(x: 48, y: 43)
+                Ellipse().fill(.purple.opacity(0.16)).frame(width: 250, height: 95)
+                    .rotationEffect(.degrees(-36)).offset(x: 90, y: 45)
+            }.clipShape(RoundedRectangle(cornerRadius: 24)).allowsHitTesting(false)
+        }
+        .manualEventSurface()
+    }
+
+    private func clock(_ field: Selector, value: Date) -> some View {
+        Button { picker = field } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(field.rawValue).font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                Text(formatted(value, "jmm")).font(.title2.bold())
+                if field == .end && formatted(start, "yMd") != formatted(end, "yMd") {
+                    Text(formatted(end, "yMMMd")).font(.footnote).foregroundStyle(accent)
+                }
+            }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                .multilineTextAlignment(.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier(field == .start ? "event-start" : "event-end")
+    }
+
+    private var timeCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            let stacked = typeSize >= .xxLarge
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                clock(.start, value: start)
+                Image(systemName: stacked ? "arrow.down" : "arrow.right").foregroundStyle(accent).accessibilityHidden(true)
+                clock(.end, value: end)
+            }
+            Divider()
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: typeSize.isAccessibilitySize ? 1 : (stacked ? 2 : 4)), spacing: 8) {
+                ForEach([15, 30, 60, 0], id: \.self) { minutes in
+                    let selected = minutes == 0 ? ![15, 30, 60].contains(schedule.minutes) : schedule.minutes == minutes
+                    Button {
+                        if minutes == 0 { picker = .end }
+                        else { schedule.selectDuration(minutes); failure = nil }
+                    } label: {
+                        Text(minutes == 0 ? "Custom" : minutes == 60 ? "1 hr" : "\(minutes) min")
+                            .font(.subheadline.weight(.semibold)).minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(selected ? Color.white : Color.nexdoInk)
+                            .background(selected ? AnyShapeStyle(brand) : AnyShapeStyle(accent.opacity(0.1)), in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("event-duration-\(minutes)")
+                }
+            }
+            if !schedule.isValid {
+                Text(end <= start ? "The end time must be after the start time." : "Events can last up to 7 days.")
+                    .font(.footnote).foregroundStyle(.red)
+            }
+        }.padding(16).manualEventSurface()
+    }
+
+    private var optionsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "repeat").foregroundStyle(accent).frame(width: 24)
+                Text("Repeat")
+                Spacer(minLength: 0)
+                Picker("Repeat", selection: $repeatFrequency) {
+                    Text("Never").tag("none")
+                    Text("Daily").tag("daily")
+                    Text("Weekly").tag("weekly")
+                    Text("Monthly").tag("monthly")
+                    Text("Selected days").tag("weekdays")
+                }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier("event-repeat")
+            }.frame(minHeight: 58)
+            VStack(alignment: .leading, spacing: 12) {
+                if repeatFrequency == "weekdays" {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 8) {
+                        ForEach([1, 2, 3, 4, 5, 6, 0], id: \.self) { day in
+                            Button { if weekdays.contains(day) { weekdays.remove(day) } else { weekdays.insert(day) } } label: {
+                                Text(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day])
+                                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                                    .foregroundStyle(weekdays.contains(day) ? Color.white : TaskCreationStyle.accent)
+                                    .background(weekdays.contains(day) ? TaskCreationStyle.accent : TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 12))
+                            }.buttonStyle(.plain).accessibilityAddTraits(weekdays.contains(day) ? .isSelected : [])
+                        }
+                    }
+                }
+                if repeatFrequency != "none" {
+                    DatePicker("Repeat until", selection: $repeatUntil, in: start...start.addingTimeInterval(365 * 86400), displayedComponents: .date)
+                    Text(repeatFrequency == "monthly" ? "Repeats on the same date each month. Months without that date are skipped." : "Repeats at the same local time through this date.")
+                        .font(.caption).foregroundStyle(Color.nexdoSecondary)
+                }
+            }.padding(.bottom, repeatFrequency == "none" ? 0 : 14)
+            Divider()
+            optionalField("Location", icon: "mappin.and.ellipse", value: $location, expanded: $showLocation)
+            Divider()
+            optionalField("Notes", icon: "text.alignleft", value: $notes, expanded: $showNotes)
+        }.padding(.horizontal, 16).manualEventSurface()
+    }
+
+    private func optionalField(_ name: String, icon: String, value: Binding<String>, expanded: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { expanded.wrappedValue.toggle() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: icon).foregroundStyle(accent).frame(width: 24)
+                    Text(expanded.wrappedValue || !value.wrappedValue.isEmpty ? name : "Add " + name.lowercased())
+                    Spacer()
+                    Image(systemName: expanded.wrappedValue ? "minus" : value.wrappedValue.isEmpty ? "plus" : "chevron.down")
+                        .foregroundStyle(accent)
+                }.frame(minHeight: 58).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if expanded.wrappedValue {
+                TextField("Add " + name.lowercased(), text: value, axis: .vertical)
+                    .lineLimit(name == "Notes" ? 3...6 : 1...3).padding(13)
+                    .background(TaskCreationStyle.input, in: RoundedRectangle(cornerRadius: 13))
+                    .accessibilityLabel(name).padding(.bottom, 14)
+            } else if !value.wrappedValue.isEmpty {
+                Text(value.wrappedValue).lineLimit(1).font(.subheadline).foregroundStyle(Color.nexdoSecondary)
+                    .padding(.leading, 36).padding(.bottom, 12)
+            }
+        }
+    }
+
+    private var createBar: some View {
+        VStack(spacing: 8) {
+            if let failure { Text(failure).font(.subheadline).foregroundStyle(.red) }
+            Button { saveEvent() } label: {
+                HStack {
+                    if saving { ProgressView().tint(.white) } else { Image(systemName: "plus") }
+                    Text(saving ? "Creating…" : "Create Event")
+                }.font(.headline).foregroundStyle(canSave || saving ? Color.white : Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(canSave || saving ? AnyShapeStyle(brand) : AnyShapeStyle(TaskCreationStyle.input), in: RoundedRectangle(cornerRadius: 17))
+            }.buttonStyle(.plain).disabled(!canSave).accessibilityIdentifier("event-create")
+        }.padding(.horizontal, 16).padding(.vertical, 12).background(.regularMaterial)
+    }
+
     private func saveEvent() {
         guard canSave else { return }
         guard start > Date() else { failure = "Choose a future start time."; return }
@@ -1010,4 +1173,11 @@ struct CalendarEventEditor: View {
         }
     }
 
+}
+
+private extension View {
+    func manualEventSurface() -> some View {
+        background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+            .shadow(color: .indigo.opacity(0.05), radius: 12, y: 5)
+    }
 }

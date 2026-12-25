@@ -159,14 +159,11 @@ describe('New Task on iOS', () => {
 describe('New Event on Android', () => {
   beforeEach(() => onPlatform('android'));
 
-  it('draws its labels in the shared style and scrolls the weekdays as a chip row', async () => {
+  it('shows one compact Repeat row and scrolls the weekdays as a chip row', async () => {
     await wrap(<NewCalendarEvent />);
-    for (const text of ['APPOINTMENT / EVENT', 'SCHEDULE', 'REPEAT', 'LOCATION', 'NOTES']) {
-      expect(textStyle(text)).toMatchObject(label);
-    }
-
-    // The Repeat dropdown is a field too.
-    expect(flat('event-repeat')).toMatchObject({ backgroundColor: dark.fieldSurfaceElevated, borderWidth: 1, borderColor: dark.fieldBorder, borderRadius: 12 });
+    expect(screen.getByText('Repeat')).toBeTruthy();
+    expect(screen.getByText('Never')).toBeTruthy();
+    expect(flat('event-repeat')).toMatchObject({ minHeight: 58 });
 
     await fireEvent.press(screen.getByTestId('event-repeat'));
     await fireEvent.press(screen.getByTestId('event-repeat-weekdays'));
@@ -181,9 +178,9 @@ describe('New Event on Android', () => {
 describe('New Event on iOS', () => {
   beforeEach(() => onPlatform('ios'));
 
-  it('keeps the wrapping weekday grid and the accent labels', async () => {
+  it('keeps the wrapping weekday grid and the compact schedule labels', async () => {
     await wrap(<NewCalendarEvent />);
-    expect(textStyle('SCHEDULE').textTransform).toBeUndefined();
+    expect(textStyle('Starts').textTransform).toBeUndefined();
     expect(flat('event-repeat').borderWidth).toBeUndefined();
     await fireEvent.press(screen.getByTestId('event-repeat'));
     await fireEvent.press(screen.getByTestId('event-repeat-weekdays'));

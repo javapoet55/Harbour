@@ -453,15 +453,51 @@ describe('Calendar event editor', () => {
   it('renders exactly Swift’s field set', async () => {
     await wrap(<NewCalendarEvent />);
 
-    expect(screen.getByText('APPOINTMENT / EVENT')).toBeTruthy();
-    expect(screen.getByText('SCHEDULE')).toBeTruthy();
-    expect(screen.getByText('REPEAT')).toBeTruthy();
-    expect(screen.getByText('LOCATION')).toBeTruthy();
-    expect(screen.getByText('NOTES')).toBeTruthy();
+    expect(screen.getByLabelText('Event title')).toBeTruthy();
+    expect(screen.getByText('Wednesday, Sep 16, 2026')).toBeTruthy();
+    expect(screen.getByTestId('event-start-value')).toHaveTextContent('10:00 AM');
+    expect(screen.getByTestId('event-end-value')).toHaveTextContent('10:30 AM');
+    expect(screen.getByTestId('event-duration-30').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByText('Never')).toBeTruthy();
+    expect(screen.getByText('Add location')).toBeTruthy();
+    expect(screen.getByText('Add notes')).toBeTruthy();
+    expect(screen.queryByTestId('event-notes')).toBeNull();
     // Swift has no all-day toggle, no attendees, no calendar picker.
     expect(screen.queryByText('All day')).toBeNull();
     expect(screen.queryByText('Attendees')).toBeNull();
     expect(screen.queryByText('Calendar')).toBeNull();
+  });
+
+  it('keeps the chosen duration when moving the start across midnight', async () => {
+    await wrap(<NewCalendarEvent />);
+    await fireEvent.press(screen.getByTestId('event-duration-15'));
+    expect(screen.getByTestId('event-end-value')).toHaveTextContent('10:15 AM');
+    await fireEvent.press(screen.getByTestId('event-duration-60'));
+    await fireEvent.press(screen.getByTestId('event-start'));
+    await fireEvent.press(screen.getByTestId('event-time-47'));
+    await fireEvent.press(screen.getByTestId('event-picker-done'));
+    expect(screen.getByTestId('event-end-value')).toHaveTextContent('12:30 AM');
+    expect(screen.getByText('Sep 17, 2026')).toBeTruthy();
+    expect(screen.getByTestId('event-duration-60').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('keeps custom minutes and optional notes through collapse and submission', async () => {
+    mockCreateEvent.mockResolvedValue({ success: true });
+    await wrap(<NewCalendarEvent />);
+    await fireEvent.changeText(screen.getByTestId('event-title'), 'Grocery shopping');
+    await fireEvent.press(screen.getByTestId('event-duration-0'));
+    await fireEvent.press(screen.getByTestId('event-minute-plus'));
+    await fireEvent.press(screen.getByTestId('event-picker-done'));
+    expect(screen.getByTestId('event-duration-0').props.accessibilityState.selected).toBe(true);
+    await fireEvent.press(screen.getByTestId('event-toggle-notes'));
+    await fireEvent.changeText(screen.getByTestId('event-notes'), 'Bring bags');
+    await fireEvent.press(screen.getByTestId('event-toggle-notes'));
+    expect(screen.getByText('Bring bags')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('event-create'));
+    await waitFor(() => expect(mockCreateEvent).toHaveBeenCalledTimes(1));
+    expect(mockCreateEvent.mock.calls[0][0]).toMatchObject({
+      endAt: new Date(NOW + 5_460_000).toISOString(), notes: 'Bring bags',
+    });
   });
 
   it('keeps Create Event disabled until there is a title', async () => {
@@ -499,6 +535,7 @@ describe('Calendar event editor', () => {
     await wrap(<NewCalendarEvent />);
 
     await fireEvent.changeText(screen.getByTestId('event-title'), '  Dentist  ');
+    await fireEvent.press(screen.getByTestId('event-toggle-location'));
     await fireEvent.changeText(screen.getByTestId('event-location'), 'Clinic');
     await fireEvent.press(screen.getByTestId('event-create'));
 
