@@ -98,6 +98,7 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
       if (!valid()) return;
       const result = await shoppingStoresApi.recognize(observations);
       if (!valid()) return;
+      if (!['high','medium'].includes(result.confidence) || !result.name?.trim() || !CATEGORIES.some(category=>category===result.category)) throw Error('Could not identify one item clearly. Take a closer photo or enter its details manually.');
       setInitial(value => fillMissingPhotoFields(value, result));
       setNotice(IDENTIFIED);
     } catch (caught) {

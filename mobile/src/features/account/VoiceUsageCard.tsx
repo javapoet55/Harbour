@@ -105,7 +105,7 @@ export function VoiceUsageCard({ usage, loading, retry }: { usage: VoiceUsage | 
       <View style={styles.row}>
         <View style={styles.label}>
           <TaskSymbol color={theme.colors.secondary} name="calendar" size={11} />
-          <Text style={[styles.caption2, { color: theme.colors.secondary }]}>{voiceMonthLabel(usage?.month)}</Text>
+          <Text style={[styles.caption2, { color: theme.colors.secondary }]}>{voiceMonthLabel(usage.month).replace('updated today', Number.isFinite(Date.parse(usage.asOf)) && new Date(usage.asOf).toDateString() === new Date().toDateString() ? 'updated today' : Number.isFinite(Date.parse(usage.asOf)) ? 'updated '+new Date(usage.asOf).toLocaleDateString() : 'last reported')}</Text>
         </View>
         <Text style={[styles.caption2, { color: theme.colors.secondary }]}>{`${limit} min / month`}</Text>
       </View>

@@ -31,6 +31,7 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
   const consent = useConsent(), queryClient = useQueryClient();
   const [phase, setPhase] = useState(''), [message, setMessage] = useState(''), [error, setError] = useState('');
   const [typed, setTyped] = useState(''), [route, setRoute] = useState('');
+  const [routes, setRoutes] = useState<string[] | null>(null);
   const last = useRef<Saved | null>(null);
   const active = useRef<AbortController | null>(null), greeted = useRef(false), saveLock = useRef(false);
   const pending = useRef<string | undefined>(undefined);
@@ -42,7 +43,7 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
     setPhase('');
   }, []);
   useEffect(() => {
-    greeted.current = false; pending.current = undefined; last.current = null; setMessage(''); setError('');
+    greeted.current = false; pending.current = undefined; last.current = null; setMessage(''); setError(''); setTyped(''); setRoute(''); setRoutes(null);
   }, [owner]);
   useFocusEffect(useCallback(() => {
     if (!consent.ai || !consent.voice) { stop(); last.current = null; pending.current = undefined; setMessage(''); setError(''); }
@@ -216,7 +217,15 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
       <Text style={[typography.body, { color: colors.secondary }]}>Your voice is transcribed on this device. Only screened text is shared for task planning. Clear task requests are saved automatically. Scheduling conflicts require your confirmation.</Text>
       {!consent.ai || !consent.voice ? <Button title="Allow voice and AI" onPress={() => consent.setConsent({ ai: true, voice: true })} /> : <>
         <Text accessibilityLiveRegion="polite" style={{ color: colors.ink }}>{message || taskGreeting(profile?.name)}</Text>
-        {!phase && <><Button title={route ? 'Requested input: '+route : 'Choose microphone'} onPress={()=>{void voice?.inputs().then(inputs=>Alert.alert('Microphone', 'Request an available communication route; recognition may use the system default.',[{text:'System default',onPress:()=>setRoute('')},...inputs.map(name=>({text:name,onPress:()=>setRoute(name)})),{text:'Cancel',style:'cancel'}])).catch(()=>setError('Microphone routing unavailable.'));}}/><TextInput accessibilityLabel="Type a task or correction" value={typed} onChangeText={setTyped} placeholder="Type a task or correction" style={{color:colors.ink,borderWidth:1,borderColor:colors.secondary,padding:12}}/><Button title="Send task" disabled={!typed.trim()||!owner} onPress={()=>{const words=typed;setTyped('');void listen(words);}}/></>}
+        {!phase && <><Button title={route ? 'Requested input: '+route : 'Choose microphone'} onPress={()=>{
+          if(routes){setRoutes(null);return;}
+          if(!voice){setError('Microphone routing unavailable.');return;}
+          void voice.inputs().then(setRoutes).catch(()=>setError('Microphone routing unavailable.'));
+        }}/>
+        {routes && <View style={{gap:8}}>
+          <Text style={{color:colors.secondary}}>Request a communication route; speech recognition may use the system default.</Text>
+          {['System default',...routes].map(name=><Button key={name} title={name} onPress={()=>{setRoute(name==='System default'?'':name);setRoutes(null);}}/>)}
+        </View>}<TextInput accessibilityLabel="Type a task or correction" value={typed} onChangeText={setTyped} placeholder="Type a task or correction" style={{color:colors.ink,borderWidth:1,borderColor:colors.secondary,padding:12}}/><Button title="Send task" disabled={!typed.trim()||!owner} onPress={()=>{const words=typed;setTyped('');void listen(words);}}/></>}
         {phase ? <Button title={'Stop · ' + phase} onPress={stop} /> : <Button title="Start listening" disabled={!owner} onPress={() => void listen()} />}
       </>}
       {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{error}</Text>}

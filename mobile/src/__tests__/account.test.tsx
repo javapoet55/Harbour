@@ -332,7 +332,7 @@ describe('the Real-time Voice card', () => {
     expect(screen.getByText('Monthly usage')).toBeTruthy();
     expect(screen.getByText('8.2 min used')).toBeTruthy();
     expect(screen.getByText('92 min remaining')).toBeTruthy();
-    expect(screen.getByText('September · updated today')).toBeTruthy();
+    expect(screen.getByText(/September · updated /)).toBeTruthy();
     expect(screen.getByText('100 min / month')).toBeTruthy();
     const bar = screen.getByTestId('voice-usage-bar');
     expect(bar.props.accessibilityLabel).toBe('Real-time voice usage');
