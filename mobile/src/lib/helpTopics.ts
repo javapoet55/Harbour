@@ -149,7 +149,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     id: 'tasks-focus',
     category: 'Tasks',
     question: 'How can I use Pomodoro while working on a task?',
-    answer: 'Open the center navigation icon and choose Pomodoro Focus. Choose a focus category, optionally enter the task as your session name, set the duration, and start. Some task screens also offer Start a 25-minute focus session. Finishing a focus timer does not automatically mark the task complete; mark it complete when the work is done.',
+    answer: 'Open the center navigation icon and choose Pomodoro Focus. Choose a focus category, optionally enter the task as your session name, set the duration, and start. In Task details, tap Focus to start a timer for the duration shown in the schedule. Finishing a focus timer does not automatically mark the task complete; mark it complete when the work is done.',
     keywords: 'timer concentrate focus session break productivity',
   },
 ];

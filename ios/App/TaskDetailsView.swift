@@ -172,20 +172,6 @@ struct TaskDetailsView: View {
             schedule
             if !hasBusinessResearch { metadata }
         }.id("schedule")
-        if !hasBusinessResearch {
-            let action = coordinator.action(for: task.id)
-            let history = currentTask.isDone && DeterministicTaskActionDetector().detect(title: currentTask.title) != nil
-            let clarify = (currentTask.subtasks ?? []).isEmpty && TaskActionClarification.isCandidate(currentTask.title)
-            if history || (!currentTask.isDone && currentTask.status != "CANCELLED" && (action != nil || clarify)) {
-                panel(.next, "Next step", "arrow.right.circle", history ? "History" : action.map { "Contact " + $0.contactName } ?? "Add") {
-                    TaskActionCard(task: currentTask)
-                }
-            }
-        }
-        let count = draft.steps.count
-        panel(.steps, "Steps", "checklist", count == 0 ? "0" : "\(draft.steps.filter { $0.completedAt != nil }.count)/\(count)") {
-            steps
-        }.id(Field.step)
         panel(.notes, "Notes", "note.text", draft.notes.isEmpty ? "Add" : draft.notes) {
             TextField("Context, links, or anything you need to remember...", text: $draft.notes, axis: .vertical)
                 .lineLimit(4...20).focused($focus, equals: .notes)
@@ -204,6 +190,20 @@ struct TaskDetailsView: View {
                 }
             }.toggleStyle(DetailCheckboxStyle())
         }
+        if !hasBusinessResearch {
+            let action = coordinator.action(for: task.id)
+            let history = currentTask.isDone && DeterministicTaskActionDetector().detect(title: currentTask.title) != nil
+            let clarify = (currentTask.subtasks ?? []).isEmpty && TaskActionClarification.isCandidate(currentTask.title)
+            if history || (!currentTask.isDone && currentTask.status != "CANCELLED" && (action != nil || clarify)) {
+                panel(.next, "Next step", "arrow.right.circle", history ? "History" : action.map { "Contact " + $0.contactName } ?? "Add") {
+                    TaskActionCard(task: currentTask)
+                }
+            }
+        }
+        let count = draft.steps.count
+        panel(.steps, "Steps", "checklist", count == 0 ? "0" : "\(draft.steps.filter { $0.completedAt != nil }.count)/\(count)") {
+            steps
+        }.id(Field.step)
     }
 
     private func panel<Content: View>(_ key: Panel, _ title: String, _ icon: String, _ summary: String,
@@ -297,10 +297,10 @@ struct TaskDetailsView: View {
                 .disabled(currentTask.isDone || currentTask.status == "IN_PROGRESS")
                 .opacity(currentTask.isDone || currentTask.status == "IN_PROGRESS" ? 0.5 : 1)
             if model.focusSession?.taskID != task.id {
-                Button { run { try await model.startFocus(currentTask) } } label: {
-                    Label("Focus 25m", systemImage: "timer")
+                Button { run { try await model.startFocus(currentTask, minutes: draft.duration) } } label: {
+                    Label("Focus \(draft.duration)m", systemImage: "timer")
                 }.buttonStyle(DetailOutlineButton(animatedBorder: true))
-                    .accessibilityLabel("Start a 25-minute focus session")
+                    .accessibilityLabel("Start a \(draft.duration)-minute focus session")
                     .disabled(currentTask.isDone || !["INBOX", "PLANNED", "IN_PROGRESS"].contains(currentTask.status))
             }
         }
