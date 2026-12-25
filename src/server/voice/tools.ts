@@ -69,12 +69,21 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
     if (+startAt <= Date.now() || +endAt <= +startAt || +endAt - +startAt > 7 * 86400000) throw new Error('Clarify a future start and end within seven days');
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { timeZone: true } });
     const syncKey = 'voice-event:' + createHash('sha256').update(`${userId}:${sessionId}:${callId}`).digest('hex');
+    const select = { id: true, title: true, notes: true, location: true, startAt: true, endAt: true, timeZone: true, allDay: true, source: true, connectionId: true, completedAt: true } as const;
     const event = await prisma.calendarEvent.upsert({ where: { syncKey }, update: {}, create: {
       userId, title: String(args.title), notes: String(args.notes ?? ''), startAt, endAt,
       location: String(args.location ?? ''), timeZone: user.timeZone, source: 'harbor', syncKey,
-    }, select: { id: true, title: true, notes: true, location: true, startAt: true, endAt: true, timeZone: true, allDay: true, source: true, connectionId: true, completedAt: true } });
+    }, select }).catch(async (error) => {
+      // An empty-update Prisma upsert can race another first insert. Only
+      // recover this request's winning row; don't rewrite its contents.
+      const target = error?.meta?.target;
+      if (error?.code !== 'P2002' || !Array.isArray(target) || target.length !== 1 || target[0] !== 'syncKey') throw error;
+      const saved = await prisma.calendarEvent.findUnique({ where: { syncKey, userId, deletedAt: null }, select });
+      if (!saved) throw error;
+      return saved;
+    });
     // The event is saved; a calendar write failure is reported, never allowed to undo or repeat the save.
-    const calendarPush = await pushEventToExternal(userId, event.id);
+    const calendarPush = await pushEventToExternal(userId, event.id, { skipPushed: true });
     const warning = calendarPushWarning(calendarPush);
     return { success: true, event, savedAs: 'NexDo calendar event', calendarPush, ...(warning ? { warnings: [warning] } : {}), message: `${calendarPushMessage(calendarPush)} No invitations were sent.` };
   }
