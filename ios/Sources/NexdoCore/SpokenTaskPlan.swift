@@ -188,6 +188,15 @@ struct SpokenCalendarPlan: Decodable, Sendable {
         let title, startAt, endAt, location, notes: String
         var allowScheduleConflict: Bool?
 
+        func moving(to instant: String, minutes: Int? = nil, now: Date = Date()) -> Appointment? {
+            guard let start = ServerDate.parse(startAt), let end = ServerDate.parse(endAt),
+                  let proposed = ServerDate.parse(instant), proposed > now else { return nil }
+            let duration = minutes.map { TimeInterval($0 * 60) } ?? end.timeIntervalSince(start)
+            guard duration > 0, duration <= 7 * 86400 else { return nil }
+            let finish = ISO8601DateFormatter().string(from: proposed.addingTimeInterval(duration))
+            return Appointment(title: title, startAt: instant, endAt: finish, location: location, notes: notes)
+        }
+
         func displayRange(in zone: TimeZone) -> String? {
             guard let start = ServerDate.parse(startAt), let end = ServerDate.parse(endAt) else { return nil }
             var calendar = Calendar.current
@@ -208,5 +217,92 @@ struct SpokenCalendarPlan: Decodable, Sendable {
         else { throw VoiceTaskValidationError.invalid }
         return Appointment(title: title, startAt: startAt, endAt: endAt,
                            location: location ?? "", notes: notes ?? "")
+    }
+}
+
+/// Only whole commands control a session. "No, I meant Tuesday" is a correction.
+struct SpokenTurn {
+    let phrase: String
+    init(_ text: String) {
+        phrase = text.lowercased().filter { $0 != "'" && $0 != "’" && $0 != "." }
+            .split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+    func interrupts(_ spoken: String) -> Bool {
+        let output = Set(SpokenTurn(spoken).phrase.split(separator: " "))
+        let input = phrase.split(separator: " ")
+        guard !input.isEmpty, !output.isEmpty else { return false }
+        if ["stop", "stop talking", "cancel", "no", "yes", "wait"].contains(phrase) {
+            return input.allSatisfy { !output.contains($0) }
+        }
+        return input.filter { !output.contains($0) }.count >= 2
+    }
+    func option(count: Int) -> (index: Int, minutes: Int?)? {
+        var words = phrase
+        var minutes: Int?
+        if let range = words.range(of: #" (?:but |and )?(?:make it |make that |for )?([0-9]{1,4}) minutes?$"#, options: .regularExpression) {
+            guard let value = words[range].split(separator: " ").compactMap({ Int($0) }).first, (1...1440).contains(value) else { return nil }
+            minutes = value
+            words.removeSubrange(range)
+        }
+        switch words {
+        case "first", "the first one", "first one", "option one", "option 1":
+            return count >= 1 ? (0, minutes) : nil
+        case "second", "the second one", "second one", "option two", "option 2", "later", "the later one":
+            return count == 2 ? (1, minutes) : nil
+        case "earlier", "the earlier one": return count == 2 ? (0, minutes) : nil
+        default: return nil
+        }
+    }
+    var endsSession: Bool {
+        ["im done for now", "i am done for now", "thats all for now", "goodbye", "good bye",
+         "bye", "bye bye", "stop listening", "end conversation", "cancel", "never mind", "nevermind",
+         "im done", "i am done", "thats all", "all done", "cancel that request"].contains(phrase)
+    }
+    var recall: Bool { ["what did you save", "what did you add", "what did i just add"].contains(phrase) }
+    var undo: Bool { ["undo", "undo that", "undo the last one", "undo last"].contains(phrase) }
+    var unfinished: Bool {
+        guard let last = phrase.split(separator: " ").last else { return true }
+        return ["at", "and", "with", "actually", "um", "uh", "for", "to", "on", "until", "meant", "around", "from"].contains(last)
+    }
+    struct Timing {
+        var answer = 450, normal = 950, fragment = 1900, hesitation = 2300
+    }
+    func pauseMS(expectingAnswer: Bool, timing: Timing = Timing()) -> Int {
+        if unfinished { return timing.hesitation }
+        if endsSession || (expectingAnswer && ["am", "pm", "yes", "no", "no thanks", "nope", "noon", "midnight"].contains(phrase)) {
+            return timing.answer
+        }
+        let last = phrase.split(separator: " ").last
+        let numbers = "one two three four five six seven eight nine ten eleven twelve thirty fifteen forty twenty".split(separator: " ")
+        if phrase.last?.isNumber == true || last.map({ numbers.contains($0) }) == true
+            || (!expectingAnswer && !phrase.contains(" ")) { return timing.fragment }
+        return timing.normal
+    }
+}
+
+struct SpokenDraft {
+    enum Field { case period, time, date, details }
+    struct Answer { let field: Field; let value: String }
+    private(set) var answers: [Answer] = []
+    private(set) var field = Field.details
+    private(set) var question: String?
+    private(set) var revision = 0
+    var misses = 0
+    // Legacy API only. Keep the original request intact even after repeated misses.
+    var pending: String? { answers.isEmpty ? nil : answers.map(\.value).joined(separator: " ") }
+    mutating func clarify(_ text: String, question: String) -> Bool {
+        let words = SpokenTurn(question).phrase.split(separator: " ")
+        let next: Field
+        if words.contains("am") && words.contains("pm") { next = .period }
+        else if words.contains("date") || words.contains("day") { next = .date }
+        else if words.contains("time") { next = .time }
+        else { next = .details }
+        if self.question != nil && field == next { misses += 1 } else { misses = 0 }
+        guard misses < 2, answers.count < 8, (pending?.utf16.count ?? -1) + 1 + text.utf16.count <= 1000 else { return false }
+        answers.append(Answer(field: field, value: text))
+        revision += 1
+        self.question = question
+        field = next
+        return true
     }
 }

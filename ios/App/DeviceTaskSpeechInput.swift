@@ -13,6 +13,14 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
     private var preferPhone = true
     private var shortAnswer = false
     private var active = false
+    private var monitoring = false
+    func takeSession() {
+        queue.async { [self] in
+            if monitoring && engine != nil { active = true }
+            else { try? AVAudioSession.sharedInstance().setActive(false) }
+            monitoring = false
+        }
+    }
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
     private var send: (@Sendable (TaskSpeechEvent) -> Void)?
@@ -29,6 +37,11 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
     }
 
     func begin(preferPhone: Bool, shortAnswer: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
+        begin(preferPhone: preferPhone, shortAnswer: shortAnswer, monitoring: false, receive)
+    }
+
+    func begin(preferPhone: Bool, shortAnswer: Bool, monitoring: Bool,
+               _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
         let send: @Sendable (TaskSpeechEvent) -> Void = { event in
             DispatchQueue.main.async { receive(event) }
         }
@@ -39,6 +52,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
                 send(.failed("On-device dictation is unavailable. Check your iPhone’s Dictation language and try again."))
                 return
             }
+            self.monitoring = monitoring
             self.preferPhone = preferPhone
             self.shortAnswer = shortAnswer
             self.recognizer = recognizer
@@ -64,7 +78,9 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
     private func startCapture() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try activateMicrophone()
+            if monitoring {
+                guard #available(iOS 18.2, *), session.isEchoCancelledInputEnabled else { reset(); return }
+            } else { try activateMicrophone() }
             guard !AVAudioApplication.shared.isInputMuted else {
                 fail("The microphone is muted. Unmute it and tap Try again.")
                 return
@@ -156,9 +172,16 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             fail("The microphone is muted. Unmute it and tap Try again.")
             return
         }
+        if monitoring {
+            let audio = AVAudioSession.sharedInstance()
+            guard #available(iOS 18.2, *), audio.isEchoCancelledInputEnabled,
+                  audio.currentRoute.inputs.first?.portType == .builtInMic,
+                  audio.currentRoute.outputs.first?.portType == .builtInSpeaker else { reset(); return }
+        }
         let event = signal.consumePCM(data)
         switch event {
         case .restart:
+            if monitoring { reset(); return }
             Self.log.info("Task microphone returned zero samples. Restarting capture once.")
             stopRecording()
             byteCount = 0
@@ -207,7 +230,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
                 let code = (error as NSError).code
                 Self.log.info("Recognition ended with code \(code, privacy: .public)")
                 if code == 1110 {
-                    send(.failed("No words recognized from the \(label). Try again or use keyboard dictation below."))
+                    send(.unrecognized)
                 } else {
                     send(.failed("Dictation stopped. Try again or use keyboard dictation below."))
                 }
@@ -249,6 +272,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
 
     private func reset() {
         stopRecording()
+        monitoring = false
         recognition?.cancel()
         recognition = nil
         recognizer = nil

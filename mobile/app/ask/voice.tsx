@@ -1,12 +1,18 @@
 import { requireOptionalNativeModule } from 'expo';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { router, useFocusEffect } from 'expo-router';
-import * as Speech from 'expo-speech';
+import { useQueryClient } from '@tanstack/react-query';
+import { randomUUID } from 'expo-crypto';
+import { endpoints } from '../../src/api';
+import { useSession } from '../../src/store/session';
+import { recordVoiceUsage } from '../../src/query/useVoiceUsage';
+import { VoiceUsageMeter } from '../../src/voice/usageMeter';
+import { speechChunks } from '../../src/lib/speechText';
+import { playSpeech } from '../../src/voice/speech';
 import { useCallback, useRef, useState } from 'react';
 import { AppState, Button, ScrollView, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAsk } from '../../src/query/useAssistant';
-import { useAppearance } from '../../src/store/appearance';
 import { useAssistantStore } from '../../src/store/assistant';
 import { useConsent } from '../../src/store/consent';
 import { useTheme } from '../../src/theme';
@@ -21,13 +27,16 @@ export default function AskVoice() {
   const { mutateAsync, isPending } = useAsk();
   const [phase, setPhase] = useState<Phase | null>(null);
   const [error, setError] = useState('');
+  const owner = useSession(s => s.profile?.id);
+  const client = useQueryClient();
+  const interrupt = useRef<(() => void) | null>(null);
   const session = useRef<AbortController | null>(null);
   const stop = useCallback(() => {
     if (!session.current) return;
     session.current.abort();
     session.current = null;
     void voice?.stop();
-    void Speech.stop();
+    interrupt.current?.();
     setPhase(null);
   }, []);
 
@@ -37,18 +46,31 @@ export default function AskVoice() {
       if (state === 'background') stop();
     });
     return () => { subscription.remove(); stop(); };
-  }, [stop, ai, allowed]));
+  }, [stop, ai, allowed, owner]));
 
   async function start() {
     if (session.current || !ai || !allowed || isPending) return;
     const active = new AbortController();
     session.current = active;
     const { signal } = active;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const meter = new VoiceUsageMeter({ sessionId: randomUUID(), record: (id, seconds) => {
+      if (owner && useSession.getState().profile?.id === owner) return recordVoiceUsage(client, id, seconds);
+    } });
     setError('');
     setPhase('listening');
     try {
       if (!voice) throw Error('Install the updated app to use on-device voice.');
       if (!(await requestRecordingPermissionsAsync()).granted) throw Error('Allow microphone access in Settings.');
+      if (signal.aborted) return;
+      const usage = await endpoints.voiceUsage();
+      if (signal.aborted) return;
+      if (!usage.remainingSeconds) throw Error('Your monthly voice minutes are used up.');
+      timer = setInterval(() => {
+        if (signal.aborted) return;
+        meter.tick('listening');
+        if (meter.activeSeconds >= usage.remainingSeconds) { stop(); setError('Your monthly voice minutes are used up.'); }
+      }, 1000);
       await converse(signal, {
         phase: setPhase,
         listen: () => voice.listen(),
@@ -57,17 +79,22 @@ export default function AskVoice() {
           return mutateAsync({ text });
         },
         speak: reply => new Promise<void>((resolve, reject) => {
-          Speech.speak(reply, {
-            volume: useAppearance.getState().voiceVolume,
-            onDone: resolve,
-            onStopped: () => { active.abort(); resolve(); },
-            onError: () => reject(Error('Could not play the answer.')),
+          if (signal.aborted || useSession.getState().profile?.preference?.voiceEnabled === false) { resolve(); return; }
+          const done = (error?: string) => {
+            interrupt.current = null;
+            if (error) reject(Error(error)); else resolve();
+          };
+          const playback = playSpeech(speechChunks(reply), {
+            onPreparing: () => {}, onPlaying: () => {}, onFinished: () => done(), onError: done,
           });
+          interrupt.current = () => { playback.stop(); done(); };
         }),
       });
     } catch (err) {
       if (!signal.aborted) setError(err instanceof Error ? err.message : 'Voice unavailable. Try typing in Ask NexDo.');
     } finally {
+      if (timer) clearInterval(timer);
+      meter.finish();
       if (session.current === active) { session.current = null; setPhase(null); }
     }
   }
@@ -91,6 +118,7 @@ export default function AskVoice() {
         ) : <>
           {lastAssistantPrompt && <Text style={{ color: colors.secondary }}>{lastAssistantPrompt}</Text>}
           {turn && <Text style={[typography.body, { color: colors.ink }]}>{turn.spoken || turn.visual.summary}</Text>}
+          {phase === 'speaking' && <Button title="Interrupt reply" onPress={() => interrupt.current?.()} />}
           {phase ? <Button title={'Stop · ' + phase} onPress={stop} /> : turn?.confirmation ? <>
             <Text style={{ color: colors.ink }}>{turn.confirmation.prompt}</Text>
             <Button title="Apply changes" disabled={isPending} onPress={() => void decide(true)} />

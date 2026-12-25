@@ -2,7 +2,8 @@ import { moduleSchemas, isModuleTool, executeModuleTool } from '../assistant-mod
 import { voiceClock } from './time-context';
 import { ScheduleWarning } from '@/lib/schedule-warning';
 import { checkCreationAvailability } from '@/server/availability';
-import { availability } from '@/lib/availability';
+import { addDays, startOfLocalDay, tzToday, ymd } from '@/lib/time';
+import { availability, explicitTimeWarnings } from '@/lib/availability';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { prisma } from '@/server/db';
@@ -39,6 +40,58 @@ export function validateVoiceTool(name: string, args: unknown) {
   if (!schema) throw new Error('Unsupported tool');
   return schema.parse(args);
 }
+// Reconcile a lost reply without executing a tool, scheduling reminders or
+// pushing to a connected calendar. A missing row is not proof of a failed write.
+export async function verifyVoiceCreation(userId: string, sessionId: string, callId: string,
+  name: string, input: unknown, projectId?: string) {
+  const args = validateVoiceTool(name, input) as Record<string, unknown>;
+  const key = createHash('sha256').update([userId, sessionId, callId].join(':')).digest('hex');
+  const unknown = { success: false, uncertain: true, error: 'Save unverified. Check the original record before retrying.' };
+  if (name === 'create_task') {
+    const task = await prisma.task.findFirst({
+      where: { userId, idempotencyKey: 'voice:' + key, deletedAt: null, projectId: projectId ?? null,
+        title: String(args.title), startAt: new Date(String(args.scheduledAt)), durationMin: Number(args.durationMin),
+        notes: String(args.notes ?? ''), kind: 'TASK' },
+      select: { ...selection, projectId: true },
+    });
+    return task ? { success: true, task, verified: true, warnings: ['Saved in NexDo. Check reminders and connected calendar sync separately.'] } : unknown;
+  }
+  if (name === 'create_calendar_event') {
+    const event = await prisma.calendarEvent.findUnique({
+      where: { userId, syncKey: 'voice-event:' + key, deletedAt: null, title: String(args.title),
+        startAt: new Date(String(args.startAt)), endAt: new Date(String(args.endAt)),
+        location: String(args.location ?? ''), notes: String(args.notes ?? '') },
+      select: { id: true, title: true, notes: true, location: true, startAt: true, endAt: true, timeZone: true,
+        allDay: true, source: true, connectionId: true, completedAt: true },
+    });
+    return event ? { success: true, event, verified: true, warnings: ['Saved in NexDo. Connected calendar sync is unverified.'] } : unknown;
+  }
+  return unknown;
+}
+
+async function alternatives(userId: string, start: Date, end: Date) {
+  const { loadScheduleContext } = await import('@/server/schedule-intelligence');
+  const context = await loadScheduleContext(userId, new Date(+start - 86400000), 4, undefined, new Date());
+  if (context.contextWarnings?.length) return [];
+  const day = tzToday(context.timeZone, start);
+  const from = new Date(Math.max(Date.now(), +startOfLocalDay(ymd(day), context.timeZone)));
+  const to = startOfLocalDay(ymd(addDays(day, 1)), context.timeZone);
+  const duration = +end - +start;
+  if (duration <= 0 || duration > +to - +from) return [];
+  const step = 15 * 60000;
+  const candidates: number[] = [];
+  for (const slot of availability(context, from, to).slots) {
+    for (let time = Math.ceil(slot.start / step) * step; time + duration <= slot.end; time += step) {
+      if (time !== +start && !explicitTimeWarnings(context, new Date(time), new Date(time + duration)).length) candidates.push(time);
+    }
+  }
+  candidates.sort((a, b) => Math.abs(a - +start) - Math.abs(b - +start));
+  const first = candidates[0];
+  if (!first) return [];
+  const second = candidates.find(t => (first < +start) !== (t < +start)) ?? candidates[1];
+  return (second ? [first, second] : [first]).sort((a, b) => a - b).map(t => new Date(t).toISOString());
+}
+
 export async function executeVoiceTool(userId: string, sessionId: string, callId: string, name: string, input: unknown, projectId?: string) {
   validateVoiceTool(name, input);
   if (isModuleTool(name)) return executeModuleTool(userId, `${sessionId}:${callId}`, name, input);
@@ -52,7 +105,9 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
     const start = new Date(String(name === 'create_task' ? args.scheduledAt : args.startAt));
     const end = name === 'create_task' ? new Date(+start + Number(args.durationMin) * 60000) : new Date(String(args.endAt));
     const warnings = await checkCreationAvailability(userId, start, end, name === 'create_task' ? 'task' : 'event');
-    if (warnings.length) return { success: false, requiresConfirmation: true, warnings, message: 'Explain these scheduling warnings and ask whether to create anyway. Nothing has been saved. Only after explicit agreement retry with allowScheduleConflict true.' };
+    if (warnings.length) return { success: false, requiresConfirmation: true, warnings,
+      ...(name === 'create_calendar_event' ? { alternatives: await alternatives(userId, start, end).catch(() => []) } : {}),
+      message: 'Explain these scheduling warnings and ask whether to create anyway. Nothing has been saved. Only after explicit agreement retry with allowScheduleConflict true.' };
   }
   if (name === 'list_categories') {
     return { success: true, categories: await prisma.category.findMany({ where: { userId }, select: { name: true, kind: true }, take: 100 }) };
@@ -122,12 +177,14 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
     const lifeType = name === 'create_reminder' ? String(args.lifeReminderType ?? (intent?.recognized ? intent.reminderType : 'general')) : null;
     lifeReminder = Boolean(intent?.recognized);
     try {
-      task = await createTask({ userId, projectId, title: intent?.recognized ? intent.title : String(args.title), notes: args.notes as string | undefined, startAt: scheduledAt,
+      let replay = false;
+      task = await createTask({ userId, projectId, onReplay: () => { replay = true; }, title: intent?.recognized ? intent.title : String(args.title), notes: args.notes as string | undefined, startAt: scheduledAt,
         dueAt: name === 'create_reminder' ? new Date(String(args.dueAt ?? intent?.dueDate?.toISOString() ?? args.scheduledAt)) : scheduledAt,
         reminderAt: name === 'create_reminder' ? scheduledAt : null, lifeReminderType: lifeType,
         lifeReminderConfidence: name === 'create_reminder' ? intent?.confidence || 0.9 : null,
         originalUserText: name === 'create_reminder' ? String(args.originalUserText ?? args.title) : null,
         durationMin: name === 'create_reminder' ? 5 : Number(args.durationMin), kind: name === 'create_reminder' ? 'REMINDER' : undefined, idempotencyKey: key });
+      if (replay && name === 'create_task') return verifyVoiceCreation(userId, sessionId, callId, name, input, projectId);
     } catch (error) {
       if (projectId && error instanceof Error && error.message === 'NOT_FOUND') {
         return { success: false, error: 'The selected folder is unavailable. No task was saved. Ask the user to reopen voice from an available folder.' };

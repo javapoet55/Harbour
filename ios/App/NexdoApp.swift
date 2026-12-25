@@ -742,7 +742,23 @@ final class AppModel: ObservableObject {
             guard profile?.id == userID, aiConsent, voiceConsent else { throw APIError.signedOut }
             return try JSONEncoder().encode(response)
         }
-        let response: VoiceToolResponse = try await api.request("/api/realtime/tool", method: "POST", body: body, timeout: 30)
+        let response: VoiceToolResponse
+        do {
+            response = try await api.request("/api/realtime/tool", method: "POST", body: body, timeout: 30)
+        } catch {
+            guard !Task.isCancelled, profile?.id == userID, aiConsent, voiceConsent,
+                  name == "create_task" || name == "create_calendar_event" else { throw error }
+            switch error {
+            case APIError.server(let status, _) where status >= 500, APIError.response(let status) where status >= 500: break
+            case is URLError, is DecodingError, APIError.invalidResponse: break
+            default: throw error
+            }
+            // Older servers reject this strict extra field. Never replay a creation.
+            payload["verifyOnly"] = true
+            response = try await api.request("/api/realtime/tool", method: "POST",
+                body: JSONSerialization.data(withJSONObject: payload), timeout: 10)
+        }
+        guard profile?.id == userID, aiConsent, voiceConsent else { throw APIError.signedOut }
         // Only reconcile this account. A dismissed voice screen does not discard a saved task.
         if profile?.id == userID, response.success, let task = response.task {
             replaceTask(task)
