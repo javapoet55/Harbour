@@ -219,3 +219,30 @@ import Testing
     #expect(SpokenTurn("actually").interrupts("Saved. Anything else?"))
     #expect(!SpokenTurn("wait").interrupts("Please wait"))
 }
+
+@Test func matchingAppointmentAsksForAnotherTimeWithoutOfferingAnOverride() {
+    let options = CalendarConflictChoice.duplicatePrompt(times: ["3:30 PM", "4:30 PM"], retry: false)
+    #expect(options.contains("already") && options.contains("3:30 PM or 4:30 PM"))
+    for line in [options, CalendarConflictChoice.duplicatePrompt(times: [], retry: false),
+                 CalendarConflictChoice.duplicatePrompt(times: [], retry: true)] {
+        #expect(line.contains("time") && line.contains("cancel"))
+        #expect(!line.contains("save anyway"))
+    }
+}
+
+@Test func matchingAppointmentAcceptsOnlyANewExplicitClockOnTheOriginalDay() throws {
+    let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let event = SpokenCalendarPlan.Appointment(title: "Go for shopping", startAt: "2026-12-25T16:00:00-08:00",
+        endAt: "2026-12-25T16:45:00-08:00", location: "Market", notes: "Bring bags", allowScheduleConflict: true)
+    let now = try #require(ServerDate.parse("2026-12-25T15:03:00-08:00"))
+    for words in ["5:30 PM", "at 5:30 p.m.", "Make it 5:30 PM instead."] {
+        let moved = try #require(event.movingAfterDuplicate(words, in: zone, now: now))
+        #expect(moved.startAt == "2026-12-26T01:30:00Z" && moved.endAt == "2026-12-26T02:15:00Z")
+        #expect(moved.allowScheduleConflict == nil && moved.title == event.title)
+        #expect(moved.notes == event.notes && moved.location == event.location)
+    }
+    #expect(event.movingAfterDuplicate("five PM", in: zone, now: now)?.startAt == "2026-12-26T01:00:00Z")
+    for words in ["yes", "save anyway", "4 PM", "3 pm", "5", "5:30", "cancel", "not 5 PM", "5 PM tomorrow"] {
+        #expect(event.movingAfterDuplicate(words, in: zone, now: now) == nil)
+    }
+}

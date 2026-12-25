@@ -12,13 +12,13 @@ import { recordVoiceUsage } from '../query/useVoiceUsage';
 import { useAppearance } from '../store/appearance';
 import { useConsent } from '../store/consent';
 import { useSession } from '../store/session';
-import { calendarPlan, type Appointment } from './calendarPlan';
+import { calendarPlan, moveAppointment, replacementTime, type Appointment } from './calendarPlan';
 import { playSpeech, type SpeechPlayback } from './speech';
 import { VoiceToolExecutor } from './toolExecutor';
 import { endsConversation } from './screened';
 import { VoiceUsageMeter } from './usageMeter';
 
-type Draft = { event: Appointment; sessionId: string; callId: string; dictated: boolean; conflict?: string };
+type Draft = { event: Appointment; sessionId: string; callId: string; dictated: boolean; conflict?: string; duplicateSlots?: Appointment[] };
 type Phase = 'Preparing…' | 'Listening…' | 'Understanding…' | 'Speaking…' | 'Saving…' | '';
 type Recognizer = { listen(): Promise<string>; stop(): Promise<void> };
 const limit = 'Your monthly voice minutes are used up. You can still add an event manually.';
@@ -65,7 +65,7 @@ export function useCalendarDictation(onCancel: () => void) {
     setPhase('');
   }, []);
 
-  const listen = useCallback(async (input = '', conflict = false) => {
+  const listen = useCallback(async (input = '', conflict?: Draft) => {
     if (active.current || !authorized()) return;
     const turn = new AbortController();
     active.current = turn;
@@ -121,7 +121,17 @@ export function useCalendarDictation(onCancel: () => void) {
         if (meter.activeSeconds >= usage.remainingSeconds && valid()) { stop(); setError(limit); }
       }, 1000);
       if (conflict) {
-        for (const prompt of conflictPrompts) {
+        const zone = useSession.getState().profile?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const slots = conflict.duplicateSlots;
+        const choices = slots?.map(slot => new Intl.DateTimeFormat('en-US', {
+          hour: 'numeric', minute: '2-digit', timeZone: zone,
+        }).format(new Date(slot.startAt))).join(' or ');
+        const prompts = slots ? [
+          'That event is already on your calendar at that time.' + (choices ? ' I found ' + choices + '.' : '') +
+            ' What other time would you like? You can also say cancel.',
+          'Please say a different time with A M or P M, or say cancel.',
+        ] : conflictPrompts;
+        for (const prompt of prompts) {
           if (!valid() || !canSpeak() || !(await speak(prompt)) || !valid() || !canSpeak()) return;
           setPhase('Listening…');
           listening = true;
@@ -129,6 +139,11 @@ export function useCalendarDictation(onCancel: () => void) {
           listening = false;
           if (!valid() || !canSpeak()) return;
           const choice = conflictChoice(answer);
+          if (slots) {
+            const revised = replacementTime(conflict.event, slots, answer, zone);
+            if (revised) return revised;
+            if (choice === 'save') continue;
+          }
           if (choice !== 'unclear') return choice;
         }
         return;
@@ -200,8 +215,24 @@ export function useCalendarDictation(onCancel: () => void) {
     return () => { listener.remove(); reset(); };
   }, [allowed, listen, reset]));
 
+  function selectSlot(target: Draft, event: Appointment) {
+    if (!authorized() || (active.current && active.current !== conflictTurn.current)) return;
+    stop();
+    setError('');
+    setDraft({ event, sessionId: target.sessionId, callId: randomUUID(), dictated: target.dictated });
+  }
+
+  async function resolveConflict(blocked: Draft) {
+    const choice = await listen('', blocked);
+    if (!choice || !authorized() || active.current) return;
+    if (typeof choice === 'object') selectSlot(blocked, choice);
+    else if (choice === 'cancel') onCancel();
+    else if (choice === 'again') { reset(); await listen(); }
+    else if (choice === 'save' && !blocked.duplicateSlots) await save(blocked);
+  }
+
   async function save(target = draft): Promise<void> {
-    if (!owner || !target || !authorized()) return;
+    if (!owner || !target || target.duplicateSlots || !authorized()) return;
     if (target.conflict && active.current && active.current === conflictTurn.current) stop();
     if (active.current) return;
     if (Date.parse(target.event.startAt) <= Date.now()) {
@@ -221,18 +252,23 @@ export function useCalendarDictation(onCancel: () => void) {
       const result = await executor.execute({
         name: 'create_calendar_event', sessionId: target.sessionId, callId: target.callId,
         args: { ...target.event, ...(target.conflict ? { allowScheduleConflict: true } : {}) },
-      }) as { success: boolean; requiresConfirmation?: boolean; warnings?: string[]; error?: string };
+      }) as { success: boolean; duplicate?: boolean; alternatives?: string[]; requiresConfirmation?: boolean; warnings?: string[]; error?: string };
       if (active.current !== turn || !authorized()) return;
-      if (result.requiresConfirmation) {
+      if (result.duplicate) {
+        const duplicateSlots = (result.alternatives ?? []).map(at => moveAppointment(target.event, Date.parse(at)))
+          .filter((slot): slot is Appointment => !!slot).slice(0, 2);
+        const blocked = { ...target, conflict: 'This event already exists. Choose a different time or cancel.', duplicateSlots };
+        setDraft(blocked);
+        if (target.dictated && canSpeak()) {
+          active.current = null;
+          await resolveConflict(blocked);
+        }
+      } else if (result.requiresConfirmation) {
         const blocked = { ...target, conflict: result.warnings?.join('\n') || 'This overlaps your schedule.' };
         setDraft(blocked);
         if (target.dictated && !target.conflict && canSpeak()) {
           active.current = null;
-          const choice = await listen('', true);
-          if (!choice || !authorized() || active.current) return;
-          if (choice === 'cancel') onCancel();
-          if (choice === 'again') { reset(); await listen(); }
-          if (choice === 'save') await save(blocked);
+          await resolveConflict(blocked);
         }
       } else if (result.success) {
         const saved = (result as { event?: Appointment & { id?: string } }).event;
@@ -250,5 +286,5 @@ export function useCalendarDictation(onCancel: () => void) {
     }
   }
 
-  return { interrupt: () => interrupt.current?.(), allowed, phase, draft, message, error, typed, setTyped, listen, stop, reset, save };
+  return { selectSlot, resolveConflict, interrupt: () => interrupt.current?.(), allowed, phase, draft, message, error, typed, setTyped, listen, stop, reset, save };
 }

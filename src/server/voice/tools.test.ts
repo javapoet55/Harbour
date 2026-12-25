@@ -209,3 +209,31 @@ it('rejects rephrased duplicates even on Save anyway, without repeating external
   expect(mocks.tasks).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({userId:'u',deletedAt:null,
     startAt:{gte:new Date(args.scheduledAt),lt:new Date('2099-01-01T10:01:00Z')}})}));
 });
+
+it.each(['before write', 'under lock'])('offers available alternatives for a duplicate detected %s', async stage => {
+  if (stage === 'under lock') mocks.events.mockResolvedValueOnce([]);
+  mocks.events.mockResolvedValueOnce([{ title: 'Go for shopping', syncKey: 'old' }]);
+  mocks.context.mockResolvedValueOnce({ timeZone: 'UTC', workingDays: '0,1,2,3,4,5,6',
+    workStart: '09:00', workEnd: '17:00', bufferMinutes: 0, tasks: [],
+    events: [{ id: 'old', title: 'Private', startAt: new Date('2099-01-01T16:00:00Z'),
+      endAt: new Date('2099-01-01T16:30:00Z') }] });
+  const result = await executeVoiceTool('u', 's', 'new', 'create_calendar_event', {
+    title: 'Go for shopping', startAt: '2099-01-01T16:00:00Z', endAt: '2099-01-01T16:30:00Z',
+    allowScheduleConflict: true,
+  });
+  expect(result).toMatchObject({ success: false, duplicate: true,
+    alternatives: ['2099-01-01T15:30:00.000Z', '2099-01-01T16:30:00.000Z'] });
+  expect(result).not.toHaveProperty('requiresConfirmation');
+  expect(JSON.stringify(result)).not.toContain('Private');
+  expect(mocks.eventSave).not.toHaveBeenCalled();
+  expect(pushEventToExternal).not.toHaveBeenCalled();
+});
+
+it('keeps a duplicate blocked even if availability cannot be loaded', async () => {
+  mocks.events.mockResolvedValueOnce([{ title: 'Dentist', syncKey: 'old' }]);
+  mocks.context.mockRejectedValueOnce(new Error('offline'));
+  expect(await executeVoiceTool('u', 's', 'new', 'create_calendar_event', {
+    title: 'Dentist', startAt: args.scheduledAt, endAt: '2099-01-01T10:30:00Z',
+  })).toMatchObject({ success: false, duplicate: true, alternatives: [] });
+  expect(mocks.eventSave).not.toHaveBeenCalled();
+});

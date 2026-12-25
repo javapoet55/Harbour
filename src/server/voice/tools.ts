@@ -93,6 +93,17 @@ async function alternatives(userId: string, start: Date, end: Date) {
   return (second ? [first, second] : [first]).sort((a, b) => a - b).map(t => new Date(t).toISOString());
 }
 
+// A duplicate cannot be overridden. Offer other slots only after releasing
+// the write lock, including when a concurrent request won the insert.
+async function duplicateEvent(userId: string, start: Date, end: Date) {
+  return {
+    success: false, duplicate: true,
+    error: 'A matching event already exists at that time. Nothing new was added.',
+    message: 'Ask for a different time or cancel. Never retry this slot with a conflict override.',
+    alternatives: await alternatives(userId, start, end).catch(() => []),
+  };
+}
+
 export async function executeVoiceTool(userId: string, sessionId: string, callId: string, name: string, input: unknown, projectId?: string) {
   validateVoiceTool(name, input);
   if (isModuleTool(name)) return executeModuleTool(userId, `${sessionId}:${callId}`, name, input);
@@ -107,7 +118,8 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
     const start = new Date(String(event ? args.startAt : args.scheduledAt));
     const key = (event ? 'voice-event:' : 'voice:') + createHash('sha256').update([userId, sessionId, callId].join(':')).digest('hex');
     if (await existingVoiceItem(prisma, userId, String(args.title), start, projectId, event, key)) {
-      return { success: false, duplicate: true, error: 'A matching ' + (event ? 'event' : 'task') + ' already exists at that time. Nothing new was added.' };
+      if (event) return duplicateEvent(userId, start, new Date(String(args.endAt)));
+      return { success: false, duplicate: true, error: 'A matching task already exists at that time. Nothing new was added.' };
     }
   }
   if (['create_task', 'create_calendar_event'].includes(name) && args.allowScheduleConflict !== true) {
@@ -150,7 +162,7 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
       if (!saved) throw error;
       return saved;
     });
-    if (!event) return { success: false, duplicate: true, error: 'A matching event already exists at that time. Nothing new was added.' };
+    if (!event) return duplicateEvent(userId, startAt, endAt);
     // The event is saved; a calendar write failure is reported, never allowed to undo or repeat the save.
     const calendarPush = await pushEventToExternal(userId, event.id, { skipPushed: true });
     const warning = calendarPushWarning(calendarPush);

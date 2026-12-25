@@ -161,6 +161,13 @@ struct SpokenTaskPlan: Decodable, Sendable {
 enum CalendarConflictChoice: Equatable {
     case save, dictateAgain, cancel, unclear
 
+    static func duplicatePrompt(times: [String], retry: Bool) -> String {
+        if retry { return "Please say a different time with A M or P M, or say cancel." }
+        let choices = times.isEmpty ? "" : " I found " + times.joined(separator: " or ") + "."
+        return "That event is already on your calendar at that time." + choices +
+            " What other time would you like? You can also say cancel."
+    }
+
     static let prompt = "This time conflicts with your schedule. What would you like to do? Say save anyway, dictate again, or cancel."
     static let retry = "I didn’t catch that. Please say save anyway, dictate again, or cancel."
 
@@ -195,6 +202,29 @@ struct SpokenCalendarPlan: Decodable, Sendable {
             guard duration > 0, duration <= 7 * 86400 else { return nil }
             let finish = ISO8601DateFormatter().string(from: proposed.addingTimeInterval(duration))
             return Appointment(title: title, startAt: instant, endAt: finish, location: location, notes: notes)
+        }
+
+        // Only a final, unambiguous clock reply may change the draft. Keep
+        // the original local day, duration and details. Never inherit approval.
+        func movingAfterDuplicate(_ words: String, in zone: TimeZone, now: Date = Date()) -> Appointment? {
+            let hours = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+            let text = words.lowercased().replacingOccurrences(of: ".", with: "")
+                .split(whereSeparator: \.isWhitespace)
+                .map { word in hours.firstIndex(of: String(word)).map { String($0 + 1) } ?? String(word) }
+                .joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+            guard let match = text.wholeMatch(of: #/(?:(?:at|try|make it|how about|change it to|move it to) )?(0?[1-9]|1[0-2])(?::([0-5][0-9]))? ?([ap]) ?m(?: instead| please)?/#),
+                  let hour = Int(match.1), let original = ServerDate.parse(startAt) else { return nil }
+            let minute = match.2.flatMap { Int($0) } ?? 0
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let clock = hour % 12 + (match.3 == "p" ? 12 : 0)
+            guard let start = calendar.date(bySettingHour: clock, minute: minute, second: 0,
+                                            of: original, matchingPolicy: .strict),
+                  calendar.isDate(start, inSameDayAs: original),
+                  !calendar.isDate(start, equalTo: original, toGranularity: .minute),
+                  calendar.date(bySettingHour: clock, minute: minute, second: 0, of: original,
+                                matchingPolicy: .strict, repeatedTimePolicy: .last) == start else { return nil }
+            return moving(to: ISO8601DateFormatter().string(from: start), now: now)
         }
 
         func displayRange(in zone: TimeZone) -> String? {

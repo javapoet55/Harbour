@@ -117,9 +117,15 @@ function AndroidCalendarVoice({ onClose }: Pick<AddTaskByVoiceViewProps, 'onClos
             {!!voice.draft?.conflict && <>
               <Text style={{ color: colors.danger }}>{voice.draft.conflict}</Text>
               {(voice.phase === 'Speaking…' || voice.phase === 'Listening…') &&
-                <Text style={[typography.body, { color: colors.ink }]}>{voice.phase} Say “Save anyway”, “Dictate again”, or “Cancel”.</Text>}
+                <Text style={[typography.body, { color: colors.ink }]}>{voice.phase} {voice.draft.duplicateSlots ? 'Say a different time with AM or PM, or say “Cancel”.' : 'Say “Save anyway”, “Dictate again”, or “Cancel”.'}</Text>}
             </>}
-            {action(voice.phase === 'Saving…' ? voice.phase : voice.draft?.conflict ? 'Save anyway' : 'Create Event',
+            {voice.draft?.duplicateSlots ? <>
+              {voice.draft.duplicateSlots.map(slot => (
+                <View key={slot.startAt}>{action(scheduleLabel(slot.startAt, zone),
+                  () => voice.draft && voice.selectSlot(voice.draft, slot), true)}</View>
+              ))}
+              {!voice.phase && action('Say another time', () => { if (voice.draft) void voice.resolveConflict(voice.draft); })}
+            </> : action(voice.phase === 'Saving…' ? voice.phase : voice.draft?.conflict ? 'Save anyway' : 'Create Event',
               () => void voice.save(), true, voice.phase === 'Saving…')}
             {action('Dictate again', () => { voice.reset(); void voice.listen(); }, false, voice.phase === 'Saving…')}
             {action('Cancel', close, false, voice.phase === 'Saving…')}
