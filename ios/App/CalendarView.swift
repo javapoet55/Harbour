@@ -546,6 +546,41 @@ struct CalendarView: View {
             .fixedSize(horizontal: true, vertical: true)
     }
 
+    private func upcomingDayName(_ name: String, deadline: String?) -> some View {
+        let amber: Color = colorScheme == .dark ? .yellow : Color(red: 0.55, green: 0.28, blue: 0)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(.headline)
+            if let deadline {
+                SwiftUI.Label(deadline, systemImage: "flag.fill")
+                    .font(.caption.bold()).foregroundStyle(amber)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func upcomingHeader(_ day: Date, name: String, today: Bool, total: Int,
+                                deadline: String?, isOpen: Bool) -> some View {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        let tileColor: Color = today ? calendarAccent.opacity(0.16) : Color.secondary.opacity(0.09)
+        return HStack(spacing: 12) {
+            VStack(spacing: 0) {
+                Text(label(day, "MMM").uppercased()).font(.caption2.bold())
+                Text(label(day, "d")).font(.title3.bold()).monospacedDigit()
+            }
+            .foregroundStyle(today ? calendarAccent : Color.primary)
+            .frame(minWidth: 46, minHeight: 48)
+            .padding(.horizontal, 2)
+            .background(tileColor, in: RoundedRectangle(cornerRadius: 11))
+            layout {
+                upcomingDayName(name, deadline: deadline)
+                upcomingCount(total)
+            }
+            Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                .font(.caption.bold()).foregroundStyle(Color.nexdoSecondary)
+        }.padding(12).contentShape(Rectangle())
+    }
+
     private func upcomingCard(_ day: Date) -> some View {
         let key = dates.key(day)
         let isOpen = expandedUpcomingDays.contains(key)
@@ -556,9 +591,7 @@ struct CalendarView: View {
         let name = today ? "Today" : tomorrow ? "Tomorrow" : label(day, "EEEE")
         let deadline = "\(due) \(due == 1 ? "deadline" : "deadlines")"
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let layout = typeSize >= .xxLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 8))
+        let description = dayTitle(day, true) + ", " + itemCount(total) + (due > 0 ? ", " + deadline : "")
         return VStack(spacing: 0) {
             Button {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
@@ -566,32 +599,11 @@ struct CalendarView: View {
                     else { expandedUpcomingDays.insert(key) }
                 }
             } label: {
-                HStack(spacing: 12) {
-                    VStack(spacing: 0) {
-                        Text(label(day, "MMM").uppercased()).font(.caption2.bold())
-                        Text(label(day, "d")).font(.title3.bold().monospacedDigit())
-                    }
-                    .foregroundStyle(today ? calendarAccent : Color.primary)
-                    .frame(minWidth: 46, minHeight: 48)
-                    .padding(.horizontal, 2)
-                    .background(today ? calendarAccent.opacity(0.16) : Color.secondary.opacity(0.09),
-                                in: RoundedRectangle(cornerRadius: 11))
-                    layout {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(name).font(.headline)
-                            if due > 0 {
-                                Label(deadline, systemImage: "flag.fill").font(.caption.bold())
-                                    .foregroundStyle(colorScheme == .dark ? Color.yellow : Color(red: 0.55, green: 0.28, blue: 0))
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        upcomingCount(total)
-                    }
-                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                        .font(.caption.bold()).foregroundStyle(Color.nexdoSecondary)
-                }.padding(12).contentShape(Rectangle())
+                upcomingHeader(day, name: name, today: today, total: total,
+                               deadline: due > 0 ? deadline : nil, isOpen: isOpen)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(dayTitle(day, true) + ", " + itemCount(total) + (due > 0 ? ", " + deadline : ""))
+            .accessibilityLabel(description)
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
             .accessibilityHint(isOpen ? "Collapse this day" : "Expand this day")
             .accessibilityIdentifier("calendar.upcoming." + key)
