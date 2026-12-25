@@ -14,8 +14,12 @@ const headers = { 'Cache-Control': 'private, no-store' };
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
-    if (!allowUnscreenedMedia) return mediaRefusal();
     const consent = await req.json().catch(() => null);
+    if (!allowUnscreenedMedia) {
+      return consent?.scope === 'calendar'
+        ? mediaRefusal('Update NexDo to add appointments by voice, or add the event manually in Calendar.')
+        : mediaRefusal();
+    }
     if (consent?.consent !== true) return Response.json({ error: 'Allow voice sharing before starting.' }, { status: 400, headers });
     if (blockedInput(consent.foodContext)) return blockedResponse();
     const key = process.env.OPENAI_API_KEY;

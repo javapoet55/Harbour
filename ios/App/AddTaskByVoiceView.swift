@@ -113,7 +113,7 @@ private struct VoiceConversationView: View {
     private var needsConsent: Bool { !model.aiConsent || !model.voiceConsent }
 
     @StateObject private var spoken = SpokenTaskSession(input: DeviceTaskSpeechInput())
-    private var usesDeviceDictation: Bool { !calendarOnly && foodContext == nil }
+    private var usesDeviceDictation: Bool { foodContext == nil }
     private var phase: VoicePhase { usesDeviceDictation ? spoken.phase : voice.phase }
     private var muted: Bool { usesDeviceDictation ? spoken.phase == .paused : voice.muted }
     private var transcript: String { usesDeviceDictation ? spoken.transcript : voice.transcript }
@@ -137,7 +137,7 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Tell me the event, date, and time. I’ll add it to your calendar." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Say the event, date, start time and duration. Review it before saving." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
                         if usesDeviceDictation && !needsConsent {
@@ -154,7 +154,9 @@ private struct VoiceConversationView: View {
                             }
                             .voicePrimary()
                         }
-                        if let warning = spoken.conflict {
+                        if let appointment = spoken.appointment {
+                            reviewAppointment(appointment)
+                        } else if let warning = spoken.conflict {
                             Text(warning).multilineTextAlignment(.center)
                             Button("Save anyway") { spoken.confirmConflict() }.voicePrimary()
                             Button("Cancel") { spoken.stop() }
@@ -188,11 +190,11 @@ private struct VoiceConversationView: View {
                         }
                         if usesDeviceDictation && !needsConsent && spoken.canUseKeyboard && !starting {
                             VStack(spacing: 12) {
-                                TextField(askMode ? "Dictate or type your question" : "Dictate or type your task", text: $taskDraft, axis: .vertical)
+                                TextField(calendarOnly ? "Dictate or type your event" : askMode ? "Dictate or type your question" : "Dictate or type your task", text: $taskDraft, axis: .vertical)
                                     .textFieldStyle(.roundedBorder)
                                     .lineLimit(1...5)
                                     .accessibilityIdentifier("voice-task-draft")
-                                Button(askMode ? "Ask Nexdo" : "Send task") {
+                                Button(calendarOnly ? "Review event" : askMode ? "Ask Nexdo" : "Send task") {
                                     spoken.submitKeyboard(taskDraft) { dismiss() }
                                     taskDraft = ""
                                 }
@@ -242,7 +244,7 @@ private struct VoiceConversationView: View {
                     Spacer()
                     Button {
                         if usesDeviceDictation {
-                            if askMode && phase == .listening && transcript.isEmpty { spoken.stop(); dismiss() }
+                            if (calendarOnly || askMode) && phase == .listening && transcript.isEmpty { spoken.stop(); dismiss() }
                             else if spoken.canUseKeyboard && !taskDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 spoken.submitKeyboard(taskDraft, closeAfterSave: true) { dismiss() }
                                 taskDraft = ""
@@ -386,6 +388,7 @@ private struct VoiceConversationView: View {
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
+                 : calendarOnly ? "Your iPhone transcribes your voice. OpenAI uses the text to prepare an event. Nothing is saved until you tap Create Event."
                  : askMode && usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your question and relevant account details to answer. Review proposed changes before approving them."
                  : usesDeviceDictation ? "Your iPhone transcribes your voice.\nOpenAI uses your first name, transcript\nand last task for replies. No calls or emails."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
@@ -404,6 +407,26 @@ private struct VoiceConversationView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: usesDeviceDictation && !askMode ? .center : .leading)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func reviewAppointment(_ event: SpokenCalendarPlan.Appointment) -> some View {
+        let zone = TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current
+        let format = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: zone)
+        return VStack(spacing: 12) {
+            Text(event.title).font(.headline)
+            if let start = ServerDate.parse(event.startAt), let end = ServerDate.parse(event.endAt) {
+                Text(start.formatted(format) + " – " + end.formatted(format))
+                Text(zone.identifier).font(.caption)
+            }
+            if !event.location.isEmpty { Label(event.location, systemImage: "mappin") }
+            if !event.notes.isEmpty { Text(event.notes) }
+            if let warning = spoken.conflict { Text(warning).foregroundStyle(.orange) }
+            Button(spoken.conflict == nil ? "Create Event" : "Save anyway") {
+                spoken.confirmAppointment()
+            }.voicePrimary().accessibilityIdentifier("voice-calendar-confirm")
+            Button("Dictate again") { spoken.stop(); startupRequest = UUID() }
+            Button("Cancel") { spoken.stop(); dismiss() }
+        }.multilineTextAlignment(.center)
     }
 
     private var canRouteSpeaker: Bool {
@@ -438,7 +461,7 @@ private struct VoiceConversationView: View {
             if usesDeviceDictation {
                 guard scenePhase != .background else { return }
                 usageOwner = owner
-                await spoken.start(model: model, executor: executor, askMode: askMode) { dismiss() }
+                await spoken.start(model: model, executor: executor, askMode: askMode, calendarOnly: calendarOnly) { dismiss() }
                 return
             }
             let credential = try await model.voiceTaskSession(calendarOnly: calendarOnly, foodContext: foodContext)
@@ -458,7 +481,7 @@ private struct VoiceConversationView: View {
     }
     private func beginAutomaticRecovery(resetAttempts: Bool = false) {
         if resetAttempts { recoveryAttempt = 0; startupError = nil }
-        guard recoveryTask == nil, voice.phase == .connectionLost else { return }
+        guard !usesDeviceDictation, recoveryTask == nil, voice.phase == .connectionLost else { return }
         recovering = true
         recoveryTask = Task { @MainActor in
             defer { recoveryTask = nil; recovering = false }

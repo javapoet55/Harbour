@@ -105,3 +105,21 @@ import Testing
     #expect(SpokenTaskConfirmation.when(later, timeZone: zone, now: now).hasPrefix("tomorrow at "))
     #expect(SpokenTaskConfirmation.when(later, timeZone: "UTC", now: now).hasPrefix("today at "))
 }
+
+@Test func calendarVoiceNeverUsesTaskDefaultsOrPlannerConflictApproval() throws {
+    let raw = #"{"action":"review","title":"Dentist","location":"Suite 4","startAt":"2099-01-01T11:00:00-08:00","endAt":"2099-01-01T11:30:00-08:00","allowScheduleConflict":true}"#
+    func parse(_ text: String) throws -> SpokenCalendarPlan {
+        try JSONDecoder().decode(SpokenCalendarPlan.self, from: Data(text.utf8))
+    }
+    let event = try parse(raw).appointment()
+    #expect(event.title == "Dentist" && event.location == "Suite 4")
+    #expect(event.allowScheduleConflict == nil)
+    let args = try JSONSerialization.jsonObject(with: JSONEncoder().encode(event)) as? [String: String]
+    #expect(args?["startAt"] == "2099-01-01T11:00:00-08:00")
+    #expect(args?["scheduledAt"] == nil && args?["taskId"] == nil)
+    #expect(throws: Error.self) { try parse(raw.replacingOccurrences(of: "review", with: "create")) }
+    #expect(throws: Error.self) { try parse(raw.replacingOccurrences(of: "review", with: "clarify")).appointment() }
+    #expect(throws: Error.self) { try parse(raw.replacingOccurrences(of: "11:30", with: "10:30")).appointment() }
+    #expect(throws: Error.self) { try parse(raw).appointment(now: .distantFuture) }
+    #expect(throws: Error.self) { try parse(#"{"action":"review","title":"Dentist"}"#).appointment() }
+}
