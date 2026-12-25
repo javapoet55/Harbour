@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useRef } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useSession } from '../store/session';
@@ -11,6 +11,7 @@ import { useVoiceSession } from '../voice/useVoiceSession';
 import type { VoiceScope } from '../voice/protocol';
 import type { FoodVoiceContext } from '../features/shopping/foodVoice';
 import { brand, useTheme } from '../theme';
+import { AndroidTaskVoice } from './AndroidTaskVoice';
 import { CalendarPushNote } from './CalendarPushNote';
 import { withAlpha } from './SignInBackdrop';
 import { TaskSymbol } from './TaskSymbol';
@@ -61,7 +62,13 @@ const FOOD_CONSENT_BODY =
 const CONSENT_BODY =
   'Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.';
 
-export function AddTaskByVoiceView({ askMode = false, calendarOnly = false, foodContext, onClose, projectId }: AddTaskByVoiceViewProps) {
+export function AddTaskByVoiceView(props: AddTaskByVoiceViewProps) {
+  if (Platform.OS === 'android' && !props.askMode && !props.calendarOnly && !props.foodContext)
+    return <AndroidTaskVoice projectId={props.projectId} onClose={props.onClose} />;
+  return <LegacyVoiceView {...props} />;
+}
+
+function LegacyVoiceView({ askMode = false, calendarOnly = false, foodContext, onClose, projectId }: AddTaskByVoiceViewProps) {
   /**
    * `dismiss()`, at most once. Close and Done dismiss, and the session's own close (`voice.onClose`) dismisses a
    * tick later. SwiftUI ignores the second call; `router.back()` would pop the screen underneath (4fa8e21).

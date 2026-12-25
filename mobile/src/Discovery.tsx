@@ -1,8 +1,11 @@
+import { useState } from 'react';
+import { ListenVideoPicks } from './ListenVideoPicks';
+import { ListenInterestEditor } from './ListenInterestEditor';
 import {RadioCard} from './Radio';
 import type { Reader } from './use-reader';
 import { Alert, Linking, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { getApi } from './api';
-import { discoveryFilters, browseSources, topics, discoveryLanguages, openLabel, type DiscoveryData } from './listen-discovery';
+import { discoveryFilters, browseSources, openLabel, type DiscoveryData } from './listen-discovery';
 import { useDiscovery } from './use-discovery';
 
 const path='/api/listen/discovery';
@@ -14,28 +17,29 @@ function Chip({label,active=false,press,disabled=false}:{label:string;active?:bo
     <Text style={{fontWeight:'600',color:active?'white':'#35235e'}}>{label}</Text>
   </Pressable>;
 }
-export function Discovery({library=false,reader}:{library?:boolean;reader:Reader}){
+export function Discovery({library=false,reader,owner}:{library?:boolean;reader:Reader;owner:string}){
   const s=useDiscovery(load,post),dark=useColorScheme()==='dark';
+  const [videos,setVideos]=useState(false);
   const rows=library?s.data?.saved??[]:s.items;
   const color=dark?'#f6f3ff':'#251844';
   return <>
-    {!library&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
+    {!library&&!videos&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
     <View style={[styles.panel,{backgroundColor:dark?'#17142b':'#fff'}]}>
     <Text style={[styles.heading,{color}]}>{library?'Saved for later':'Your daily picks'}</Text>
     <View style={styles.row}>
-      {!library&&s.data&&<Chip label={s.editing?'Close':'Interests'} press={()=>s.edit(!s.editing)}/>}
-      <Chip label="Refresh" press={()=>s.reload(library)} disabled={s.busy}/>
+      {!library&&s.data&&<Chip label={s.editing?'Close':'Interests'} press={()=>s.edit(!s.editing)} disabled={s.busy}/>}
+      {!videos&&!s.editing&&<Chip label="Refresh" press={()=>s.reload(library)} disabled={s.busy}/>}
     </View>
     {!!s.status&&<Text accessibilityLiveRegion="polite" style={{color}}>{s.status}</Text>}
     {!!s.error&&<Text accessibilityRole="alert" style={{color}}>{s.error}</Text>}
     {!s.data&&!s.error&&<Text style={{color}}>Loading picks…</Text>}
-    {s.editing&&<>
-      <Text style={{color}}>Choose at least one topic</Text>
-      <View style={styles.row}>{topics.map(t=><Chip key={t.id} label={t.label} active={s.interests.includes(t.id)} press={()=>s.toggle(t.id)}/>)}</View>
-      <Text style={{color}}>Original language</Text>
-      <View style={styles.row}>{discoveryLanguages.map(l=><Chip key={l} label={l} active={s.language===l} press={()=>s.setLanguage(l)}/>)}</View>
-      <Chip label="Save interests" active disabled={s.busy||!s.interests.length} press={s.apply}/>
-    </>}
+    {s.editing&&s.data&&<ListenInterestEditor data={s.data} busy={s.busy} color={color} apply={s.applySettings}/>}
+    {!s.editing&&s.data&&<View style={styles.row}>
+      <Chip label={library?'Saved picks':'Articles & audio'} active={!videos} press={()=>setVideos(false)}/>
+      <Chip label={library?'Saved videos':'Videos'} active={videos} press={()=>setVideos(true)}/>
+    </View>}
+    {!s.editing&&videos&&s.data&&<ListenVideoPicks key={owner+':'+String(library)} owner={owner} interests={s.data.interests} savedOnly={library}/>}
+    {!s.editing&&!videos&&<>
     {!library&&s.data&&<>
       <View style={styles.row}>{discoveryFilters.map(filter=><Chip key={filter} label={filter} active={s.filter===filter} press={()=>s.setFilter(filter)}/>)}</View>
       {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>
@@ -69,6 +73,7 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
         </View>
       </View>;
     })}
+    </>}
   </View></>;
 }
 const styles=StyleSheet.create({
