@@ -1,0 +1,65 @@
+name: NexDo Android Calendar 161 standalone test APK
+on:
+  push:
+    branches: ['build/android-calendar-161']
+permissions:
+  contents: read
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      EXPO_PUBLIC_API_URL: https://app.nexdoapp.com
+      CI: '1'
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '7fb5ff83eb4bce505f32b6a26699ec8145cddab7'
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - name: Generate Android project
+        run: npx --no-install expo prebuild --platform android --no-install
+      - name: Use a temporary test signing key for this build only
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=NexDo Internal Test"
+          cp "$RUNNER_TEMP/test.keystore" android/app/debug.keystore
+      - name: Assemble self-contained test APK
+        working-directory: mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a,armeabi-v7a -x lintVitalRelease --console=plain
+      - name: Check signing, app identity, mic permission and offline JS bundle
+        run: |
+          set -eo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs "$apk"
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep "^package: name='com.pinslots.nexdo'" "$RUNNER_TEMP/badging"
+          grep 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/badging"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/entries"
+          grep '^assets/index.android.bundle$' "$RUNNER_TEMP/entries"
+          unzip -p "$apk" assets/index.android.bundle > "$RUNNER_TEMP/bundle"
+          grep -aq 'Start listening' "$RUNNER_TEMP/bundle"
+          grep -aq 'Type event details' "$RUNNER_TEMP/bundle"
+          cp "$apk" NexDo-calendar-161.apk
+          sha256sum NexDo-calendar-161.apk | tee NexDo-calendar-161.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexDo-Android-Calendar-161
+          path: |
+            mobile/NexDo-calendar-161.apk
+            mobile/NexDo-calendar-161.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
