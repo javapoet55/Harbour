@@ -186,6 +186,7 @@ describe('Task Details without business research', () => {
     expect(screen.queryByText('TASK INFORMATION')).toBeNull();
     expect(screen.getByText('Start task')).toBeTruthy();
 
+    await fireEvent.press(screen.getByTestId('panel-notes'));
     await fireEvent(screen.getByTestId('detail-notes'), 'focus');
     expect(screen.queryByTestId('detail-footer')).toBeNull();
     await fireEvent(screen.getByTestId('detail-notes'), 'blur');
@@ -203,7 +204,7 @@ describe('Task Details without business research', () => {
     expect(gradient.props.colors).toEqual(['#00AD63', '#007D75']);
     expect(StyleSheet.flatten(screen.getByText('Mark complete').props.style).color).toBe('#FFFFFF');
     // The gradient Save keeps its place after Mark complete.
-    expect(screen.getByTestId('detail-save')).toBeTruthy();
+    expect(screen.queryByTestId('detail-save')).toBeNull();
     expect(screen.queryByTestId('detail-save-surface')).toBeNull();
   });
 });

@@ -1,10 +1,13 @@
+import { useProjects } from '../../src/query/useProjects';
+import { isClarificationCandidate } from '../../src/lib/taskClarification';
+import { detectTaskAction } from '../../src/lib/taskActionDetector';
 import { useShoppingTripLink } from '../../src/features/shopping/useShoppingTripLink';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoLogoMark, TaskSymbol, Text } from '../../src/components';
@@ -32,7 +35,7 @@ import { lifeReminderLabel } from '../../src/lib/taskLabels';
 import { dayKey, isDone, startOfDay } from '../../src/lib/taskQuery';
 import { queryKeys } from '../../src/query/keys';
 import {
-  useCompleteTask,
+  useCompleteTask, useDeleteTask,
   useSaveClarifiedStep,
   useStartTask,
   useTask,
@@ -159,6 +162,10 @@ export default function TaskDetail() {
   const [hasBusinessResearch, setHasBusinessResearch] = useState(false);
   // `showMoreDetails` (`:15`); an `initialSection` turns it on (`:81-82`).
   const [showMoreDetails, setShowMoreDetails] = useState(section === 'notes' || section === 'schedule');
+  const [openedAt] = useState(() => Date.now());
+  const [editingLink, setEditingLink] = useState(false);
+  const projects = useProjects();
+  const remove = useDeleteTask();
   const [detailsMenuOpen, setDetailsMenuOpen] = useState(false);
   const [titleLinksOpen, setTitleLinksOpen] = useState(false);
   // `@FocusState focus` (`:18`): the footer hides while any of these fields has focus (`:95-97`).
@@ -200,7 +207,7 @@ export default function TaskDetail() {
   // (TaskActionView.swift:10, `:36`): the two branches are mutually exclusive.
   const hasContactAction = contactAction !== undefined;
   // `blocked` (TaskDetailsView.swift:25)
-  const blocked = update.isPending || complete.isPending || clarify.isPending || startTask.isPending || focusBusy;
+  const blocked = remove.isPending || update.isPending || complete.isPending || clarify.isPending || startTask.isPending || focusBusy;
   // `dirty` (TaskDetailsView.swift:26)
   const dirty = !draftsEqual(current, original) || newStep.trim().length > 0;
   const valid = isDraftValid(current);
@@ -274,9 +281,34 @@ export default function TaskDetail() {
     else flip();
   };
 
+  const startDisabled = blocked || !canStartTask(task.status, isDone(task));
   const scheduleAt = current.schedule;
   const reminderLabel = lifeReminderLabel(task);
 
+
+  const folder = projects.data?.projects.find(item => item.id === current.projectId)?.name
+    ?? (current.projectId ? 'Assigned folder' : 'No folder');
+  const history = isDone(task) && !!detectTaskAction(task.title, openedAt, zone);
+  const showAction = history || (!isDone(task) && task.status !== 'CANCELLED' &&
+    (hasContactAction || (!task.subtasks?.length && isClarificationCandidate(task.title))));
+  const datePart = (options: Intl.DateTimeFormatOptions) => scheduleAt === null ? '' :
+    new Intl.DateTimeFormat('en-US', { ...options, timeZone: zone }).format(scheduleAt);
+  const more = (
+    <Pressable accessibilityRole="button" accessibilityLabel="More task actions" disabled={blocked}
+      style={styles.close} onPress={() => Alert.alert('Task actions', undefined, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete task', style: 'destructive', onPress: () =>
+          Alert.alert('Delete this task and cancel its reminders?', undefined, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete task', style: 'destructive', onPress: () => remove.mutate(task.id, {
+              onSuccess: () => router.back(),
+              onError: () => Alert.alert('Couldn’t delete task', 'Please try again.'),
+            }) },
+          ]) },
+      ])}>
+      <Ionicons name="ellipsis-horizontal" color={headerAccent} size={22} />
+    </Pressable>
+  );
   return (
     // The keyboard OVERLAYS the window on Android (edge to edge) rather than resizing it, so the
     // shared `KeyboardAvoidingView` lifts the pinned footer there with keyboard-controller; iOS keeps
@@ -289,37 +321,13 @@ export default function TaskDetail() {
     >
       {/* `header` (TaskDetailsView.swift:117-155) */}
       {hasBusinessResearch ? (
-        <BusinessHeader theme={theme} blocked={blocked} onClose={() => router.back()} />
+        <BusinessHeader more={more} theme={theme} blocked={blocked} onClose={() => router.back()} />
       ) : (
       <View style={[styles.header, { borderBottomColor: withAlpha(brand.nexdoIndigo, 0.1) }]}>
         <View style={styles.headerText}>
           <Text style={[styles.eyebrow, { color: headerAccent }]}>TASK DETAILS</Text>
-          {/* `Label(lifeReminderLabel, systemImage: "sparkles")`, `.caption.weight(.semibold)`, magenta
-              (TaskDetailsView.swift:98-102). Read as one element: "Smart reminder: <label>". */}
-          {reminderLabel ? (
-            <View accessible accessibilityLabel={`Smart reminder: ${reminderLabel}`} style={styles.reminderLabel} testID="detail-life-reminder">
-              <TaskSymbol name="sparkles" size={12} color={brand.nexdoMagenta} />
-              <Text style={[styles.reminderText, { color: brand.nexdoMagenta }]}>{reminderLabel}</Text>
-            </View>
-          ) : null}
-          <Text accessibilityRole="header" numberOfLines={2} style={[styles.headerTitle, { color: theme.colors.ink }]}>
-            {titleLinks.length === 0 ? headerTitle : titleParts.map((part, index) => {
-              const href = part.href;
-              return href ? (
-                <NativeText
-                  key={index}
-                  accessibilityRole="link"
-                  accessibilityState={{ disabled: blocked }}
-                  onPress={blocked ? undefined : () => openTitleLink(href)}
-                  style={[styles.inlineLink, { color: headerAccent }]}
-                >{part.text}</NativeText>
-              ) : part.text;
-            })}
-          </Text>
-          {/* Keep full phone numbers and URLs reachable even when the title is truncated. */}
-          {tripURL ? <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(tripURL).catch(()=>Alert.alert("Could not open shopping list"))}>Review shopping list</Text> : null}
-          {titleLinkButton}
         </View>
+        {more}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close task details"
@@ -337,97 +345,56 @@ export default function TaskDetail() {
       <KeyboardAwareScrollView
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        contentContainerStyle={[styles.scroll, android && styles.androidScroll]}
+        contentContainerStyle={styles.scroll}
         scrollRef={scroll}
       >
-        {/* `TaskAgentCard` (TaskDetailsView.swift:39), always first. */}
+        {!hasBusinessResearch && <>
+          {titleLinks.length > 0 && !editingLink && focusedField !== 'title' ? (
+            <View style={styles.actionRow}>
+              <Text accessibilityRole="header" numberOfLines={2} style={[styles.headerTitle, styles.grow, { color: theme.colors.ink }]}>
+                {titleParts.map((part, index) => {
+                  const href = part.href;
+                  return href ? (
+                    <NativeText
+                      key={index}
+                      accessibilityRole="link"
+                      accessibilityState={{ disabled: blocked }}
+                      onPress={blocked ? undefined : () => openTitleLink(href)}
+                      style={[styles.inlineLink, { color: headerAccent }]}
+                    >{part.text}</NativeText>
+                  ) : part.text;
+                })}
+              </Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Edit task title" style={styles.close} onPress={() => setEditingLink(true)}>
+                <Ionicons name="pencil" size={20} color={headerAccent} />
+              </Pressable>
+            </View>
+          ) : (
+            <TextInput multiline autoFocus={editingLink} placeholder="Task title" placeholderTextColor={theme.colors.secondary}
+              style={{ color: theme.colors.ink, fontSize: 28, fontWeight: '700', padding: 0, minHeight: 44 }}
+              value={current.title}
+              onChangeText={(title) => set({ title })}
+              accessibilityLabel="Task title"
+              onFocus={() => focusOn('title')}
+              onBlur={() => { setEditingLink(false); blurFrom('title'); }}
+              testID="detail-title"
+            />
+          )}
+          {reminderLabel ? (
+            <View accessible accessibilityLabel={`Smart reminder: ${reminderLabel}`} style={styles.reminderLabel} testID="detail-life-reminder">
+              <TaskSymbol name="sparkles" size={12} color={brand.nexdoMagenta} />
+              <Text style={[styles.reminderText, { color: brand.nexdoMagenta }]}>{reminderLabel}</Text>
+            </View>
+          ) : null}
+          {tripURL ? <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(tripURL).catch(()=>Alert.alert("Could not open shopping list"))}>Review shopping list</Text> : null}
+          {titleLinkButton}
+        </>}
         <TaskAgentCard
           taskId={task.id}
           onResearchAvailable={setHasBusinessResearch}
           onFieldFocus={focusOn}
           onFieldBlur={blurFrom}
         />
-
-        {hasBusinessResearch ? null : (
-        <>
-        {/* `TaskActionCard(task:)` (TaskDetailsView.swift:41). Its FIRST branch — a scheduled contact
-            action — wins; the clarify card below is the fall-through (TaskActionView.swift:10, `:36`). */}
-        <TaskActionCard task={task} onOpen={(id) => useCoordinator.getState().open(id)} />
-        {hasContactAction ? null : (
-        <ClarifyTaskActionCard
-          task={task}
-          saving={clarify.isPending}
-          failure={clarifyFailure}
-          onSaveNextStep={(title) => {
-            setClarifyFailure(null);
-            clarify.mutate(
-              { id: task.id, title },
-              { onError: () => setClarifyFailure('Couldn’t save your next step. Please try again.') },
-            );
-          }}
-          onSaveContactAction={(title) => {
-            setClarifyFailure(null);
-            // Swift calls `model.saveTask(id:title:notes:duration:)`; the same PATCH, title only.
-            update.mutate(
-              { id: task.id, details: { title }, schedule: null },
-              {
-                onError: () => setClarifyFailure('Couldn’t update this task. Please try again.'),
-                /**
-                 * The "Contact someone" follow-through (TaskActionView.swift:90-93): once the title
-                 * is saved, the coordinator reconciles it into an action and OPENS that action.
-                 * This closed the Phase 3 follow-through marker.
-                 *
-                 * `synchronize` rebuilds the WHOLE action set from the tasks it is given, so it gets
-                 * the full cached list (`useUpdateTask` has already merged `saved` into it), never
-                 * `[saved]` alone, which would drop every other task's action and reminder. Swift
-                 * passes the full `model.tasks` too (TaskActionView.swift:92).
-                 */
-                onSuccess: (saved) => {
-                  const owner = profile?.id;
-                  if (!owner || !saved) return;
-                  const cached = queryClient.getQueryData<TasksResponse>(queryKeys.tasks.all())?.tasks ?? [];
-                  const tasks = [...cached.filter((item) => item.id !== saved.id), saved];
-                  void useCoordinator
-                    .getState()
-                    .synchronize(tasks, owner, zone)
-                    .then(() => {
-                      const created = useCoordinator.getState().actionForTask(saved.id);
-                      if (created) useCoordinator.getState().open(created.id);
-                    });
-                },
-              },
-            );
-          }}
-        />
-        )}
-
-        {/* `actions` (TaskDetailsView.swift:114-127) */}
-        <View style={styles.actions}>
-          {/* While a session for THIS task is live, the strip takes the focus button's place. */}
-          {focusSession?.taskId === task.id ? (
-            <FocusSessionStrip />
-          ) : (
-            <DetailOutlineButton
-              title={`Start a ${FOCUS_SESSION_MINUTES}-minute focus session`}
-              disabled={blocked || !canStartFocusSession(task.status, isDone(task))}
-              onPress={() => {
-                void startFocus(task).catch((cause: unknown) => {
-                  Alert.alert('Focus session', cause instanceof Error ? cause.message : 'Please try again.');
-                });
-              }}
-              testID="detail-start-focus"
-            />
-          )}
-          <DetailOutlineButton
-            title={task.status === 'IN_PROGRESS' ? 'Task in progress' : 'Start task'}
-            disabled={blocked || !canStartTask(task.status, isDone(task))}
-            onPress={() => startTask.mutate(task)}
-            testID="detail-start-task"
-          />
-        </View>
-        </>
-        )}
-
         {hasBusinessResearch ? (
           // `agentTaskInformation` (TaskDetailsView.swift:174-233).
           <View style={styles.information} testID="detail-task-information">
@@ -532,219 +499,258 @@ export default function TaskDetail() {
               </View>
             </View>
           </View>
-        ) : (
-        <>
-        <DetailField title="TASK">
-          <DetailTextInput
-            value={current.title}
-            onChangeText={(title) => set({ title })}
-            accessibilityLabel="Task title"
-            onFocus={() => focusOn('title')}
-            onBlur={() => blurFrom('title')}
-            testID="detail-title"
-          />
-        </DetailField>
-
-        {/* `metadata` (TaskDetailsView.swift:129-148): PRIORITY and ESTIMATE side by side. */}
-        <View style={styles.metadata}>
-          <DetailField title="PRIORITY">
-            <DetailMenu
-              label="Priority"
-              accessibilityLabel="Priority"
-              value={current.priority}
-              options={['LOW', 'NORMAL', 'HIGH', 'CRITICAL']}
-              display={capitalised}
-              onSelect={(priority) => set({ priority })}
-              testID="detail-priority"
-            />
-          </DetailField>
-          <DetailField title="ESTIMATE">
-            <DetailMenu
-              label="Estimate"
-              accessibilityLabel="Estimate"
-              value={String(current.duration)}
-              options={['15', '30', '45', '60', '90', '120'].sort(byNumber)}
-              display={(minutes) => `${minutes} min`}
-              onSelect={(minutes) => set({ duration: Number(minutes) })}
-              testID="detail-estimate"
-            >
-              {/* `ControlGroup { Less / More }` (TaskDetailsView.swift:139-142) */}
-              <View style={[styles.controlGroup, { borderTopColor: theme.colors.separator }]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Less"
-                  onPress={() => set({ duration: Math.max(1, current.duration - 5) })}
-                  testID="detail-estimate-less"
-                  style={styles.controlButton}
-                >
-                  <Text style={[theme.typography.body, { color: theme.colors.link }]}>− Less</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="More"
-                  onPress={() => set({ duration: Math.min(1440, current.duration + 5) })}
-                  testID="detail-estimate-more"
-                  style={styles.controlButton}
-                >
-                  <Text style={[theme.typography.body, { color: theme.colors.link }]}>+ More</Text>
-                </Pressable>
-              </View>
-            </DetailMenu>
-          </DetailField>
-        </View>
-
-        <DetailField title="PROJECT">
-          <ProjectAssignmentField projectID={current.projectId} onChange={(projectId) => set({ projectId })} />
-        </DetailField>
-        </>
-        )}
-
-        {/* schedule … notes: always, or in business mode behind "Show additional details" (`:57`). */}
-        {!hasBusinessResearch || showMoreDetails ? (
-        <>
-
-        {/* `schedule` (TaskDetailsView.swift:150-171) */}
-        {/* Android lays SCHEDULE out like every other field — label, then the date and time fields —
-            rather than as a card: a card on the field surface would hide the fields inside it. */}
-        <View
-          style={
-            android
-              ? styles.androidSchedule
-              : [styles.scheduleCard, { backgroundColor: theme.colors.background, borderColor: withAlpha(brand.nexdoIndigo, 0.16) }]
-          }
-          testID="detail-schedule"
-          onLayout={(event) => {
-            // `proxy.scrollTo("schedule", anchor: .center)`, once.
-            if (section !== 'schedule' || scrolledToSection.current) return;
-            scrolledToSection.current = true;
-            scroll.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 160), animated: true });
-          }}
-        >
-          <SectionLabel title="SCHEDULE" />
-          {scheduleAt !== null ? (
-            <View style={styles.scheduleRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Schedule date"
-                accessibilityValue={{ text: dateLabel(scheduleAt, zone) }}
-                onPress={() => setPicking('date')}
-                testID="detail-schedule-date"
-                style={[detailInputStyle(theme), styles.chip]}
-              >
-                <Text style={[theme.typography.body, { color: theme.colors.ink }]}>{dateLabel(scheduleAt, zone)}</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Start time"
-                accessibilityValue={{ text: timeLabel(scheduleAt, zone) }}
-                onPress={() => setPicking('time')}
-                testID="detail-schedule-time"
-                style={[detailInputStyle(theme), styles.chip]}
-              >
-                <Text style={[theme.typography.body, { color: theme.colors.ink }]}>{timeLabel(scheduleAt, zone)}</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <DetailOutlineButton
-              title="Set date and start time"
-              onPress={() => set({ schedule: Date.now() })}
-              testID="detail-set-schedule"
-            />
-          )}
-        </View>
-
-        <DetailField title="REPEAT">
-          <DetailMenu
-            label="Repeat"
-            accessibilityLabel="Repeat"
-            value={current.recurrence}
-            options={['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY']}
-            display={(option) => (option === 'NONE' ? 'Does not repeat' : capitalised(option))}
-            onSelect={(recurrence) => set({ recurrence })}
-            testID="detail-repeat"
-          />
-        </DetailField>
-
-        {/* The critical toggle (TaskDetailsView.swift:48-54) */}
-        <DetailCheckbox
-          title="Important reminders"
-          subtitle="Use escalation channels"
-          value={current.critical}
-          onChange={(critical) => set({ critical })}
-          testID="detail-critical"
-        />
-
-        {/* `steps` (TaskDetailsView.swift:178-200) */}
-        <DetailField title="STEPS">
-          <View style={styles.steps}>
-            {current.steps.map((step) => (
-              <View key={step.id} style={[detailInputStyle(theme), styles.stepRow]}>
-                <TaskSymbol
-                  name={step.completedAt === null || step.completedAt === undefined ? 'circle' : 'checkmark.circle.fill'}
-                  size={20}
-                  color={theme.colors.secondary}
-                />
-                <Text style={[theme.typography.body, styles.grow, { color: theme.colors.ink }]}>{step.title}</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove step ${step.title}`}
-                  onPress={() => set({ steps: current.steps.filter((item) => item.id !== step.id) })}
-                  testID={`detail-step-remove-${step.id}`}
-                  style={styles.stepRemove}
-                >
-                  <TaskSymbol name="xmark" size={15} color={theme.colors.secondary} />
-                </Pressable>
-              </View>
-            ))}
-            <View style={styles.addStepRow}>
-              <View style={styles.grow}>
-                <DetailTextInput
-                  value={newStep}
-                  onChangeText={setNewStep}
-                  placeholder="Add a step"
-                  accessibilityLabel="Add task step"
-                  onFocus={() => focusOn('step')}
-                  onBlur={() => blurFrom('step')}
-                  testID="detail-new-step"
-                />
-              </View>
-              <DetailOutlineButton
-                title="Add"
-                disabled={newStep.trim().length === 0 || current.steps.length >= 50}
-                onPress={() => {
-                  setDraft(addStep());
-                  setNewStep('');
-                }}
-                testID="detail-add-step"
-              />
-            </View>
-            {current.steps.length >= 50 ? (
-              <Text style={[styles.caption, { color: theme.colors.secondary }]}>Up to 50 steps per task.</Text>
-            ) : null}
-          </View>
-        </DetailField>
-
-        <DetailField title="NOTES">
-          <DetailTextInput
-            value={current.notes}
-            onChangeText={(notes) => set({ notes })}
-            placeholder="Context, links, or anything you need to remember..."
-            accessibilityLabel="Task notes"
-            autoFocus={section === 'notes'}
-            multiline
-            onFocus={() => focusOn('notes')}
-            onBlur={() => blurFrom('notes')}
-            testID="detail-notes"
-          />
-        </DetailField>
-        </>
         ) : null}
-      </KeyboardAwareScrollView>
+        {(!hasBusinessResearch || showMoreDetails) && <>
+          <TaskPanel id="schedule" icon="calendar-outline" initial={section === 'schedule'} plain={hasBusinessResearch}
+            title={scheduleAt === null ? 'Unscheduled' : datePart({ weekday: 'long' }) + ' · ' + timeLabel(scheduleAt, zone)}
+            summary={current.duration + ' min · ' + capitalised(current.priority) + ' priority'}
+            month={datePart({ month: 'short' })} day={datePart({ day: 'numeric' })}
+            onLayout={(event) => {
+              // `proxy.scrollTo("schedule", anchor: .center)`, once.
+              if (section !== 'schedule' || scrolledToSection.current) return;
+              scrolledToSection.current = true;
+              scroll.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 160), animated: true });
+            }}
+          >
+            <View
+              style={
+                android
+                  ? styles.androidSchedule
+                  : [styles.scheduleCard, { backgroundColor: theme.colors.background, borderColor: withAlpha(brand.nexdoIndigo, 0.16) }]
+              }
+              testID="detail-schedule"
+            >
+              <SectionLabel title="SCHEDULE" />
+              {scheduleAt !== null ? (
+                <View style={styles.scheduleRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Schedule date"
+                    accessibilityValue={{ text: dateLabel(scheduleAt, zone) }}
+                    onPress={() => setPicking('date')}
+                    testID="detail-schedule-date"
+                    style={[detailInputStyle(theme), styles.chip]}
+                  >
+                    <Text style={[theme.typography.body, { color: theme.colors.ink }]}>{dateLabel(scheduleAt, zone)}</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Start time"
+                    accessibilityValue={{ text: timeLabel(scheduleAt, zone) }}
+                    onPress={() => setPicking('time')}
+                    testID="detail-schedule-time"
+                    style={[detailInputStyle(theme), styles.chip]}
+                  >
+                    <Text style={[theme.typography.body, { color: theme.colors.ink }]}>{timeLabel(scheduleAt, zone)}</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <DetailOutlineButton
+                  title="Set date and start time"
+                  onPress={() => set({ schedule: Date.now() })}
+                  testID="detail-set-schedule"
+                />
+              )}
+            </View>
+            {!hasBusinessResearch &&
+            <View style={styles.metadata}>
+              <DetailField title="PRIORITY">
+                <DetailMenu
+                  label="Priority"
+                  accessibilityLabel="Priority"
+                  value={current.priority}
+                  options={['LOW', 'NORMAL', 'HIGH', 'CRITICAL']}
+                  display={capitalised}
+                  onSelect={(priority) => set({ priority })}
+                  testID="detail-priority"
+                />
+              </DetailField>
+              <DetailField title="ESTIMATE">
+                <DetailMenu
+                  label="Estimate"
+                  accessibilityLabel="Estimate"
+                  value={String(current.duration)}
+                  options={['15', '30', '45', '60', '90', '120'].sort(byNumber)}
+                  display={(minutes) => `${minutes} min`}
+                  onSelect={(minutes) => set({ duration: Number(minutes) })}
+                  testID="detail-estimate"
+                >
+                  {/* `ControlGroup { Less / More }` (TaskDetailsView.swift:139-142) */}
+                  <View style={[styles.controlGroup, { borderTopColor: theme.colors.separator }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Less"
+                      onPress={() => set({ duration: Math.max(1, current.duration - 5) })}
+                      testID="detail-estimate-less"
+                      style={styles.controlButton}
+                    >
+                      <Text style={[theme.typography.body, { color: theme.colors.link }]}>− Less</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="More"
+                      onPress={() => set({ duration: Math.min(1440, current.duration + 5) })}
+                      testID="detail-estimate-more"
+                      style={styles.controlButton}
+                    >
+                      <Text style={[theme.typography.body, { color: theme.colors.link }]}>+ More</Text>
+                    </Pressable>
+                  </View>
+                </DetailMenu>
+              </DetailField>
+            </View>
+            }
+          </TaskPanel>
+          {!hasBusinessResearch && showAction &&
+          <TaskPanel id="next" icon="arrow-forward-circle-outline" title="Next step"
+            summary={history ? 'History' : contactAction ? 'Contact ' + contactAction.contactName : 'Add'}>
+            <TaskActionCard task={task} onOpen={(id) => useCoordinator.getState().open(id)} />
+            {hasContactAction ? null : (
+            <ClarifyTaskActionCard
+              task={task}
+              saving={clarify.isPending}
+              failure={clarifyFailure}
+              onSaveNextStep={(title) => {
+                setClarifyFailure(null);
+                clarify.mutate(
+                  { id: task.id, title },
+                  { onError: () => setClarifyFailure('Couldn’t save your next step. Please try again.') },
+                );
+              }}
+              onSaveContactAction={(title) => {
+                setClarifyFailure(null);
+                // Swift calls `model.saveTask(id:title:notes:duration:)`; the same PATCH, title only.
+                update.mutate(
+                  { id: task.id, details: { title }, schedule: null },
+                  {
+                    onError: () => setClarifyFailure('Couldn’t update this task. Please try again.'),
+                    /**
+                     * The "Contact someone" follow-through (TaskActionView.swift:90-93): once the title
+                     * is saved, the coordinator reconciles it into an action and OPENS that action.
+                     * This closed the Phase 3 follow-through marker.
+                     *
+                     * `synchronize` rebuilds the WHOLE action set from the tasks it is given, so it gets
+                     * the full cached list (`useUpdateTask` has already merged `saved` into it), never
+                     * `[saved]` alone, which would drop every other task's action and reminder. Swift
+                     * passes the full `model.tasks` too (TaskActionView.swift:92).
+                     */
+                    onSuccess: (saved) => {
+                      const owner = profile?.id;
+                      if (!owner || !saved) return;
+                      const cached = queryClient.getQueryData<TasksResponse>(queryKeys.tasks.all())?.tasks ?? [];
+                      const tasks = [...cached.filter((item) => item.id !== saved.id), saved];
+                      void useCoordinator
+                        .getState()
+                        .synchronize(tasks, owner, zone)
+                        .then(() => {
+                          const created = useCoordinator.getState().actionForTask(saved.id);
+                          if (created) useCoordinator.getState().open(created.id);
+                        });
+                    },
+                  },
+                );
+              }}
+            />
+            )}
+          </TaskPanel>}
+          <TaskPanel id="steps" icon="list-outline" title="Steps" plain={hasBusinessResearch}
+            summary={current.steps.length ? current.steps.filter(s => s.completedAt != null).length + '/' + current.steps.length : '0'}>
+            <DetailField title="STEPS">
+              <View style={styles.steps}>
+                {current.steps.map((step) => (
+                  <View key={step.id} style={[detailInputStyle(theme), styles.stepRow]}>
+                    <TaskSymbol
+                      name={step.completedAt === null || step.completedAt === undefined ? 'circle' : 'checkmark.circle.fill'}
+                      size={20}
+                      color={theme.colors.secondary}
+                    />
+                    <Text style={[theme.typography.body, styles.grow, { color: theme.colors.ink }]}>{step.title}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove step ${step.title}`}
+                      onPress={() => set({ steps: current.steps.filter((item) => item.id !== step.id) })}
+                      testID={`detail-step-remove-${step.id}`}
+                      style={styles.stepRemove}
+                    >
+                      <TaskSymbol name="xmark" size={15} color={theme.colors.secondary} />
+                    </Pressable>
+                  </View>
+                ))}
+                <View style={styles.addStepRow}>
+                  <View style={styles.grow}>
+                    <DetailTextInput
+                      value={newStep}
+                      onChangeText={setNewStep}
+                      placeholder="Add a step"
+                      accessibilityLabel="Add task step"
+                      onFocus={() => focusOn('step')}
+                      onBlur={() => blurFrom('step')}
+                      testID="detail-new-step"
+                    />
+                  </View>
+                  <DetailOutlineButton
+                    title="Add"
+                    disabled={newStep.trim().length === 0 || current.steps.length >= 50}
+                    onPress={() => {
+                      setDraft(addStep());
+                      setNewStep('');
+                    }}
+                    testID="detail-add-step"
+                  />
+                </View>
+                {current.steps.length >= 50 ? (
+                  <Text style={[styles.caption, { color: theme.colors.secondary }]}>Up to 50 steps per task.</Text>
+                ) : null}
+              </View>
+            </DetailField>
+          </TaskPanel>
+          <TaskPanel id="notes" icon="document-text-outline" title="Notes" summary={current.notes.trim() || 'Add'}
+            initial={section === 'notes'} plain={hasBusinessResearch}>
+            <DetailField title="NOTES">
+              <DetailTextInput
+                value={current.notes}
+                onChangeText={(notes) => set({ notes })}
+                placeholder="Context, links, or anything you need to remember..."
+                accessibilityLabel="Task notes"
+                autoFocus={section === 'notes'}
+                multiline
+                onFocus={() => focusOn('notes')}
+                onBlur={() => blurFrom('notes')}
+                testID="detail-notes"
+              />
+            </DetailField>
+          </TaskPanel>
+          <TaskPanel id="settings" icon="options-outline" title="Settings" plain={hasBusinessResearch}
+            summary={[folder, current.recurrence === 'NONE' ? 'No repeat' : capitalised(current.recurrence),
+              current.critical ? 'Important reminders on' : 'Important reminders off'].join(' · ')}>
+            {!hasBusinessResearch &&
+            <DetailField title="PROJECT">
+              <ProjectAssignmentField projectID={current.projectId} onChange={(projectId) => set({ projectId })} />
+            </DetailField>
+            }
+            <DetailField title="REPEAT">
+              <DetailMenu
+                label="Repeat"
+                accessibilityLabel="Repeat"
+                value={current.recurrence}
+                options={['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY']}
+                display={(option) => (option === 'NONE' ? 'Does not repeat' : capitalised(option))}
+                onSelect={(recurrence) => set({ recurrence })}
+                testID="detail-repeat"
+              />
+            </DetailField>
 
-      {/* `footer` (TaskDetailsView.swift:314-350), only while no field has focus (`:95-97`). Business
-          mode: an outlined Save changes, then Mark complete; otherwise Mark complete, then the gradient
-          Save changes. */}
-      {/* Android: a raised surface and a top hairline, so the bar separates from the scroll content. */}
+            {/* The critical toggle (TaskDetailsView.swift:48-54) */}
+            <DetailCheckbox
+              title="Important reminders"
+              subtitle="Use escalation channels"
+              value={current.critical}
+              onChange={(critical) => set({ critical })}
+              testID="detail-critical"
+            />
+          </TaskPanel>
+        </>}
+      </KeyboardAwareScrollView>
       {focusedField === null ? (
       <View
         style={[
@@ -755,48 +761,74 @@ export default function TaskDetail() {
         ]}
         testID="detail-footer"
       >
-        {hasBusinessResearch ? (
+        {!hasBusinessResearch && <>
+          {focusSession?.taskId === task.id && <FocusSessionStrip />}
+          <View style={styles.actionRow}>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: startDisabled }} disabled={startDisabled}
+              onPress={() => startTask.mutate(task)} testID="detail-start-task"
+              style={[styles.start, startDisabled && styles.dimmed]}>
+              <Ionicons name="play" size={16} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{task.status === 'IN_PROGRESS' ? 'Task in progress' : 'Start task'}</Text>
+            </Pressable>
+            {focusSession?.taskId !== task.id && <View style={styles.footerButton}>
+              <DetailOutlineButton
+                title={'Focus ' + FOCUS_SESSION_MINUTES + 'm'}
+                accessibilityLabel={`Start a ${FOCUS_SESSION_MINUTES}-minute focus session`}
+                disabled={blocked || !canStartFocusSession(task.status, isDone(task))}
+                onPress={() => {
+                  void startFocus(task).catch((cause: unknown) => {
+                    Alert.alert('Focus session', cause instanceof Error ? cause.message : 'Please try again.');
+                  });
+                }}
+                testID="detail-start-focus"
+              />
+            </View>}
+          </View>
+        </>}
+        <View style={styles.actionRow}>
+          {hasBusinessResearch ? (
+            <View style={styles.footerButton}>
+              <DetailOutlineButton
+                title="Save changes"
+                accessibilityLabel="Save task changes"
+                icon="doc.text"
+                tinted
+                disabled={blocked || !valid || !dirty}
+                onPress={() => persist()}
+                testID="detail-save"
+              />
+            </View>
+          ) : null}
           <View style={styles.footerButton}>
             <DetailOutlineButton
-              title="Save changes"
-              accessibilityLabel="Save task changes"
-              icon="doc.text"
-              tinted
-              disabled={blocked || !valid || !dirty}
-              onPress={() => persist()}
-              testID="detail-save"
+              title={isDone(task) ? 'Mark incomplete' : 'Mark complete'}
+              accessibilityLabel={isDone(task) ? 'Mark task incomplete' : 'Mark task complete'}
+              icon="checkmark"
+              greenBackground
+              disabled={blocked || !valid}
+              onPress={markComplete}
+              testID="detail-complete"
             />
           </View>
-        ) : null}
-        <View style={styles.footerButton}>
-          <DetailOutlineButton
-            title={isDone(task) ? 'Mark incomplete' : 'Mark complete'}
-            accessibilityLabel={isDone(task) ? 'Mark task incomplete' : 'Mark task complete'}
-            icon="checkmark"
-            greenBackground
-            disabled={blocked || !valid}
-            onPress={markComplete}
-            testID="detail-complete"
-          />
+          {hasBusinessResearch || !dirty ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save task changes"
+            accessibilityState={{ disabled: blocked || !valid || !dirty }}
+            disabled={blocked || !valid || !dirty}
+            onPress={() => persist()}
+            testID="detail-save"
+            style={[styles.footerButton, !(valid && dirty) && styles.dimmed]}
+          >
+            {/* `.background(NexdoTheme.saveGradient, in: Capsule())` (TaskDetailsView.swift:225) —
+                blue → indigo → magenta, not a flat tint. */}
+            <LinearGradient colors={SAVE_GRADIENT} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.saveCapsule}>
+              {update.isPending ? <ActivityIndicator color="#FFFFFF" /> : null}
+              <Text style={[styles.saveLabel, { color: '#FFFFFF' }]}>{update.isPending ? 'Saving…' : 'Save changes'}</Text>
+            </LinearGradient>
+          </Pressable>
+          )}
         </View>
-        {hasBusinessResearch ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Save task changes"
-          accessibilityState={{ disabled: blocked || !valid || !dirty }}
-          disabled={blocked || !valid || !dirty}
-          onPress={() => persist()}
-          testID="detail-save"
-          style={[styles.footerButton, !(valid && dirty) && styles.dimmed]}
-        >
-          {/* `.background(NexdoTheme.saveGradient, in: Capsule())` (TaskDetailsView.swift:225) —
-              blue → indigo → magenta, not a flat tint. */}
-          <LinearGradient colors={SAVE_GRADIENT} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={styles.saveCapsule}>
-            {update.isPending ? <ActivityIndicator color="#FFFFFF" /> : null}
-            <Text style={[styles.saveLabel, { color: '#FFFFFF' }]}>{update.isPending ? 'Saving…' : 'Save changes'}</Text>
-          </LinearGradient>
-        </Pressable>
-        )}
       </View>
       ) : null}
 
@@ -869,13 +901,50 @@ const SYSTEM_ORANGE = '#FF9500';
  * ring, beside a centred "Task Details". Android ahead of iOS, as iOS now does: Swift also drew a Back that did the
  * same as Close; it is gone, and the system Back still closes the page.
  */
-function BusinessHeader({ theme, blocked, onClose }: { theme: Theme; blocked: boolean; onClose: () => void }) {
+
+function TaskPanel({ id, title, icon, summary, month, day, children, initial, plain, onLayout }: {
+  id: string; title: string; icon: ComponentProps<typeof Ionicons>['name']; summary: string;
+  month?: string; day?: string; children: React.ReactNode; initial?: boolean; plain?: boolean;
+  onLayout?: ComponentProps<typeof View>['onLayout'];
+}) {
+  const theme = useTheme();
+  const accent = taskDetailHeaderAccent(theme);
+  const [open, setOpen] = useState(!!initial);
+  const stacked = id === 'settings' || id === 'schedule';
+  if (plain) return <View onLayout={onLayout} style={{ gap: 14 }}>{children}</View>;
+  return (
+    <View onLayout={onLayout} style={{ borderRadius: 18, borderWidth: 1, borderColor: withAlpha(accent, 0.18),
+      backgroundColor: id === 'schedule' ? withAlpha(accent, 0.1) : theme.colors.surface }}>
+      <Pressable testID={'panel-' + id} accessibilityRole="button" accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)} style={styles.panelHeader}>
+        <View style={{ alignItems: 'center', justifyContent: 'center', minWidth: 40, minHeight: 40,
+          backgroundColor: day ? theme.colors.surface : withAlpha(accent, 0.1), borderRadius: 12 }}>
+          {day ? <>
+            <Text style={{ color: accent, fontSize: 11, fontWeight: '700' }}>{month?.toUpperCase()}</Text>
+            <Text style={{ color: theme.colors.ink, fontSize: 19, fontWeight: '700' }}>{day}</Text>
+          </> : <Ionicons name={icon} size={22} color={accent} />}
+        </View>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: theme.colors.ink, fontSize: 17, fontWeight: '600' }}>{title}</Text>
+          {stacked && <Text style={{ color: theme.colors.secondary }}>{summary}</Text>}
+        </View>
+        {!stacked && <Text numberOfLines={1} style={{ color: theme.colors.secondary, maxWidth: '38%',
+          paddingHorizontal: 6, borderRadius: 8, backgroundColor: withAlpha(accent, id === 'steps' ? 0.12 : 0) }}>{summary}</Text>}
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={accent} />
+      </Pressable>
+      {(open || id === 'next') && <View style={{ display: open ? 'flex' : 'none', gap: 14, padding: 12 }}>
+        {children}
+      </View>}
+    </View>
+  );
+}
+
+function BusinessHeader({ theme, blocked, onClose, more }: { more: React.ReactNode; theme: Theme; blocked: boolean; onClose: () => void }) {
   const accent = taskDetailHeaderAccent(theme);
   const circle = [styles.headerCircle, { backgroundColor: withAlpha(accent, theme.scheme === 'dark' ? 0.12 : 0.04), borderColor: withAlpha(accent, theme.scheme === 'dark' ? 0.25 : 0.12) }];
   return (
     <View style={styles.businessHeader} testID="detail-business-header">
-      {/* Where Back was: an empty slot as wide as Close, so the title stays centred. */}
-      <View style={styles.headerCircleSlot} />
+      {more}
       <Text accessibilityRole="header" style={[styles.businessTitle, { color: theme.colors.ink }]}>
         Task Details
       </Text>
@@ -978,9 +1047,10 @@ const styles = StyleSheet.create({
   titleLinkRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   // `.padding(20)` with `VStack(spacing: 24)`.
-  scroll: { padding: 20, gap: 24 },
-  // Android: 20 between one field and the next section label (docs/android-polish.md §2).
-  androidScroll: { gap: 20 },
+  scroll: { padding: 16, gap: 12 },
+  panelHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14 },
+  actionRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  start: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', minHeight: 48, backgroundColor: brand.nexdoIndigo, borderRadius: 14 },
   actions: { gap: 8 },
   metadata: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   controlGroup: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth },
@@ -999,7 +1069,7 @@ const styles = StyleSheet.create({
   // `.padding(.horizontal, 16).padding(.vertical, 12)` over `.regularMaterial`, divider on top.
   // paddingBottom is added at render from the safe-area inset: on gesture-nav Android this bar
   // otherwise sits under the navigation controls. See StickyFooter for the shared version.
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  footer: { gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
   footerButton: { flex: 1 },
   dimmed: { opacity: 0.55 },
   saveCapsule: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, paddingHorizontal: 12, borderRadius: 999 },

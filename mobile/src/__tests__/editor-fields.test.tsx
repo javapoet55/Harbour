@@ -257,7 +257,7 @@ describe('Task detail actions', () => {
   it('renders both buttons with Swift’s copy', async () => {
     await renderDetail();
 
-    expect(screen.getByText('Start a 25-minute focus session')).toBeTruthy();
+    expect(screen.getByLabelText('Start a 25-minute focus session')).toBeTruthy();
     expect(screen.getByText('Start task')).toBeTruthy();
   });
 
