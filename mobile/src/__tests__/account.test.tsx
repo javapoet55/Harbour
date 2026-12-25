@@ -352,18 +352,17 @@ describe('the Real-time Voice card', () => {
     mockVoiceUsage.mockReturnValue(new Promise(() => undefined));
     await show(<Account />);
 
-    expect(screen.getByTestId('voice-usage-total')).toHaveTextContent('0 min');
-    expect(screen.getByText('0 min used')).toBeTruthy();
-    expect(screen.getByText('100 min remaining')).toBeTruthy();
-    expect(screen.getByText('This month · updated today')).toBeTruthy();
-    expect(screen.getByTestId('voice-usage-fill')).toHaveStyle({ flex: 0 });
+    expect(screen.getByText('Loading monthly usage…')).toBeTruthy();
+    expect(screen.queryByTestId('voice-usage-total')).toBeNull();
+    expect(screen.queryByText('100 min remaining')).toBeNull();
   });
 
-  it('keeps the zero state when the request fails', async () => {
+  it('does not report an invented allowance when the request fails', async () => {
     mockVoiceUsage.mockRejectedValue(new Error('offline'));
     await show(<Account />);
     await waitFor(() => expect(mockVoiceUsage).toHaveBeenCalled());
-    expect(screen.getByText('This month · updated today')).toBeTruthy();
+    expect(screen.queryByTestId('voice-usage-total')).toBeNull();
+    expect(screen.queryByText('100 min remaining')).toBeNull();
   });
 });
 

@@ -1,3 +1,4 @@
+import { ListenWaveform } from '../src/ListenWaveform';
 import { ReaderPanel, loadReading } from '../src/ReaderPanel';
 import { useReader } from '../src/use-reader';
 import { ListenStations } from '../src/ListenStations';
@@ -64,10 +65,12 @@ function Player({
   episode,
   owner,
   update,
+  close,
 }: {
   episode: Episode;
   owner: string;
   update: (position: number) => void;
+  close: () => void;
 }) {
   const player = useAudioPlayer(audio(owner, episode.id).uri);
   const status = useAudioPlayerStatus(player);
@@ -136,8 +139,10 @@ function Player({
   }
   return (
     <View style={[styles.card, { backgroundColor: '#191333', alignItems: 'center' }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close podcast player" onPress={() => {player.pause(); close();}} style={{alignSelf:'flex-end',padding:10}}><Ionicons name="close" size={24} color="white"/></Pressable>
       <Text style={styles.white}>NOW LISTENING · {episode.language}</Text>
       <Text style={[styles.title, { color: 'white', textAlign: 'center' }]}>{episode.title}</Text>
+      <ListenWaveform playing={status.playing}/>
       <Text style={styles.white}>
         {time(status.currentTime)} / {time(status.duration)}
       </Text>
@@ -190,6 +195,7 @@ function Library({ owner }: { owner: string }) {
     [focus, setFocus] = useState(''),
     [depth, setDepth] = useState('Balanced');
   const [tab,setTab]=useState('Discover');
+  const [librarySection,setLibrarySection]=useState('Podcasts');
   const key = 'listen-library:' + owner;
   const view = useRef<ScrollView>(null),
     alive = useRef(true);
@@ -221,7 +227,7 @@ function Library({ owner }: { owner: string }) {
     try {
       const picked = await File.pickFileAsync({ mimeTypes: ['application/pdf'] });
       if (picked.canceled) return;
-      if (picked.result.size > 4194304) throw Error('Choose a PDF up to 4 MB.');
+      if (!picked.result.size || picked.result.size > 4194304) throw Error('Choose a PDF up to 4 MB.');
       request.current = randomUUID();
       setPdf(picked.result);
       setArticleUrl('');
@@ -251,6 +257,7 @@ function Library({ owner }: { owner: string }) {
           depth,
         }))
           data.append(k, v);
+        if(!alive.current)return;
         e = await getApi().post<Episode>(path, data, { timeoutMs: 125000 });
         setPdf(undefined);
         setArticleUrl('');
@@ -341,25 +348,28 @@ function Library({ owner }: { owner: string }) {
           key={current.id}
           episode={current}
           owner={owner}
+          close={()=>setCurrent(undefined)}
           update={(position) =>
             setItems((rows) => rows.map((r) => (r.id === current.id ? { ...r, position } : r)))
           }
         />
       )}
-      <View style={{flexDirection:'row',padding:4,borderRadius:17,backgroundColor:'#eeeafa'}}>
+      <View style={{flexDirection:'row',flexWrap:'wrap',padding:4,borderRadius:17,backgroundColor:'#eeeafa'}}>
         {listenTabs.map(label=><Pressable key={label} accessibilityRole="tab" accessibilityState={{selected:tab===label}} onPress={()=>setTab(label)}
-          style={{flex:1,minHeight:46,alignItems:'center',justifyContent:'center',borderRadius:14,backgroundColor:tab===label?'#5634ce':'transparent'}}>
-          <Text style={{textAlign:'center',fontSize:13,fontWeight:'600',color:tab===label?'white':'#382a68'}}>{label}</Text>
+          style={{flexGrow:1,minWidth:76,minHeight:46,alignItems:'center',justifyContent:'center',borderRadius:14,backgroundColor:tab===label?'#5634ce':'transparent'}}>
+          <Text style={{textAlign:'center',fontSize:13,fontWeight:'600',color:tab===label?'white':'#382a68'}}>{label==='Discover'?'Daily Picks':label}</Text>
         </Pressable>)}
       </View>
       <ReaderPanel reader={reader}/>
-      {(tab==='Stations'||tab==='My Library')&&<ListenStations reader={reader} library={tab==='My Library'} owner={owner}/>}
+      {tab==='My Library' && <Choice items={['Podcasts','Saved picks & videos','Saved stations']} value={librarySection} set={setLibrarySection}/>}
+      {(tab==='Stations'||(tab==='My Library'&&librarySection==='Saved stations'))&&<ListenStations reader={reader} library={tab==='My Library'} owner={owner}/>}
+      {tab==='My AI Radio' && <Discovery radioOnly reader={reader} owner={owner}/>}
       {tab==='Discover' && <Discovery reader={reader} owner={owner}/>} 
       {tab==='Create' && <View style={[styles.card, { backgroundColor: '#ebe5ff' }]}>
         <Text style={styles.ink}>AI AUDIO STUDIO</Text>
         <Text style={styles.title}>Don’t just read it.{'\n'}Listen to it.</Text>
-        <Pressable disabled onPress={choose} style={styles.button}>
-          <Text style={styles.white}>{pdf?.name ?? 'PDF uploads paused'}</Text>
+        <Pressable disabled={!!busy || !!deleting || items.length >= podcastLimit} onPress={choose} style={styles.button}>
+          <Text style={styles.white}>{pdf?.name ?? 'Choose PDF · up to 4 MB'}</Text>
         </Pressable>
         <Text style={styles.ink}>Add a webpage or article</Text>
         <TextInput accessibilityLabel="Webpage URL" placeholder="https://example.com/article" placeholderTextColor="#675985" style={[styles.choice, styles.ink]} value={articleUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={2048} editable={!busy && !deleting && items.length < podcastLimit} onChangeText={value => {setArticleUrl(value);setPdf(undefined);request.current=randomUUID();}} />
@@ -384,7 +394,7 @@ function Library({ owner }: { owner: string }) {
               onChangeText={setFocus}
             />
             <Text style={styles.ink}>
-              {pdf ? 'OpenAI processes your PDF and creates AI voices.' : 'NexDo retrieves the public webpage and sends extracted text to OpenAI. The source URL is saved with the episode.'} NexDo stores the script and audio. Uses voice minutes. Up to 3 episodes daily.
+              {pdf ? 'NexDo extracts and screens PDF text on its server before sending permitted text to OpenAI. The raw PDF is not sent to OpenAI.' : 'NexDo retrieves the public webpage and sends extracted text to OpenAI. The source URL is saved with the episode.'} NexDo stores the script and audio. Uses voice minutes. Up to 3 episodes daily.
             </Text>
             <Pressable disabled={!!busy || !!deleting || items.length >= podcastLimit} style={styles.button} onPress={() => run()}>
               <Text style={styles.white}>Generate podcast</Text>
@@ -397,7 +407,7 @@ function Library({ owner }: { owner: string }) {
           {busy}
         </Text>
       )}
-      {(tab==='My Library'||tab==='Create') && <>
+      {((tab==='My Library'&&librarySection==='Podcasts')||tab==='Create') && <>
       <View style={styles.libraryHeader}><Text style={styles.title}>Podcast library</Text><Text style={styles.ink}>{items.length} / {podcastLimit}</Text></View>
       {items.length >= podcastLimit && <Text style={styles.ink}>Library full. Delete a podcast before creating another.</Text>}
       {items.map((e) => (
@@ -429,7 +439,7 @@ function Library({ owner }: { owner: string }) {
         </View>
       ))}
       </>}
-      {tab==='My Library' && <Discovery library reader={reader} owner={owner}/>}
+      {tab==='My Library' && librarySection==='Saved picks & videos' && <Discovery library reader={reader} owner={owner}/>}
     </ScrollView>
     {station?.channelId&&transport&&<View style={{backgroundColor:'#30225c',padding:14,paddingBottom:24,flexDirection:'row',alignItems:'center'}}>
       <Pressable accessibilityRole="button" onPress={()=>view.current?.scrollTo({y:0,animated:true})} style={{flex:1,minHeight:44}}>

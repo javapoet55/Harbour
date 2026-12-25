@@ -7,6 +7,7 @@ jest.mock('../../../api/shopping', () => ({
   shoppingApi: { lists: jest.fn(), post: jest.fn(), alternatives: jest.fn(), image: jest.fn(), transcriptionSession: jest.fn() },
   shoppingStoresApi: { search: jest.fn(), brand: jest.fn(), recognize: (...args: unknown[]) => mockRecognize(...args), recommendations: jest.fn() },
 }));
+jest.mock('../photo-reader', () => ({readShoppingPhoto: async () => ({labels:['Fruit'],text:['Mango']})}));
 const mockChoose = jest.fn();
 const mockTake = jest.fn();
 jest.mock('../image', () => ({
@@ -19,7 +20,7 @@ jest.mock('../image', () => ({
 import { ApiError } from '../../../api/client';
 import type { GroceryItem } from '../../../api/shopping';
 import { CAMERA_DENIED } from '../image';
-import { capitalizeFirstLetter, IDENTIFY_MESSAGE, IDENTIFY_TITLE, IDENTIFY_UNAVAILABLE, ItemEditorSheet } from '../ItemEditorSheet';
+import { capitalizeFirstLetter, IDENTIFIED, IDENTIFY_MESSAGE, IDENTIFY_TITLE, IDENTIFY_UNAVAILABLE, ItemEditorSheet } from '../ItemEditorSheet';
 
 /** `ShoppingItemEditor` (ios/App/ShoppingItemEditor.swift) since `8c36d98`. */
 
@@ -62,8 +63,8 @@ describe('Edit Item', () => {
     await waitFor(() => expect(alert).toHaveBeenCalledWith(IDENTIFY_TITLE, IDENTIFY_MESSAGE, expect.any(Array)));
     expect(mockRecognize).not.toHaveBeenCalled();
     await press('Fill Details');
-    await waitFor(() => expect(screen.getByTestId('item-notice')).toHaveTextContent('AI suggested these details. Check the name and brand before saving.'));
-    expect(mockRecognize).toHaveBeenCalledWith('/9j/photo.jpg');
+    await waitFor(() => expect(screen.getByTestId('item-notice')).toHaveTextContent(IDENTIFIED));
+    expect(mockRecognize).toHaveBeenCalledWith({labels:['Fruit'],text:['Mango']});
     expect(screen.getByTestId('item-name').props.value).toBe('Mango');
     expect(screen.getByTestId('shopping.item.brand').props.value).toBe('Del Monte');
     // Consent is asked once per editor: the next identification goes straight through.

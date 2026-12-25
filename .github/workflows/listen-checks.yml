@@ -19,7 +19,7 @@ on:
       - 'admin/**'
       - 'src/app/api/listen/**'
       - 'src/app/listen/**'
-      - 'mobile/app/listen.tsx'
+      - 'mobile/**'
       - 'mobile/src/ReaderPanel.tsx'
       - 'mobile/src/use-reader.ts'
       - 'mobile/modules/nexdo-reader/**'
@@ -86,7 +86,7 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx src/listen-parity.test.ts src/ListenParityScreens.test.tsx
+      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx src/listen-parity.test.ts src/ListenParityScreens.test.tsx src/android-complete-parity.test.ts src/features/shopping/__tests__/itemEditor.test.tsx src/__tests__/account.test.tsx
       - name: Check native reader registration
         run: |
           for platform in apple android; do
@@ -94,6 +94,32 @@ jobs:
             grep -q 'NexdoReaderModule' "$RUNNER_TEMP/reader-$platform.json"
             grep -q 'NexdoVoiceModule' "$RUNNER_TEMP/reader-$platform.json"
           done
+          grep -q 'NexdoPhotoModule' "$RUNNER_TEMP/reader-android.json"
+
+  android-debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: npx --no-install expo prebuild --platform android --no-install
+      - run: cd android && ./gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexdo-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
   admin:
     runs-on: ubuntu-latest

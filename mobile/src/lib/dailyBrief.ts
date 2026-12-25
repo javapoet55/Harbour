@@ -143,3 +143,12 @@ export function briefDetailCopy(title: string, count: number) {
 
 /** "Need help with this?" sends this (BriefSectionDetailView.swift:67). */
 export const briefHelpQuery = (title: string, items: string[]) => `Help me with these ${title.toLowerCase()}:\n${items.join('\n')}`;
+
+/** Only the canonical today summary opens the commitment lists. */
+export function todayCommitmentCounts(title: string, item: string) {
+  if (title.trim().toLowerCase() !== 'today at a glance') return null;
+  const match = item.trim().match(/^(\d+)\s+calendar appointments?\s*·\s*(\d+)\s+open tasks?$/i);
+  if (!match) return null;
+  const calendar = Number(match[1]), tasks = Number(match[2]);
+  return Number.isSafeInteger(calendar) && Number.isSafeInteger(tasks) ? {calendar, tasks} : null;
+}

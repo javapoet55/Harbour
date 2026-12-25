@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { VoiceUsage } from '../../api/types';
 import { ProfileCard } from '../../components/ProfileParts';
@@ -10,8 +10,7 @@ import { voiceUsageProgress } from '../../voice/usageMeter';
 
 /**
  * `AccountView.voiceUsageCard` (ios/App/ProfileView.swift:101-132), placed under the name and email
- * (`:77`). Before `/api/voice/usage` answers — or when it never does — the card shows Swift's defaults
- * (`:102-106`): "0 min", an empty bar, "0 min used", "100 min remaining", "This month · updated today".
+ * (`:77`). The card never assumes an allowance before the server answers.
  */
 
 /** `NexdoTheme.gradient`: magenta → indigo → blue, leading to trailing. */
@@ -60,9 +59,14 @@ function WaveformBadge() {
   );
 }
 
-export function VoiceUsageCard({ usage }: { usage: VoiceUsage | undefined }) {
+export function VoiceUsageCard({ usage, loading, retry }: { usage: VoiceUsage | undefined; loading?: boolean; retry?: () => void }) {
   const theme = useTheme();
-  const used = usage?.usedSeconds ?? 0;
+  if (!usage) return <ProfileCard style={styles.card} testID="account-voice-usage">
+    <Text style={[styles.headline, {color: theme.colors.ink}]}>Real-time Voice</Text>
+    <Text accessibilityLiveRegion="polite" style={[styles.caption, {color: theme.colors.secondary}]}>{loading ? 'Loading monthly usage…' : 'Voice usage is unavailable. Your remaining allowance could not be verified.'}</Text>
+    {!loading && retry && <Pressable accessibilityRole="button" onPress={retry}><Text style={{color: brand.nexdoBlue, paddingVertical: 12}}>Try again</Text></Pressable>}
+  </ProfileCard>;
+  const used = usage.usedSeconds;
   const limit = usage?.limitMinutes ?? 100;
   const remaining = usage?.remainingSeconds ?? limit * 60;
   const progress = usage ? voiceUsageProgress(usage) : 0;

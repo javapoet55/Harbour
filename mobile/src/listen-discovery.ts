@@ -42,8 +42,8 @@ export function catalog(feed:DiscoveryFeed) {
 }
 export type InterestSources = { id: string; urls: string[]; keywords: string[] };
 export type DiscoveryData = {interestSources?:InterestSources[];dailyMix?:DiscoveryItem[];votes?:import('./radio-plan').Vote[];radioProfile?:import('./radio-plan').Profile;owner?:string;trending?:string[];interests:string[];language:string;feeds:DiscoveryFeed[];saved:DiscoveryItem[]};
-export type ListenTab = 'Discover'|'Stations'|'My Library'|'Create';
-export const listenTabs: ListenTab[] = ['Discover','Stations','My Library','Create'];
+export type ListenTab = 'Discover'|'My AI Radio'|'Stations'|'My Library'|'Create';
+export const listenTabs: ListenTab[] = ['Discover','My AI Radio','Stations','My Library','Create'];
 export const openLabel = (item:DiscoveryItem) => item.kind==='audio'?'Open podcast':item.kind==='video'?'Open video':'Read article';
 
 export function browseSources(topic:string,language:string){

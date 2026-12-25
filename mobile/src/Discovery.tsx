@@ -17,15 +17,15 @@ function Chip({label,active=false,press,disabled=false}:{label:string;active?:bo
     <Text style={{fontWeight:'600',color:active?'white':'#35235e'}}>{label}</Text>
   </Pressable>;
 }
-export function Discovery({library=false,reader,owner}:{library?:boolean;reader:Reader;owner:string}){
+export function Discovery({library=false,radioOnly=false,reader,owner}:{library?:boolean;radioOnly?:boolean;reader:Reader;owner:string}){
   const s=useDiscovery(load,post),dark=useColorScheme()==='dark';
   const [videos,setVideos]=useState(false);
   const rows=library?s.data?.saved??[]:s.items;
   const color=dark?'#f6f3ff':'#251844';
   return <>
-    {!library&&!videos&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
+    {radioOnly&&s.data&&!s.editing&&<RadioCard key={s.data.owner} data={s.data} reader={reader} tune={()=>s.edit(true)}/>}
     <View style={[styles.panel,{backgroundColor:dark?'#17142b':'#fff'}]}>
-    <Text style={[styles.heading,{color}]}>{library?'Saved for later':'Your daily picks'}</Text>
+    <Text style={[styles.heading,{color}]}>{radioOnly?'Radio preferences':library?'Saved for later':'Your daily picks'}</Text>
     <View style={styles.row}>
       {!library&&s.data&&<Chip label={s.editing?'Close':'Interests'} press={()=>s.edit(!s.editing)} disabled={s.busy}/>}
       {!videos&&!s.editing&&<Chip label="Refresh" press={()=>s.reload(library)} disabled={s.busy}/>}
@@ -34,12 +34,12 @@ export function Discovery({library=false,reader,owner}:{library?:boolean;reader:
     {!!s.error&&<Text accessibilityRole="alert" style={{color}}>{s.error}</Text>}
     {!s.data&&!s.error&&<Text style={{color}}>Loading picks…</Text>}
     {s.editing&&s.data&&<ListenInterestEditor data={s.data} busy={s.busy} color={color} apply={s.applySettings}/>}
-    {!s.editing&&s.data&&<View style={styles.row}>
+    {!radioOnly&&!s.editing&&s.data&&<View style={styles.row}>
       <Chip label={library?'Saved picks':'Articles & audio'} active={!videos} press={()=>setVideos(false)}/>
       <Chip label={library?'Saved videos':'Videos'} active={videos} press={()=>setVideos(true)}/>
     </View>}
-    {!s.editing&&videos&&s.data&&<ListenVideoPicks key={owner+':'+String(library)} owner={owner} interests={s.data.interests} savedOnly={library}/>}
-    {!s.editing&&!videos&&<>
+    {!radioOnly&&!s.editing&&videos&&s.data&&<ListenVideoPicks key={owner+':'+String(library)} owner={owner} interests={s.data.interests} savedOnly={library}/>}
+    {!radioOnly&&!s.editing&&!videos&&<>
     {!library&&s.data&&<>
       <View style={styles.row}>{discoveryFilters.map(filter=><Chip key={filter} label={filter} active={s.filter===filter} press={()=>s.setFilter(filter)}/>)}</View>
       {s.filter!=='Saved'&&<><View style={styles.row}>{s.followed.map(t=><Chip key={t.id} label={t.label} active={s.current===t} press={()=>s.select(t.id)}/>)}</View>

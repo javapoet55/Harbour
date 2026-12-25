@@ -99,7 +99,7 @@ export const CALENDAR_MODES = ['Schedule', 'Week', 'Month'] as const;
 export type CalendarMode = (typeof CALENDAR_MODES)[number];
 
 /** The schedule-mode ranges (CalendarView.swift:5). */
-export const CALENDAR_RANGES = ['Next 3 days', 'Next 7 days', 'This week'] as const;
+export const CALENDAR_RANGES = ['Today', 'Next 3 days', 'Next 7 days', 'This week'] as const;
 export type CalendarRange = (typeof CALENDAR_RANGES)[number];
 
 /** `visibleDays` (CalendarView.swift:32-41). */
@@ -107,7 +107,7 @@ export function visibleDays(mode: CalendarMode, range: CalendarRange, selected: 
   if (mode === 'Week') return calendarWeek(selected, timeZone);
   if (mode === 'Month') return calendarMonth(selected, timeZone);
   if (range === 'This week') return calendarWeek(selected, timeZone);
-  const days = range === 'Next 3 days' ? 3 : 7;
+  const days = range === 'Today' ? 1 : range === 'Next 3 days' ? 3 : 7;
   const from = startOfDay(selected, timeZone);
   return Array.from({ length: days }, (_, index) => addDays(from, index, timeZone));
 }

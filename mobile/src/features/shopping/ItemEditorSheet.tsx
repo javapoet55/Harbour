@@ -6,11 +6,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { isApiError } from '../../api/client';
 import { shoppingApi, shoppingStoresApi, type GroceryItem } from '../../api/shopping';
 import { Text } from '../../components/Text';
+import { useSession } from '../../store/session';
 import { brand, inputText, textStyles, useTheme } from '../../theme';
 import { KeyboardDoneBar, MomentSheet } from '../moments/components';
 import { FormField, FormRow, FormScroll, FormSection, FormText, FormToggle, MenuPicker } from '../moments/form';
 import { base64ToCacheFile, CAMERA_DENIED, choosePhoto, encodeItemImage, manipulatorEncoder, PHOTO_UNREADABLE, takePicture } from './image';
 import { CATEGORIES } from './model';
+import { readShoppingPhoto } from './photo-reader';
+import { fillMissingPhotoFields } from './photo-observations';
 
 /**
  * `ShoppingItemEditor` (ios/App/ShoppingItemEditor.swift:5-204): name, category, quantity, size, brand
@@ -21,8 +24,8 @@ import { CATEGORIES } from './model';
 
 /** `requestRecognition()`'s consent alert (:114-117). */
 export const IDENTIFY_TITLE = 'Identify this photo with AI?';
-export const IDENTIFY_MESSAGE = 'Send this photo to OpenAI to suggest the item name and visible brand. Review the details before saving.';
-export const IDENTIFIED = 'AI suggested these details. Check the name and brand before saving.';
+export const IDENTIFY_MESSAGE = 'NexDo scans the photo on this device. Only product labels and printed text are sent to OpenAI to suggest missing details. The photo stays attached to your item. Review the suggestions before saving.';
+export const IDENTIFIED = 'AI suggested missing details. Check the name, brand, size, category and notes before saving.';
 /** A 404 from the route (:179-180). */
 export const IDENTIFY_UNAVAILABLE = 'Photo identification is temporarily unavailable. Your photo is still attached. Enter the item name and brand manually, or try again later.';
 
@@ -72,6 +75,7 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
     setNotice(null);
     try {
       const data = await encodeItemImage(uri, manipulatorEncoder);
+      current.current = {...current.current,imageData:data};
       update({ imageData: data });
       setError(null);
       return data;
@@ -84,22 +88,20 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
   /** `identify()` (:161-184): only the fields the user has not changed meanwhile are filled. */
   const identify = async (imageData: string) => {
     const run = ++generation.current;
+    const owner = useSession.getState().profile?.id;
+    const valid = () => generation.current === run && current.current.imageData === imageData && useSession.getState().profile?.id === owner;
     setBusy(true);
     setError(null);
     setNotice(null);
-    const before = current.current;
     try {
-      const result = await shoppingStoresApi.recognize(imageData);
-      if (generation.current !== run || current.current.imageData !== imageData) return;
-      setInitial((value) => ({
-        ...value,
-        ...(value.name === before.name ? { name: result.name } : {}),
-        ...(value.brand === before.brand ? { brand: result.brand === '' ? null : result.brand } : {}),
-        ...(value.category === before.category ? { category: result.category } : {}),
-      }));
+      const observations = await readShoppingPhoto(imageData);
+      if (!valid()) return;
+      const result = await shoppingStoresApi.recognize(observations);
+      if (!valid()) return;
+      setInitial(value => fillMissingPhotoFields(value, result));
       setNotice(IDENTIFIED);
     } catch (caught) {
-      if (generation.current !== run) return;
+      if (!valid()) return;
       if (isApiError(caught) && caught.status === 404) setError(IDENTIFY_UNAVAILABLE);
       else setError(caught instanceof Error ? caught.message : PHOTO_UNREADABLE);
     } finally {
@@ -118,6 +120,7 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
       {
         text: 'Fill Details',
         onPress: () => {
+          if (current.current.imageData !== imageData) return;
           recognitionConsent.current = true;
           void identify(imageData);
         },

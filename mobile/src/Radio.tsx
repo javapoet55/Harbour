@@ -82,7 +82,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
       </Text>
       <View style={css.row}>
         {!!s.items.length && (
-          <Action selected disabled={!s.ready} title={'▶  ' + s.label} press={() => s.play()} />
+          <Action selected disabled={!s.ready} title={'▶  ' + (s.offset ? s.label : 'Play All')} press={() => s.play()} />
         )}
         <Pressable accessibilityRole="button" accessibilityState={{expanded:settings}} style={css.button} onPress={()=>configure(!settings)}>
           <Text style={css.white}>{settings?'Done':'Customize'}</Text>
@@ -149,7 +149,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
                 accessibilityRole="button"
                 disabled={!s.ready}
                 onPress={() => s.play(i)}
-                style={{ paddingVertical: 8, gap: 5 }}
+                style={{ padding: 14, gap: 5, borderRadius: 14, backgroundColor: '#ffffff14' }}
               >
                 <Text style={css.light}>
                   {i + 1} · {topicName(item.category)} · {item.publisher} · {item.language}

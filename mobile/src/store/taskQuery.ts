@@ -27,10 +27,10 @@ type TaskQueryStore = {
 
 export const useTaskQuery = create<TaskQueryStore>()((set) => ({
   query: DEFAULT_TASK_QUERY,
-  setQuery: (next) => set((state) => ({ query: { ...state.query, ...next } })),
+  setQuery: (next) => set((state) => ({ query: { ...state.query, briefingToday: false, ...next } })),
   resetFilters: () => set((state) => ({ query: { ...state.query, status: 'Open', priority: 'All', earliestFirst: true } })),
   beforeSearch: null,
   beginSearch: () => set((state) => ({ query: beginSearch(state.query), beforeSearch: searchFilters(state.query) })),
   endSearch: () => set((state) => ({ query: endSearch(state.query, state.beforeSearch), beforeSearch: null })),
-  replace: (next) => set({ query: next }),
+  replace: (next) => set({ query: next, beforeSearch: null }),
 }));
