@@ -92,10 +92,19 @@ import XCTest
         let completeShot = XCTAttachment(screenshot: app.screenshot()); completeShot.name = "Pomodoro complete"; completeShot.lifetime = .keepAlways; add(completeShot)
     }
 
+    private func assertCompactBriefHeader(_ subtitle: String, firstCard: XCUIElement) {
+        let caption = app.staticTexts[subtitle]
+        XCTAssertTrue(caption.exists)
+        XCTAssertTrue(firstCard.isHittable)
+        let gap = firstCard.frame.minY - caption.frame.maxY
+        XCTAssertTrue((0...44).contains(gap), "Expected the first card directly below the subtitle, got a gap of \(gap) points")
+    }
+
     func testDailyBriefArrowsOpenDetailPages() {
         app.terminate(); app.launchArguments = ["-daily-brief-design-preview"]; app.launch()
         let priorities = app.buttons["brief-section-0"]
         XCTAssertTrue(priorities.waitForExistence(timeout: 10))
+        assertCompactBriefHeader("Here’s what you need to know today.", firstCard: priorities)
         priorities.tap()
         XCTAssertTrue(app.buttons["Back to briefing"].waitForExistence(timeout: 5))
         // Top Priorities keeps only the bullets naming a current task: one, in this fixture.
@@ -135,9 +144,8 @@ import XCTest
             app.terminate(); app.launchArguments = ["-brief-intent-preview", intent]; app.launch()
             let close = app.buttons["Close " + title]
             XCTAssertTrue(close.waitForExistence(timeout: 10))
-            XCTAssertTrue(app.staticTexts[subtitle].exists)
             let first = app.buttons["brief-section-0"]
-            for _ in 0..<3 { if first.isHittable { break }; app.swipeUp() }
+            assertCompactBriefHeader(subtitle, firstCard: first)
             first.tap()
             XCTAssertTrue(app.buttons["Back to briefing"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts[section].exists)
