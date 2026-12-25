@@ -266,15 +266,15 @@ struct ListenVideo: Identifiable, Codable, Sendable {
       for interest in changed {
         try Task.checkCancellation()
         let name = ListenCatalog.label(interest.id)
-        self.busy = "Finding picks for \(name)…"
+        self.busy = "Finding articles for \(name)…"
         do {
           struct Refresh: Decodable { let status: String }
           let result: Refresh = try await self.post("/discovery", ["action": "refresh", "category": interest.id])
           switch result.status {
-          case "RUNNING", "claimed": notices.append("\(name) is updating. Pull down to refresh.")
-          case "EMPTY": notices.append("No recent matches for \(name). Try fewer filters.")
+          case "RUNNING", "claimed": notices.append("Articles for \(name) are updating. Pull down to refresh.")
+          case "EMPTY": notices.append("No recent articles for \(name). Try fewer filters.")
           case "SUCCESS", "done": break
-          default: notices.append("Saved \(name). Search is unavailable right now.")
+          default: notices.append("Saved \(name). Article search is unavailable right now.")
           }
           try await self.discovery()
         } catch {
