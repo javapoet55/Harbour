@@ -1,0 +1,21 @@
+name: Calendar 168 isolated voice session checks
+on:
+  push:
+    branches: ['verify/calendar-spoken-conflict-168']
+permissions:
+  contents: read
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify iOS speech session with fake input, playback and storage
+        run: |
+          swiftc --version
+          swiftc -emit-module -module-name Combine -o "$RUNNER_TEMP/Combine.swiftmodule" - < /dev/null
+          swiftc -emit-module -module-name OSLog -o "$RUNNER_TEMP/OSLog.swiftmodule" - < /dev/null
+          swiftc -swift-version 5 -I "$RUNNER_TEMP" -parse-as-library ios/App/SpokenTaskSession.swift ios/Sources/NexdoCore/SpokenTaskPlan.swift CalendarConflictChecks.swift -o "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check"
