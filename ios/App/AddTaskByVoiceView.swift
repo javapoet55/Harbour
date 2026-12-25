@@ -138,7 +138,7 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Include the date, time and duration." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Include the date and start time. Default duration: 30 minutes." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         orb
                         if usesDeviceDictation && !needsConsent && !calendarOnly {
@@ -223,7 +223,7 @@ private struct VoiceConversationView: View {
                             }
                         } else if transcript.isEmpty && !spoken.limitReached {
                             if calendarOnly {
-                                Text("“Lunch Friday at noon for an hour”")
+                                Text("“Lunch Friday at noon”")
                                     .font(.subheadline)
                                     .lineLimit(1).minimumScaleFactor(0.8)
                                     .accessibilityIdentifier("calendar-voice-example")
