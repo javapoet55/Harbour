@@ -42,7 +42,7 @@ import {
   useUpdateTask,
   type ScheduleConflict,
 } from '../../src/query/useTasks';
-import { canStartFocusSession, canStartTask, FOCUS_SESSION_MINUTES, useFocus } from '../../src/store/focus';
+import { canStartFocusSession, canStartTask, useFocus } from '../../src/store/focus';
 import { FocusSessionStrip } from '../../src/components/FocusSessionStrip';
 import { useSession } from '../../src/store/session';
 import { androidBar, brand, isAndroid, useTheme, type Theme } from '../../src/theme';
@@ -601,6 +601,51 @@ export default function TaskDetail() {
             </View>
             }
           </TaskPanel>
+          <TaskPanel id="notes" icon="document-text-outline" title="Notes" summary={current.notes.trim() || 'Add'}
+            initial={section === 'notes'} plain={hasBusinessResearch}>
+            <DetailField title="NOTES">
+              <DetailTextInput
+                value={current.notes}
+                onChangeText={(notes) => set({ notes })}
+                placeholder="Context, links, or anything you need to remember..."
+                accessibilityLabel="Task notes"
+                autoFocus={section === 'notes'}
+                multiline
+                onFocus={() => focusOn('notes')}
+                onBlur={() => blurFrom('notes')}
+                testID="detail-notes"
+              />
+            </DetailField>
+          </TaskPanel>
+          <TaskPanel id="settings" icon="options-outline" title="Settings" plain={hasBusinessResearch}
+            summary={[folder, current.recurrence === 'NONE' ? 'No repeat' : capitalised(current.recurrence),
+              current.critical ? 'Important reminders on' : 'Important reminders off'].join(' · ')}>
+            {!hasBusinessResearch &&
+            <DetailField title="PROJECT">
+              <ProjectAssignmentField projectID={current.projectId} onChange={(projectId) => set({ projectId })} />
+            </DetailField>
+            }
+            <DetailField title="REPEAT">
+              <DetailMenu
+                label="Repeat"
+                accessibilityLabel="Repeat"
+                value={current.recurrence}
+                options={['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY']}
+                display={(option) => (option === 'NONE' ? 'Does not repeat' : capitalised(option))}
+                onSelect={(recurrence) => set({ recurrence })}
+                testID="detail-repeat"
+              />
+            </DetailField>
+
+            {/* The critical toggle (TaskDetailsView.swift:48-54) */}
+            <DetailCheckbox
+              title="Important reminders"
+              subtitle="Use escalation channels"
+              value={current.critical}
+              onChange={(critical) => set({ critical })}
+              testID="detail-critical"
+            />
+          </TaskPanel>
           {!hasBusinessResearch && showAction &&
           <TaskPanel id="next" icon="arrow-forward-circle-outline" title="Next step"
             summary={history ? 'History' : contactAction ? 'Contact ' + contactAction.contactName : 'Add'}>
@@ -704,51 +749,6 @@ export default function TaskDetail() {
               </View>
             </DetailField>
           </TaskPanel>
-          <TaskPanel id="notes" icon="document-text-outline" title="Notes" summary={current.notes.trim() || 'Add'}
-            initial={section === 'notes'} plain={hasBusinessResearch}>
-            <DetailField title="NOTES">
-              <DetailTextInput
-                value={current.notes}
-                onChangeText={(notes) => set({ notes })}
-                placeholder="Context, links, or anything you need to remember..."
-                accessibilityLabel="Task notes"
-                autoFocus={section === 'notes'}
-                multiline
-                onFocus={() => focusOn('notes')}
-                onBlur={() => blurFrom('notes')}
-                testID="detail-notes"
-              />
-            </DetailField>
-          </TaskPanel>
-          <TaskPanel id="settings" icon="options-outline" title="Settings" plain={hasBusinessResearch}
-            summary={[folder, current.recurrence === 'NONE' ? 'No repeat' : capitalised(current.recurrence),
-              current.critical ? 'Important reminders on' : 'Important reminders off'].join(' · ')}>
-            {!hasBusinessResearch &&
-            <DetailField title="PROJECT">
-              <ProjectAssignmentField projectID={current.projectId} onChange={(projectId) => set({ projectId })} />
-            </DetailField>
-            }
-            <DetailField title="REPEAT">
-              <DetailMenu
-                label="Repeat"
-                accessibilityLabel="Repeat"
-                value={current.recurrence}
-                options={['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY']}
-                display={(option) => (option === 'NONE' ? 'Does not repeat' : capitalised(option))}
-                onSelect={(recurrence) => set({ recurrence })}
-                testID="detail-repeat"
-              />
-            </DetailField>
-
-            {/* The critical toggle (TaskDetailsView.swift:48-54) */}
-            <DetailCheckbox
-              title="Important reminders"
-              subtitle="Use escalation channels"
-              value={current.critical}
-              onChange={(critical) => set({ critical })}
-              testID="detail-critical"
-            />
-          </TaskPanel>
         </>}
       </KeyboardAwareScrollView>
       {focusedField === null ? (
@@ -772,11 +772,11 @@ export default function TaskDetail() {
             </Pressable>
             {focusSession?.taskId !== task.id && <View style={styles.footerButton}>
               <DetailOutlineButton
-                title={'Focus ' + FOCUS_SESSION_MINUTES + 'm'}
-                accessibilityLabel={`Start a ${FOCUS_SESSION_MINUTES}-minute focus session`}
+                title={'Focus ' + current.duration + 'm'}
+                accessibilityLabel={`Start a ${current.duration}-minute focus session`}
                 disabled={blocked || !canStartFocusSession(task.status, isDone(task))}
                 onPress={() => {
-                  void startFocus(task).catch((cause: unknown) => {
+                  void startFocus(task, current.duration).catch((cause: unknown) => {
                     Alert.alert('Focus session', cause instanceof Error ? cause.message : 'Please try again.');
                   });
                 }}

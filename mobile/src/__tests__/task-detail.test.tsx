@@ -99,7 +99,9 @@ afterEach(() => {
 describe('Task detail sections, in Swift order', () => {
   it('opens compactly and retains unsaved notes across toggles', async () => {
     await renderDetail();
-    for (const key of ['schedule', 'next', 'steps', 'notes', 'settings']) {
+    const order = ['schedule', 'notes', 'settings', 'next', 'steps'];
+    expect(screen.getAllByTestId(/^panel-/).map(panel => panel.props.testID)).toEqual(order.map(key => 'panel-' + key));
+    for (const key of order) {
       expect(screen.getByTestId('panel-' + key).props.accessibilityState.expanded).toBe(false);
     }
     expect(screen.queryByTestId('detail-notes')).toBeNull();
@@ -159,7 +161,7 @@ describe('Task detail sections, in Swift order', () => {
   it('renders the two action buttons', async () => {
     await renderDetail();
 
-    expect(screen.getByLabelText('Start a 25-minute focus session')).toBeTruthy();
+    expect(screen.getByLabelText('Start a 30-minute focus session')).toBeTruthy();
     expect(screen.getByText('Start task')).toBeTruthy();
   });
 

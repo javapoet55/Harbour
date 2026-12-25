@@ -257,7 +257,7 @@ describe('Task detail actions', () => {
   it('renders both buttons with Swift’s copy', async () => {
     await renderDetail();
 
-    expect(screen.getByLabelText('Start a 25-minute focus session')).toBeTruthy();
+    expect(screen.getByLabelText('Start a 30-minute focus session')).toBeTruthy();
     expect(screen.getByText('Start task')).toBeTruthy();
   });
 
@@ -283,17 +283,21 @@ describe('Task detail actions', () => {
     expect(screen.getByTestId('detail-start-focus').props.accessibilityState.disabled).toBe(true);
   });
 
-  it('starts a real 25-minute session, and Start task changes the status', async () => {
+  it('starts focus using the edited estimate, and Start task changes the status', async () => {
     // Phase 4 replaced the Phase 3 stub: both buttons now reach the server.
     mockUpdateTask.mockResolvedValue({
       task: task({ id: 't1', status: 'IN_PROGRESS' }),
-      focus: { minutes: 25, workSessionId: 'w1', focusToken: 'tok-1' },
+      focus: { minutes: 35, workSessionId: 'w1', focusToken: 'tok-1' },
     });
     await renderDetail();
 
-    await fireEvent.press(screen.getByTestId('detail-start-focus'));
+    await fireEvent.press(screen.getByTestId('panel-schedule'));
+    await fireEvent.press(screen.getByTestId('detail-estimate'));
+    await fireEvent.press(screen.getByTestId('detail-estimate-more'));
+    expect(screen.getByText('Focus 35m')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Start a 35-minute focus session'));
     await waitFor(() =>
-      expect(mockUpdateTask).toHaveBeenCalledWith('t1', { status: 'IN_PROGRESS', focusMinutes: 25, fromRecommendation: false }),
+      expect(mockUpdateTask).toHaveBeenCalledWith('t1', { status: 'IN_PROGRESS', focusMinutes: 35, fromRecommendation: false }),
     );
     await waitFor(() => expect(useFocus.getState().session).toMatchObject({ taskId: 't1', serverBacked: true }));
 

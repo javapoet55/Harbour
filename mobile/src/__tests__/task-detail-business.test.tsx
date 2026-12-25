@@ -103,7 +103,7 @@ describe('Task Details with business research', () => {
 
     // The agent card is there; the action card and focus/start buttons are not.
     expect(screen.getByText('Find local businesses')).toBeTruthy();
-    expect(screen.queryByText('Start a 25-minute focus session')).toBeNull();
+    expect(screen.queryByTestId('detail-start-focus')).toBeNull();
     expect(screen.queryByText('Start task')).toBeNull();
     expect(screen.queryByLabelText('Contact someone')).toBeNull();
 
