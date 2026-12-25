@@ -9,6 +9,12 @@ type Generated = { audio: Audio; transcript: string };
 // Only exact, app-owned lines are ever reusable between accounts.
 const common = new Set([
   'Saved. Anything else to add?',
+  'Event saved. Anything else to add?',
+  'Could you repeat your question?',
+  'Could you repeat the event?',
+  'Could you repeat the task?',
+  'What time?',
+  'Please finish your thought.',
   'Updated. Anything else to add?',
   'Anything else to add?',
   'You’re all set.',

@@ -63,6 +63,7 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var recoveryText = ""
     @Published private(set) var lastEvent: CalendarEvent?
     private var pending: String? { draft.pending }
+    private var memory = VoiceTurnMemory()
     private var lastReceipt: String?
     private var turnStarted = Date()
     var interruptible: Bool { phase == .assistantSpeaking && !calendarConflict }
@@ -91,6 +92,13 @@ final class SpokenTaskSession: ObservableObject {
 
     func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, calendarOnly: Bool = false, onFinish: @escaping () -> Void) async {
         guard phase == .idle, appointment == nil, proposed == nil, !uncertain, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
+        if self.owner != owner || self.calendarOnly != calendarOnly || self.askMode != askMode {
+            memory = VoiceTurnMemory()
+            lastReceipt = nil
+            tasks.removeAll()
+            lastEvent = nil
+            draft = SpokenDraft()
+        }
         self.model = model
         self.owner = owner
         self.calendarOnly = calendarOnly
@@ -172,6 +180,10 @@ final class SpokenTaskSession: ObservableObject {
             phase = .paused
             return
         }
+        if capturing && !transcript.isEmpty {
+            recover("Dictation paused. Review your words below before sending.")
+            return
+        }
         let followUp = askingForMore
         let clarification = draft
         stop()
@@ -204,6 +216,19 @@ final class SpokenTaskSession: ObservableObject {
         releaseMicrophone()
         reply = ""
         listen()
+    }
+
+    // Never restart the microphone or replay a write just because the app returns.
+    func backgrounded() {
+        if phase == .toolExecution {
+            unverified("Saving was interrupted. Check your schedule before trying again.")
+        } else if calendarConflict {
+            endConflictTurn()
+        } else if phase == .processing || capturing || phase == .assistantSpeaking || phase == .connecting {
+            recover("Voice paused. Review your request or start listening again.")
+        } else if phase == .closing {
+            stop()
+        }
     }
 
     func lostInput() {
@@ -329,6 +354,10 @@ final class SpokenTaskSession: ObservableObject {
             if final { planTranscript() }
         case .unrecognized:
             guard capturing || waitingForFinal else { return }
+            if !waitingForFinal && !transcript.isEmpty && !calendarConflict {
+                recover("I caught part of that. Review your words below.")
+                return
+            }
             if !transcript.isEmpty && waitingForFinal { planTranscript() } else { miss() }
         case let .failed(message):
             guard capturing || waitingForFinal || phase == .connecting else { return }
@@ -361,7 +390,10 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     private func waitForPause(_ token: UUID) {
-        let delay = SpokenTurn(transcript).pauseMS(expectingAnswer: askingForMore || calendarConflict || pending != nil)
+        let turn = SpokenTurn(transcript)
+        let delay = turn.quickReply && !calendarConflict ? 320 :
+            turn.pauseMS(expectingAnswer: askingForMore || calendarConflict || pending != nil,
+                         timing: calendarConflict ? .init() : .init(normal: 800))
         silence?.cancel()
         silence = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
@@ -412,7 +444,7 @@ final class SpokenTaskSession: ObservableObject {
         phase = .processing
         // Prefer final words. If the recognizer never finalizes, use the
         // latest nonempty transcript once, without waiting out a long timeout.
-        armDeadline(generation, milliseconds: calendarConflict || transcript.isEmpty ? 4_000 : 700)
+        armDeadline(generation, milliseconds: calendarConflict || transcript.isEmpty ? 4_000 : (SpokenTurn(transcript).quickReply ? 350 : 700))
         input.endAudio()
     }
 
@@ -425,7 +457,7 @@ final class SpokenTaskSession: ObservableObject {
         guard !command.phrase.isEmpty, !command.unfinished else {
             if typed { recover("Please finish your request before sending.") }
             else {
-                if !askMode && draft.misses == 0 && command.phrase.contains(" ") {
+                if draft.misses == 0 && command.phrase.contains(" ") {
                     let prompt = command.phrase.hasSuffix(" at") ? "What time?" : "Please finish your thought."
                     if draft.clarify(transcript, question: prompt) {
                         draft.misses = 0
@@ -453,7 +485,16 @@ final class SpokenTaskSession: ObservableObject {
                 await speak("You’re all set.", token: token, closing: true)
                 return
             }
-            if ["stop talking", "stop", "wait"].contains(command.phrase) { listen(); return }
+            if ["stop talking", "stop", "wait", "pause", "hold on", "one moment", "correction"].contains(command.phrase) {
+                askingForMore = followUp
+                listen()
+                return
+            }
+            if let recap = memory.recall(command), !(askMode && command.recall) {
+                askingForMore = followUp
+                await speak(recap, token: token, spoken: String(recap.prefix(450)))
+                return
+            }
             if !askMode && (command.recall || command.undo) {
                 askingForMore = followUp
                 let response = command.undo ? "Tap Undo to review before removing it." : lastReceipt
@@ -469,7 +510,8 @@ final class SpokenTaskSession: ObservableObject {
                     await speak("Please review any proposed changes on screen.", token: token, closing: model.turn?.confirmation != nil)
                     return
                 }
-                guard await model.ask(text), let turn = model.turn else {
+                let question = [pending, text].compactMap { $0 }.joined(separator: " ")
+                guard await model.ask(question), let turn = model.turn else {
                     if valid(token) { recover(model.error ?? "NexDo couldn’t answer. Please retry your question.") }
                     return
                 }
@@ -479,6 +521,9 @@ final class SpokenTaskSession: ObservableObject {
                 if finishAfterSave { finishSession(); return }
                 draft = SpokenDraft()
                 let answer = turn.spoken.isEmpty ? turn.visual.summary : turn.spoken
+                if turn.confirmation == nil {
+                    memory.remember(answer, id: UUID().uuidString)
+                }
                 await speak(answer, token: token, closing: turn.confirmation != nil)
                 return
             }
@@ -686,6 +731,7 @@ final class SpokenTaskSession: ObservableObject {
                 if finishAfterSave && error == nil { finishSession(); return }
                 let zone = TimeZone(identifier: model.profile?.timeZone ?? "") ?? .current
                 let range = event.displayRange(in: zone).map { "\n" + $0 } ?? ""
+                memory.remember((lastReceipt ?? "") + range, id: saved.id)
                 await speak("Added “\(event.title)” to Calendar.\(range)", token: token,
                             spoken: "Event saved. Anything else to add?")
             } catch {
@@ -756,6 +802,7 @@ final class SpokenTaskSession: ObservableObject {
             if let warnings = result.warnings, !warnings.isEmpty { self.error = warnings.joined(separator: "\n") }
             askingForMore = true
             // Keep the full details visible. The spoken line contains no task data.
+            memory.remember("“\(task.title)”\(when).", id: task.id)
             let spoken = input.taskId == nil ? "Saved. Anything else to add?" : "Updated. Anything else to add?"
             await speak("I’ve \(verb) “\(task.title)”\(when). Anything else to add?", token: token, spoken: spoken)
         } catch {
@@ -810,6 +857,10 @@ final class SpokenTaskSession: ObservableObject {
             #if os(iOS)
             playback.requestEchoControl = !closing && preferPhone && UserDefaults.standard.bool(forKey: "voice.interruptOnSpeech")
             #endif
+            if chunk == 0 && !closing && !transcript.isEmpty {
+                let latency = Int(Date().timeIntervalSince(turnStarted) * 1000)
+                Self.log.info("Voice audio ready after \(latency, privacy: .public) ms")
+            }
             playback.play(audio) { [weak self] success in
                 guard let self, self.valid(token), self.phase == (closing ? .closing : .assistantSpeaking) else { return }
                 self.input.cancel()

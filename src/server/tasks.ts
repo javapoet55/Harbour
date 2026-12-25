@@ -1,3 +1,4 @@
+import { existingVoiceItem, lockVoiceWrites } from './voice/duplicate';
 import { classifyNewTask } from './task-agent/service';
 import { requireAvailableTaskBatch } from './availability';
 import { requireNonoverlappingBatch } from '@/lib/schedule-warning';
@@ -42,6 +43,12 @@ export async function createTask(input: {
   }
   const user = await prisma.user.findUniqueOrThrow({ where: { id: input.userId }, select: { timeZone: true } });
   try { return await prisma.$transaction(async tx => {
+    if (input.idempotencyKey?.startsWith('voice:') && (!input.kind || input.kind === 'TASK')) {
+      await lockVoiceWrites(tx, input.userId);
+      if (await existingVoiceItem(tx, input.userId, input.title, input.startAt ?? null, input.projectId, false, input.idempotencyKey)) {
+        throw new Error('VOICE_DUPLICATE');
+      }
+    }
     await validateProjectAssignment(tx, input.userId, input.projectId ?? null);
     const task = await tx.task.create({
       data: {

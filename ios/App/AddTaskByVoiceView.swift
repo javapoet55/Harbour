@@ -385,7 +385,7 @@ private struct VoiceConversationView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if usesDeviceDictation {
-                if phase == .background { spoken.stop(); startupRequest = nil }
+                if phase == .background { spoken.backgrounded(); startupRequest = nil }
                 if phase == .active && (microphoneDenied || spoken.needsSettings) { startupRequest = UUID() }
                 return
             }

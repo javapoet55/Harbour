@@ -1,3 +1,4 @@
+import { existingVoiceItem, lockVoiceWrites } from './duplicate';
 import { moduleSchemas, isModuleTool, executeModuleTool } from '../assistant-modules';
 import { voiceClock } from './time-context';
 import { ScheduleWarning } from '@/lib/schedule-warning';
@@ -101,6 +102,14 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
   }
   const args = input as Record<string, unknown>;
   if (typeof args.scheduledAt === 'string' && +new Date(args.scheduledAt) <= Date.now()) throw new Error('Schedule must be in the future');
+  if (name === 'create_task' || name === 'create_calendar_event') {
+    const event = name === 'create_calendar_event';
+    const start = new Date(String(event ? args.startAt : args.scheduledAt));
+    const key = (event ? 'voice-event:' : 'voice:') + createHash('sha256').update([userId, sessionId, callId].join(':')).digest('hex');
+    if (await existingVoiceItem(prisma, userId, String(args.title), start, projectId, event, key)) {
+      return { success: false, duplicate: true, error: 'A matching ' + (event ? 'event' : 'task') + ' already exists at that time. Nothing new was added.' };
+    }
+  }
   if (['create_task', 'create_calendar_event'].includes(name) && args.allowScheduleConflict !== true) {
     const start = new Date(String(name === 'create_task' ? args.scheduledAt : args.startAt));
     const end = name === 'create_task' ? new Date(+start + Number(args.durationMin) * 60000) : new Date(String(args.endAt));
@@ -125,10 +134,14 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { timeZone: true } });
     const syncKey = 'voice-event:' + createHash('sha256').update(`${userId}:${sessionId}:${callId}`).digest('hex');
     const select = { id: true, title: true, notes: true, location: true, startAt: true, endAt: true, timeZone: true, allDay: true, source: true, connectionId: true, completedAt: true } as const;
-    const event = await prisma.calendarEvent.upsert({ where: { syncKey }, update: {}, create: {
-      userId, title: String(args.title), notes: String(args.notes ?? ''), startAt, endAt,
-      location: String(args.location ?? ''), timeZone: user.timeZone, source: 'harbor', syncKey,
-    }, select }).catch(async (error) => {
+    const event = await prisma.$transaction(async tx => {
+      await lockVoiceWrites(tx, userId);
+      if (await existingVoiceItem(tx, userId, String(args.title), startAt, null, true, syncKey)) return null;
+      return tx.calendarEvent.upsert({ where: { syncKey }, update: {}, create: {
+        userId, title: String(args.title), notes: String(args.notes ?? ''), startAt, endAt,
+        location: String(args.location ?? ''), timeZone: user.timeZone, source: 'harbor', syncKey,
+      }, select });
+    }).catch(async (error) => {
       // An empty-update Prisma upsert can race another first insert. Only
       // recover this request's winning row; don't rewrite its contents.
       const target = error?.meta?.target;
@@ -137,6 +150,7 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
       if (!saved) throw error;
       return saved;
     });
+    if (!event) return { success: false, duplicate: true, error: 'A matching event already exists at that time. Nothing new was added.' };
     // The event is saved; a calendar write failure is reported, never allowed to undo or repeat the save.
     const calendarPush = await pushEventToExternal(userId, event.id, { skipPushed: true });
     const warning = calendarPushWarning(calendarPush);
@@ -186,6 +200,9 @@ export async function executeVoiceTool(userId: string, sessionId: string, callId
         durationMin: name === 'create_reminder' ? 5 : Number(args.durationMin), kind: name === 'create_reminder' ? 'REMINDER' : undefined, idempotencyKey: key });
       if (replay && name === 'create_task') return verifyVoiceCreation(userId, sessionId, callId, name, input, projectId);
     } catch (error) {
+      if (error instanceof Error && error.message === 'VOICE_DUPLICATE') {
+        return { success: false, duplicate: true, error: 'A matching task already exists at that time. Nothing new was added.' };
+      }
       if (projectId && error instanceof Error && error.message === 'NOT_FOUND') {
         return { success: false, error: 'The selected folder is unavailable. No task was saved. Ask the user to reopen voice from an available folder.' };
       }
