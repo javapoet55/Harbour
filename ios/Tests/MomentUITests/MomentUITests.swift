@@ -226,6 +226,9 @@ import XCTest
         let brief = app.buttons["listen.quickBrief.1"]
         XCTAssertTrue(brief.isHittable)
         XCTAssertGreaterThanOrEqual(brief.frame.height, 44)
+        let secondRow = app.buttons["listen.lineup.1"].frame
+        XCTAssertLessThanOrEqual(brief.frame.maxY, secondRow.maxY + 1)
+        XCTAssertGreaterThanOrEqual(brief.frame.minY, secondRow.minY + 18)
         brief.tap()
         let now = app.navigationBars["Now playing"]
         XCTAssertTrue(now.waitForExistence(timeout: 5))

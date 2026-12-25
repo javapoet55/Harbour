@@ -206,33 +206,24 @@ struct ListenRadio: View {
               LineupCover(store: store, item: item)
               VStack(alignment: .leading, spacing: 0) {
                 LineupHeadline(item: item, store: store)
-                ViewThatFits(in: .horizontal) {
-                  HStack(spacing: 6) {
-                    source(item).fixedSize()
-                    Spacer(minLength: 0)
-                    if item.eligible { briefLabel.frame(height: size.isAccessibilitySize ? nil : 26).hidden().accessibilityHidden(true) }
-                  }
-                  HStack(spacing: 6) {
-                    source(item, compact: true).fixedSize()
-                    Spacer(minLength: 0)
-                    if item.eligible { briefLabel.frame(height: size.isAccessibilitySize ? nil : 26).hidden().accessibilityHidden(true) }
-                  }
-                  if !size.isAccessibilitySize {
-                    HStack(spacing: 4) {
-                      Text(item.publisher).lineLimit(1).truncationMode(.tail)
-                      if store.profile.daily ?? true {
-                        Text("≤2m").fixedSize().accessibilityLabel("Up to 2 minutes")
-                      } else if let minutes = item.durationMinutes {
-                        Text("\(minutes) min").fixedSize()
-                      }
-                      Spacer(minLength: 0)
-                      if item.eligible { briefLabel.frame(height: 26).hidden().accessibilityHidden(true) }
-                    }.font(.caption).foregroundStyle(Color.listenDetail)
-                  }
-                  VStack(alignment: .leading, spacing: 0) {
+                // Reserve the actual playback control size in the metadata row.
+                // The sibling button stays separate from the full-story play target.
+                if item.eligible {
+                  if size.isAccessibilitySize {
                     source(item)
-                    if item.eligible { briefLabel.frame(height: size.isAccessibilitySize ? nil : 26).hidden().accessibilityHidden(true) }
+                    briefLabel.hidden().accessibilityHidden(true)
+                  } else {
+                    HStack(spacing: 6) {
+                      ViewThatFits(in: .horizontal) {
+                        source(item).fixedSize()
+                        source(item, compact: true).fixedSize()
+                        source(item, compact: true).lineLimit(1).truncationMode(.middle)
+                      }.frame(maxWidth: .infinity, alignment: .leading)
+                      briefLabel.fixedSize().hidden().accessibilityHidden(true)
+                    }
                   }
+                } else {
+                  source(item)
                 }
               }.frame(maxWidth: .infinity, alignment: .leading)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -243,7 +234,6 @@ struct ListenRadio: View {
             Button { store.playBrief(item, length: .standard, fromLineup: true) } label: {
               briefLabel
             }.buttonStyle(.plain)
-              .offset(y: size.isAccessibilitySize ? 0 : 4)
               .accessibilityLabel("Quick Brief, one minute")
               .accessibilityHint("Play a summary of " + item.title)
               .accessibilityIdentifier("listen.quickBrief.\(i)")
@@ -272,7 +262,7 @@ struct ListenRadio: View {
     .foregroundStyle(Color.listenAccent)
     .padding(.horizontal, 9).padding(.vertical, 5)
     .background(Color.listenChip, in: Capsule())
-    .frame(minHeight: 46).contentShape(Rectangle())
+    .frame(minHeight: 44).contentShape(Rectangle())
   }
 
   var studio: some View {

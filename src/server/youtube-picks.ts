@@ -324,7 +324,7 @@ function ready(selected:Candidate[], pool:Candidate[], complete:boolean):Result 
 
 // Use actual uploads rather than matching channel names in free-text search.
 async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGroups|'basketball'|'wellness',
-  pool:Candidate[]=[], signal?:RegExp):Promise<Result> {
+  pool:Candidate[]=[], signal?:RegExp, requestKey:string=topic):Promise<Result> {
   const creators = topic==='basketball' ? basketballChannels : topic==='wellness' ? wellnessChannels : creatorGroups[topic];
   const owners = new Map<string,string>();
   const published = new Map<string,number>();
@@ -427,7 +427,7 @@ async function creatorPicks(key:string, now:number, topic:keyof typeof creatorGr
     if (selected.length===10 || detailsFailed) break;
   }
   if (failed) {
-    const entry = cache.get(topic);
+    const entry = cache.get(requestKey);
     if (entry) entry.until = Date.now()+5*60000;
     if (!selected.length) return {status:'unavailable',videos:[]};
   }
@@ -462,13 +462,20 @@ function customQueries(category:string, rule?:InterestSources) {
 // A broad view-count search often exhausts its first pages on unrelated
 // Shorts. Try narrower searches inside the current band before going older.
 function searchPlan(category:string, rule?:InterestSources) {
+  if (category==='markets') return {
+    uploads:'money' as const,
+    extra:[],
+    signal:/\b(?:stocks?|markets?|finance|financial|invest\w*|econom\w*|inflation|fed|interest rates?|earnings|shares?|etfs?|bonds?|nasdaq|s&p|bitcoin|crypto\w*|real estate|mortgages?|banks?|recession|dividends?|tariffs?)\b/i
+  };
   if (category==='health') return {
+    uploads:'wellness' as const,
     extra:['nutrition health','fitness workout','sleep longevity','mental health'],
     signal:/\b(?:health\w*|wellness|wellbeing|doctor\w*|dr|medicine|medical|hospital|clinic|yoga|anatomy|calisthenics|therapy|skincare|mental health|hydration|running|mobility|lifting|nutri\w*|diet\w*|protein|fitness|exercise\w*|workouts?|sleep\w*|longevity|weight loss|fat loss|metaboli\w*|muscle\w*|cardio|strength training|stress|anxiety|blood pressure|blood sugar|diabetes|cholesterol|heart disease|gut microbiome|meditation)\b/i
   };
   if (isCustom(category) && rule?.id===category && /^pro basketball$/i.test(labelOf(category))) {
     const league = rule.keywords.find(k=>/^nba$/i.test(k));
     if (league || rule.urls.some(url=>new URL(url).hostname==='nba.com')) return {
+      uploads:'basketball' as const,
       extra:['NBA','NBA highlights'],
       signal:/\b(?:nba\w*|wnba|basketball|hoops|lakers|celtics|chicago bulls|golden state warriors|lebron|steph curry|jokic|doncic|wembanyama)\b/i
     };
@@ -528,7 +535,7 @@ async function collect(queries:string[], key:string, category:string, now:number
       // Search can run out of quota separately from uploads. Reuse the
       // channel ownership and language checks, and retain the age bands.
       try {
-        const result=await creatorPicks(key,now,category==='health'?'wellness':'basketball',uploads,plan.signal);
+        const result=await creatorPicks(key,now,plan.uploads,uploads,plan.signal,cacheKey);
         uploadsComplete=result.selection?.complete===true;
         if (uploadsComplete) searched=true;
       } catch { /* Continue with the search results. */ }
