@@ -1,7 +1,8 @@
 import { isCustom, topicLabel, preferenceRequest } from './listen-custom-topics';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { filterPicks, pickLabels, type DiscoveryFilter, topics, type DiscoveryData, type DiscoveryItem, type InterestSources } from './listen-discovery';
 export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object)=>Promise<unknown>){
+  const writing=useRef(false);
   const [filter,setFilter]=useState<DiscoveryFilter>('For You');
   const [data,setData]=useState<DiscoveryData>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [checking,setChecking]=useState(false),[checked,setChecked]=useState(false);
@@ -15,8 +16,8 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
     return ()=>{active=false;};
   },[version,load]);
   async function change(action:object,apply:(current:DiscoveryData)=>DiscoveryData,reloadFeeds=false,refreshTopics:string[]=[]){
-    if(busy)return;
-    setBusy(true);setError('');
+    if(writing.current||busy)return;
+    writing.current=true;setBusy(true);setError('');
     try {
       await post(action);setData(current=>current&&apply(current));edit(false);
       if(refreshTopics.length){select(refreshTopics[0]);setFilter('For You');}
@@ -26,7 +27,7 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
       if(reloadFeeds)refresh(v=>v+1);
     }
     catch(e){setError(e instanceof Error?e.message:'Please try again.');}
-    finally{setBusy(false);}
+    finally{writing.current=false;setBusy(false);}
   }
   const followed=[...topics.filter(t=>data?.interests.includes(t.id)), ...(data?.interests??[]).filter(isCustom).map(id=>({id,label:topicLabel(id)}))];
   const current=followed.find(t=>t.id===selected)??followed.find(t=>{

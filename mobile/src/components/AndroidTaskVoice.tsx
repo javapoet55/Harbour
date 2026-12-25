@@ -4,7 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { router, useFocusEffect } from 'expo-router';
 import * as Speech from 'expo-speech';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Button, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { endpoints, getApi, type TaskResponse } from '../api';
@@ -34,8 +34,11 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
     if (session) { session.abort(); void voice?.stop(); void Speech.stop(); }
     setPhase('');
   }, []);
+  useEffect(() => {
+    greeted.current = false; pending.current = undefined; setDraft(undefined); setMessage(''); setError('');
+  }, [owner]);
   useFocusEffect(useCallback(() => {
-    if (!consent.ai || !consent.voice) { stop(); setDraft(undefined); pending.current = undefined; }
+    if (!consent.ai || !consent.voice) { stop(); setDraft(undefined); pending.current = undefined; setMessage(''); setError(''); }
     const listener = AppState.addEventListener('change', state => {
       if (state === 'background') { stop(); pending.current = undefined; setDraft(undefined); }
     });

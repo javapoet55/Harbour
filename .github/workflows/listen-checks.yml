@@ -25,6 +25,15 @@ on:
       - 'mobile/modules/nexdo-reader/**'
       - 'src/lib/use-reader.ts'
       - 'mobile/src/Discovery.tsx'
+      - 'mobile/src/ListenVideoPicks.tsx'
+      - 'mobile/src/ListenInterestEditor.tsx'
+      - 'mobile/src/ListenParityScreens.test.tsx'
+      - 'mobile/src/listen-video-picks.ts'
+      - 'mobile/src/listen-custom-topics.ts'
+      - 'mobile/src/listen-parity.test.ts'
+      - 'mobile/src/components/AndroidTaskVoice.tsx'
+      - 'mobile/src/components/AddTaskByVoiceView.tsx'
+      - 'mobile/src/voice/task-greeting.ts'
       - 'mobile/src/ListenStations*.tsx'
       - 'mobile/src/*listen-stations.ts'
       - 'src/lib/use-listen-stations.ts'
@@ -77,12 +86,13 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx
+      - run: npm test -- --runInBand src/ListenStations.test.tsx src/QuickBrief.test.tsx src/listen-parity.test.ts src/ListenParityScreens.test.tsx
       - name: Check native reader registration
         run: |
           for platform in apple android; do
             npx --no-install expo-modules-autolinking resolve --platform "$platform" --json > "$RUNNER_TEMP/reader-$platform.json"
             grep -q 'NexdoReaderModule' "$RUNNER_TEMP/reader-$platform.json"
+            grep -q 'NexdoVoiceModule' "$RUNNER_TEMP/reader-$platform.json"
           done
 
   admin:
