@@ -285,6 +285,6 @@ const styles = StyleSheet.create({
   complete: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 17, minHeight: 54, padding: 10 },
   completeLabel: { flexShrink: 1, fontSize: 17, fontWeight: '600', textAlign: 'center', color: '#FFFFFF' },
   delete: { width: 54, height: 54, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
-  overlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  overlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   busy: { padding: 22, borderRadius: 18 },
 });
