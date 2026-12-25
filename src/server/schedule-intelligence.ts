@@ -6,7 +6,7 @@ import { listEventsInRange } from './agenda';
 import { prisma } from './db';
 import type { Prisma } from '@/generated/prisma';
 import { buildPersonalizedInsights, personalizedTaskDurations } from './predictions';
-import { activeFocusSchema } from '@/lib/focus-session';
+import { activeFocusSchema, MAX_TASK_FOCUS_MINUTES } from '@/lib/focus-session';
 import { NEXT_ACTION_POLICY } from '@/lib/next-action-config';
 
 const OPEN = ['INBOX', 'PLANNED', 'IN_PROGRESS', 'WAITING'];
@@ -43,7 +43,7 @@ export async function loadScheduleContext(userId: string, now = new Date(), days
   }).map((task) => task.id));
   const memory = new Map(memories.map((item) => [item.key, item.value]));
   let activeFocus: { taskId: string; startedAt: number; endsAt: number } | null = null;
-  try { const parsed = activeFocusSchema.safeParse(JSON.parse(focusState?.value ?? 'null')); if (parsed.success && parsed.data.startedAt <= +now && parsed.data.endsAt > +now && parsed.data.endsAt - parsed.data.startedAt <= 480 * 60000 && rows.some((task) => task.id === parsed.data.taskId && task.status === 'IN_PROGRESS' && !task.deletedAt)) activeFocus = parsed.data; } catch { /* Expired/invalid operational state is not evidence of focus. */ }
+  try { const parsed = activeFocusSchema.safeParse(JSON.parse(focusState?.value ?? 'null')); if (parsed.success && parsed.data.startedAt <= +now && parsed.data.endsAt > +now && parsed.data.endsAt - parsed.data.startedAt <= MAX_TASK_FOCUS_MINUTES * 60000 && rows.some((task) => task.id === parsed.data.taskId && task.status === 'IN_PROGRESS' && !task.deletedAt)) activeFocus = parsed.data; } catch { /* Expired/invalid operational state is not evidence of focus. */ }
   const threshold = Number(memory.get('preference:switching_threshold') ?? NEXT_ACTION_POLICY.switchingThreshold);
   const requestedBuffer = Number(memory.get('preference:buffer_minutes') ?? 15);
   const bufferMinutes = normalizedBuffer(requestedBuffer);

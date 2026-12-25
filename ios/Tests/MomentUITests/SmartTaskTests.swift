@@ -16,7 +16,11 @@ import XCTest
         image.lifetime = .keepAlways
         add(image)
         XCTAssertFalse(app.buttons["Save task changes"].exists)
-        for key in ["schedule", "next", "steps", "notes", "settings"] {
+        XCTAssertTrue(app.buttons["Start a 30-minute focus session"].exists)
+        let panels = ["schedule", "notes", "settings", "next", "steps"]
+        let positions = panels.map { app.buttons["task.panel." + $0].frame.minY }
+        XCTAssertEqual(positions, positions.sorted())
+        for key in panels {
             let button = app.buttons["task.panel." + key]
             XCTAssertEqual(button.value as? String, "Collapsed")
             if !button.isHittable { app.swipeUp() }

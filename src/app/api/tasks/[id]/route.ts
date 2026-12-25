@@ -1,3 +1,4 @@
+import { MAX_TASK_FOCUS_MINUTES } from '@/lib/focus-session';
 import { validateTaskDates } from '@/lib/task-input';
 import { healthRoute } from '@/server/health/telemetry';
 import { requireAvailableSchedule } from '@/server/availability';
@@ -70,7 +71,8 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
       if (body.focusMinutes !== undefined) {
         return await prisma.$transaction(async (tx) => {
         const minutes = body.focusMinutes;
-        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) return NextResponse.json({ error: 'Choose a focus session between 1 and 480 minutes.' }, { status: 400 });
+        const maxMinutes = body.fromRecommendation === true ? 480 : MAX_TASK_FOCUS_MINUTES;
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > maxMinutes) return NextResponse.json({ error: `Choose a focus session between 1 and ${maxMinutes} minutes.` }, { status: 400 });
         const owned = await tx.task.findFirst({ where: { id, userId: user.id, deletedAt: null }, include: { dependencies: { select: { dependsOn: { select: { status: true, deletedAt: true } } } } } });
         if (!owned) throw new Error('NOT_FOUND');
         if (!['INBOX', 'PLANNED', 'IN_PROGRESS'].includes(owned.status) || owned.dependencies.some((edge) => edge.dependsOn.status !== 'COMPLETED' && !edge.dependsOn.deletedAt)) return NextResponse.json({ error: 'This task is completed, waiting, or blocked. Refresh your recommendations.' }, { status: 409 });

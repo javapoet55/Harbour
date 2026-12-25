@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadScheduleContext } from './schedule-intelligence';
 import { prisma } from './db';
 import { runConversationalAgent } from './conversational-agent';
 import { pushTaskToExternal } from './calendar-sync';
@@ -14,7 +15,7 @@ let userId: string;
 let otherId: string;
 const create = (title: string, values = {}) => prisma.task.create({ data: { userId, title, status: 'PLANNED', ...values } });
 const turn = (text: string, actionId?: string, rejectId?: string) => runConversationalAgent(userId, text, actionId, rejectId);
-const focusRequest = (minutes: unknown) => new Request('http://localhost/api/tasks/t', { method: 'PATCH', body: JSON.stringify({ status: 'IN_PROGRESS', focusMinutes: minutes, fromRecommendation: true }), headers: { 'Content-Type': 'application/json' } });
+const focusRequest = (minutes: unknown, fromRecommendation = true) => new Request('http://localhost/api/tasks/t', { method: 'PATCH', body: JSON.stringify({ status: 'IN_PROGRESS', focusMinutes: minutes, fromRecommendation }), headers: { 'Content-Type': 'application/json' } });
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(at('12:00'));
@@ -169,6 +170,17 @@ describe('executive conversation integrated with owned data', () => {
     expect((await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).status).toBe('IN_PROGRESS');
     expect(pushTaskToExternal).not.toHaveBeenCalled();
     expect(await prisma.taskWorkSession.count({ where: { userId } })).toBe(0); // learning consent is off
+  });
+  it('supports the full task estimate for manual focus while preserving the recommendation limit', async () => {
+    const task = await create('Long task', { durationMin: 1440 });
+    const ctx = { params: Promise.resolve({ id: task.id }) };
+    expect((await PATCH(focusRequest(481), ctx)).status).toBe(400);
+    expect((await PATCH(focusRequest(1441, false), ctx)).status).toBe(400);
+    const response = await PATCH(focusRequest(1440, false), ctx);
+    expect(response.status).toBe(200);
+    expect((await response.json()).focus.minutes).toBe(1440);
+    const { activeFocus } = await loadScheduleContext(userId, new Date());
+    expect(activeFocus).toMatchObject({ taskId: task.id, endsAt: Date.now() + 1440 * 60000 });
   });
   it('validates focus duration, ownership, blocked and completed tasks', async () => {
     const task = await create('Done', { status: 'COMPLETED' });
