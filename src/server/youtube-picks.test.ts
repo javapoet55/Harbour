@@ -33,7 +33,8 @@ it('prioritizes recent public videos with likes and reuses the expanded results'
   expect(params.get('publishedAfter')).toBe(new Date(Date.now()-72*3600000).toISOString());
   vi.advanceTimersByTime(1000);
   expect((await load()).videos).toEqual(a.videos);
-  expect(fn).toHaveBeenCalledTimes(10);
+  expect(fn.mock.calls.filter(([url])=>!url.pathname.endsWith('/channels'))).toHaveLength(10);
+  expect(fn.mock.calls.some(([url])=>url.pathname.endsWith('/channels'))).toBe(true);
 });
 it('supports every topic and custom categories without sending a user ID',async()=>{
   const fn=mock([]);
@@ -365,11 +366,11 @@ it.each(['health','custom:Pro basketball'])('finds ten recent channels before wi
   for(const [u] of fn.mock.calls) expect(u.searchParams.has('publishedBefore')).toBe(false);
 });
 
-it.each(['health','custom:Pro basketball','markets'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
+it.each(['health','custom:Pro basketball','custom:Hoops','markets','business','sports','education','science','leadership','startups'])('keeps unique %s uploads in age order when search is rate limited',async id=>{
   vi.stubEnv('YOUTUBE_API_KEY','test');
   const rows=Array.from({length:12},(_,i)=>{
     const v=row(i,i>=9?100:2);
-    v.snippet.title=id==='health'?'Nutrition tips':id==='markets'?'Stock market earnings':'NBA highlights';
+    v.snippet.title=id==='health'?'Nutrition tips':id.startsWith('custom:')?'NBA highlights':'Startup founder shares business leadership skills';
     if(i===9) v.snippet.defaultAudioLanguage='hi';
     return v;
   });
