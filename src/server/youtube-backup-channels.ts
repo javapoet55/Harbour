@@ -1,5 +1,26 @@
 // Public YouTube channel IDs used only to supplement sparse or unavailable searches.
 export const backupChannels = {
+  world: [
+    'UC16niRr50-MSBwiO3YDb3RA', // BBC News
+    'UCupvZG-5ko_eiXAupbDfxWw', // CNN
+    'UCBi2mrWuNuyYy4gbM6fU18Q', // ABC News
+    'UCn8zNIfYAQNdrFRrr8oibKw', // VICE
+    'UCNye-wNBqNL5ZzHSJj3l8Bg', // Al Jazeera English
+    'UCZFMm1mMw0F81Z37aaEzTUA', // NDTV
+    'UCeY0bbntWzzVIaj2z3QigXg', // NBC News
+    'UCYPvAwZP8pZhSMW8qs7cVCw', // India Today
+    'UCef1-8eOpJgud7szVPlZQAQ', // CNN-News18
+    'UC_gUM8rL-Lrg6O3adPW9K1g', // WION
+    'UC7fWeaHhqgM4Ry-RMpM2YYw', // TRT World
+    'UCz8QaiQxApLq8sLNcszYyJw', // Firstpost
+    'UCtFQDgA8J8_iiwc5-KoAQlg', // ANI News
+    'UCoMdktPbSTixAyNGwb-UYkQ', // Sky News
+    'UCknLrEdhRCp1aegoMqRaCZg', // DW News
+    'UC8p1vwvWtl6T73JiExfWs1g', // CBS News
+    'UCHpw8xwDNhU9gdohEcJu4aA', // The Guardian
+    'UC83jt4dlz1Gjl58fzQrrKZg', // CNA Channel NewsAsia
+    'UCQfwfsi5VrQ8yKZ-UWmAEFg', // France 24 English
+  ],
   business: [
     'UCvJJ_dzjViJCoLf5uKUTwoA', // CNBC
     'UCrp_UI8XtuYfpiqluWLD7Lw', // CNBCtelevision
