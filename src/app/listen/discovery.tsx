@@ -1,4 +1,5 @@
 'use client';
+import { useState } from 'react';
 import { CustomInterests } from './custom-interests';
 import { Playlist } from './playlist';
 import { RadioCard } from './radio';
@@ -14,6 +15,25 @@ async function request(action?:object){
   return value;
 }
 const load=():Promise<DiscoveryData>=>request();
+function BloombergLive({reader}:{reader:Reader}) {
+  const [open,setOpen] = useState(false);
+  return <section className="nd-panel" aria-label="Bloomberg Live">
+    <div className="nd-top">
+      <h3>Bloomberg Live</h3>
+      <button className="nd-primary" aria-expanded={open} onClick={() => {
+        if (!open && reader.transport?.playing) reader.transport.toggle();
+        setOpen(!open);
+      }}>{open ? 'Close' : 'Watch'}</button>
+    </div>
+    {open && <iframe title="Bloomberg Television on YouTube" src="/api/listen/bloomberg"
+      allowFullScreen allow="encrypted-media; fullscreen"
+      style={{width:'100%',aspectRatio:'16 / 9',minHeight:210,border:0,display:'block'}} />}
+    <a href="https://www.youtube.com/channel/UCIALMKvObZNtJ6AmdCLP7Lg/live" target="_blank" rel="noopener noreferrer">
+      Bloomberg Television on YouTube ↗
+    </a>
+  </section>;
+}
+
 export function Discovery({library=false,reader}:{library?:boolean;reader:Reader}){
   const s=useDiscovery(load,request,library);
   const rows=library?s.data?.saved??[]:s.items;
@@ -48,6 +68,8 @@ export function Discovery({library=false,reader}:{library?:boolean;reader:Reader
     {!library&&s.fallbackNote&&<p role="status">{s.fallbackNote}</p>}
     </div>
     <div className={library?'nd-panel-list':'picks-body'}>
+    {!library && !s.editing && s.current?.id === 'markets' && s.filter !== 'Saved' && s.filter !== 'Listen Only' &&
+      <BloombergLive reader={reader}/>}
     {s.data&&!s.searching&&!rows.length&&<p>{library?'Save a pick from Discover to find it here.':s.empty}</p>}
     {!library&&s.filter!=='Saved'&&s.current&&s.data&&!s.searching&&!rows.length&&<div className="nd-options">
       {browseSources(s.current.label,s.data.language).map(source=><a key={source.name} target="_blank" rel="noopener noreferrer" href={source.url}>{source.name} <ExternalLink size={15}/></a>)}

@@ -3,6 +3,8 @@ import { ListenVideoPicks } from './ListenVideoPicks';
 import { ListenInterestEditor } from './ListenInterestEditor';
 import type { ListenVideo } from './listen-video-picks';
 
+jest.mock('react-native-webview', () => ({ WebView: 'WebView' }));
+jest.mock('./config', () => ({ getApiUrl: () => 'https://example.test' }));
 const mockPost = jest.fn();
 jest.mock('./api', () => ({ getApi: () => ({ post: mockPost }) }));
 const video: ListenVideo = { id: 'abcdefg1234', title: 'Fresh video', channel: 'Creator', publishedAt: '2026-12-23T00:00:00Z', views: 200, likes: 5 };
@@ -44,4 +46,32 @@ it('adds a custom interest, requests suggestions, and saves only selected source
   await fireEvent.press(screen.getByText('Save interests'));
   expect(mockPost).toHaveBeenCalledWith('/api/listen/profile', { action: 'suggest', name: 'Pro basketball', field: 'websites' }, { timeoutMs: 60000 });
   expect(apply).toHaveBeenCalledWith(['ai','custom:Pro basketball'], 'Any language', [{id:'custom:Pro basketball',urls:['espn.com'],keywords:['NBA']}]);
+});
+
+it('shows free Bloomberg playback only in Stock Market, independently of all ten picks', async () => {
+  const picks = Array.from({length: 10}, (_, i) => ({ ...video, id: 'abcdefghij' + i, title: 'Stock pick ' + i }));
+  mockPost.mockImplementation((_path, body) => Promise.resolve(body.action === 'videos'
+    ? { status: 'ready', videos: picks } : { owner: 'alice', videos: [] }));
+  const fetchPlayer = jest.spyOn(global, 'fetch').mockResolvedValue({
+    url: 'https://example.test/api/listen/bloomberg', ok: true,
+    headers: { get: () => 'text/html' }, text: async () => '<html>Player</html>',
+  } as unknown as Response);
+  try {
+    await render(<ListenVideoPicks owner="alice" interests={['ai', 'markets']} />);
+    await screen.findByText('Stock pick 9');
+    expect(screen.queryByText('Bloomberg Live')).toBeNull();
+    await fireEvent.press(screen.getByText('Stock Market'));
+    await screen.findByText('Bloomberg Live');
+    await screen.findByText('Stock pick 9');
+    expect(fetchPlayer).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText('Watch'));
+    await waitFor(() => expect(fetchPlayer).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByText(/^Stock pick /)).toHaveLength(10);
+    await fireEvent.press(screen.getByText('Close'));
+    expect(screen.getAllByText(/^Stock pick /)).toHaveLength(10);
+    await fireEvent.press(screen.getByText('Money & Finance'));
+    expect(screen.queryByText('Bloomberg Live')).toBeNull();
+  } finally {
+    fetchPlayer.mockRestore();
+  }
 });
