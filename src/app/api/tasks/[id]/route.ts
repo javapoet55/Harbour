@@ -12,6 +12,7 @@ import { zonedDateTime } from '@/lib/time';
 import { followUpTaskChange } from '@/server/task-follow-ups';
 import { prisma } from '@/server/db';
 import { inc } from '@/lib/metrics';
+import { savedTask } from '@/server/task-list';
 import { log } from '@/lib/logger';
 import { loadScheduleContext } from '@/server/schedule-intelligence';
 import { buildExecutiveRecommendation } from '@/lib/executive-recommendations';
@@ -55,14 +56,15 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
       return NextResponse.json({ ok: true });
     }
     if (body.status === 'COMPLETED') {
-      const task = await completeTask(user.id, id, body.allowScheduleConflict === true);
+      let nextId: string | undefined;
+      const task = await completeTask(user.id, id, body.allowScheduleConflict === true, undefined, (created) => { nextId = created; });
       await followUpTaskChange(user.id, { push: [id] });
-      return NextResponse.json({ task });
+      return NextResponse.json(await savedTask(user.id, task, nextId));
     }
     if (body.status === 'CANCELLED') {
       const task = await deleteTask(user.id, id);
       await followUpTaskChange(user.id, { push: [id] });
-      return NextResponse.json({ task });
+      return NextResponse.json(await savedTask(user.id, task));
     }
     if (body.status === 'IN_PROGRESS') {
       if (body.focusMinutes !== undefined) {
@@ -97,12 +99,12 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
       }
       const task = await startTask(user.id, id);
       await followUpTaskChange(user.id, {});
-      return NextResponse.json({ task });
+      return NextResponse.json(await savedTask(user.id, task));
     }
     if (body.status === 'PLANNED') {
       const task = await updateTask(user.id, id, { status: 'PLANNED', completedAt: null });
       await followUpTaskChange(user.id, { push: [id] });
-      return NextResponse.json({ task });
+      return NextResponse.json(await savedTask(user.id, task));
     }
     const data: Prisma.TaskUpdateInput = {};
     if (body.projectId !== undefined) {
@@ -152,8 +154,10 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
       const recurrence = { frequency: String(body.recurrence.frequency).toUpperCase(), interval: Math.max(1, Number(body.recurrence.interval) || 1), byWeekday: Array.isArray(body.recurrence.byWeekday) ? body.recurrence.byWeekday.join(',') : null, until: body.recurrence.until ? new Date(body.recurrence.until) : null, count: body.recurrence.count ? Math.max(1, Number(body.recurrence.count)) : null };
       await prisma.recurrenceRule.upsert({ where: { taskId: id }, update: recurrence, create: { taskId: id, ...recurrence } });
     }
+    // The repeat rule is a separate row; the task's own version must move with it.
+    if (body.recurrence !== undefined) await prisma.task.updateMany({ where: { id, userId: user.id }, data: { updatedAt: new Date() } });
     await followUpTaskChange(user.id, { push: task.startAt ? [id] : [] });
-    return NextResponse.json({ task });
+    return NextResponse.json(await savedTask(user.id, task));
   } catch (err) {
     return jsonError(err);
   }

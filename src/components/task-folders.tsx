@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, Circle, Folder as FolderIcon, FolderX, ListChecks, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2, XCircle } from 'lucide-react';
 import { isDone, parseServerDate, standardContains } from '@/lib/task-query';
@@ -21,9 +21,11 @@ function SearchField({ placeholder, value, onChange }: { placeholder: string; va
 }
 
 /** The Folders tab (`ProjectsView`): search, sort, the folder grid and No Named Folder. */
-export function FolderList({ folders, tasks, loaded, error, onRetry, onOpen, onChanged }: {
+export function FolderList({ folders, tasks, historyReady, loaded, error, onRetry, onOpen, onChanged }: {
   folders: Folder[];
   tasks: FolderTask[];
+  /** Finished tasks have loaded, so they can be counted. */
+  historyReady: boolean;
   loaded: boolean;
   error: string;
   onRetry: () => void;
@@ -54,20 +56,35 @@ export function FolderList({ folders, tasks, loaded, error, onRetry, onOpen, onC
     </button>)}</div>}
     {showNone && <button type="button" className="nx-folder-none" onClick={() => onOpen(null)} aria-label={`${NO_FOLDER_NAME}. Opens unassigned tasks`}>
       <FolderBadge />
-      <span><strong>{NO_FOLDER_NAME}</strong><small>{`Open: ${unassigned.filter((task) => !isDone(task)).length}   Done: ${unassigned.filter(isDone).length}`}</small></span>
+      <span><strong>{NO_FOLDER_NAME}</strong><small>{`Open: ${unassigned.filter((task) => !isDone(task)).length}   Done: ${historyReady ? unassigned.filter(isDone).length : '–'}`}</small></span>
       <ChevronRight size={18} aria-hidden="true" />
     </button>}
     {adding && <FolderEditor folder={null} onClose={() => setAdding(false)} onSaved={async () => { setAdding(false); await onChanged(); }} />}
   </div>;
 }
 
+const FolderTaskRow = memo(function FolderTaskRow({ task, timeZone, onOpen }: { task: FolderTask; timeZone: string; onOpen: (id: string) => void }) {
+  const at = parseServerDate(task.startAt ?? task.dueAt);
+  const day = at === null ? '' : ` · ${new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at))}`;
+  return <button type="button" className={`nx-folder-row ${isDone(task) ? 'is-done' : ''}`} onClick={() => onOpen(task.id)} aria-label={`${task.title}. Opens task details`}>
+    {isDone(task) ? <CheckCircle2 size={24} aria-hidden="true" /> : <Circle size={24} aria-hidden="true" />}
+    <span>
+      <span className="nx-row-title">{task.title}</span>
+      {(task.critical || task.priority === 'CRITICAL') && <span className="nx-row-critical">Critical</span>}
+      <span className="nx-row-sub">{`${task.durationMin} min${day}`}</span>
+    </span>
+    <ChevronRight size={16} aria-hidden="true" />
+  </button>;
+});
+
 /** One folder's tasks (`ProjectDetailView`). `folderId` null is No Named Folder. */
-export function FolderDetail({ folderId, folders, foldersLoaded, tasks, tasksLoading, timeZone, onBack, onOpenTask, onAddTask, onChanged }: {
+export function FolderDetail({ folderId, folders, foldersLoaded, tasks, tasksLoading, historyReady, timeZone, onBack, onOpenTask, onAddTask, onChanged }: {
   folderId: string | null;
   folders: Folder[];
   foldersLoaded: boolean;
   tasks: FolderTask[];
   tasksLoading: boolean;
+  historyReady: boolean;
   timeZone: string;
   onBack: () => void;
   onOpenTask: (id: string) => void;
@@ -88,6 +105,7 @@ export function FolderDetail({ folderId, folders, foldersLoaded, tasks, tasksLoa
   const missing = folderId !== null && foldersLoaded && !folder;
   const name = folder?.name ?? NO_FOLDER_NAME;
   const shown = useMemo(() => folderTasks(tasks, folderId, search, status, priority), [tasks, folderId, search, status, priority]);
+  const waiting = !historyReady && status !== 'Open';
   const untouched = !search.trim() && status === 'Open' && priority === 'All';
 
   useEffect(() => {
@@ -112,12 +130,6 @@ export function FolderDetail({ folderId, folders, foldersLoaded, tasks, tasksLoa
       setError(reason instanceof Error ? reason.message : 'Couldn’t delete this folder. Please try again.');
       setConfirming(false);
     } finally { setDeleting(false); }
-  }
-
-  function subtitle(task: FolderTask) {
-    const at = parseServerDate(task.startAt ?? task.dueAt);
-    const day = at === null ? '' : ` · ${new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at))}`;
-    return `${task.durationMin} min${day}`;
   }
 
   return <div role="tabpanel" aria-label={name} style={folder ? ({ '--folder': folder.color } as React.CSSProperties) : undefined}>
@@ -150,19 +162,12 @@ export function FolderDetail({ folderId, folders, foldersLoaded, tasks, tasksLoa
       : missing ? <div className="nx-status"><FolderX size={38} aria-hidden="true" /><h2>Folder unavailable</h2><p>This folder may have been deleted.</p></div>
       : <>
         {shown.length > 0 && <p className="nx-count">{shown.length} {shown.length === 1 ? 'task' : 'tasks'}</p>}
-        {!shown.length && <>
+        {waiting && <p role="status" className="nx-status">Loading completed tasks…</p>}
+        {!shown.length && !waiting && <>
           <div className="nx-status" style={{ minHeight: 220, display: 'grid', alignContent: 'center' }}><ListChecks size={38} aria-hidden="true" /><p style={{ fontSize: 20 }}>{untouched ? 'You don’t have any open tasks.' : 'No matching tasks'}</p></div>
           <button type="button" className="nx-fill-button" aria-label={`Add task to ${folder?.name ?? 'folder'}`} onClick={() => onAddTask(folderId)}>Add task</button>
         </>}
-        <div className="nx-rows">{shown.map((task) => <button key={task.id} type="button" className={`nx-folder-row ${isDone(task) ? 'is-done' : ''}`} onClick={() => onOpenTask(task.id)} aria-label={`${task.title}. Opens task details`}>
-          {isDone(task) ? <CheckCircle2 size={24} aria-hidden="true" /> : <Circle size={24} aria-hidden="true" />}
-          <span>
-            <span className="nx-row-title">{task.title}</span>
-            {(task.critical || task.priority === 'CRITICAL') && <span className="nx-row-critical">Critical</span>}
-            <span className="nx-row-sub">{subtitle(task)}</span>
-          </span>
-          <ChevronRight size={16} aria-hidden="true" />
-        </button>)}</div>
+        <div className="nx-rows">{shown.map((task) => <FolderTaskRow key={task.id} task={task} timeZone={timeZone} onOpen={onOpenTask} />)}</div>
       </>}
     {editing && folder && <FolderEditor folder={folder} onClose={() => setEditing(false)} onSaved={async () => { setEditing(false); await onChanged(); }} />}
     {confirming && <ConfirmDialog title="Delete this folder?" message={`Its tasks will move to ${NO_FOLDER_NAME}. No tasks will be deleted.`} confirm="Delete folder" busy={deleting} onCancel={() => setConfirming(false)} onConfirm={() => void remove()} />}

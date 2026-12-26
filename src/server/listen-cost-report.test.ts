@@ -18,6 +18,8 @@ it('attributes script, speech, retries, customer totals and legacy episodes with
     await observedFetch('https://api.openai.com/v1/responses',{body:JSON.stringify({model:'gpt-5.4-mini',input:'Study tips'})},key);
     await observedFetch('https://api.openai.com/v1/audio/speech',{body:JSON.stringify({model:'gpt-4o-mini-tts',input:'Study tips',stream_format:'sse'})},key);
   });
+  // Streamed speech reports its usage at the very end, so nothing waits for that receipt.
+  await vi.waitFor(async()=>expect(await prisma.aiApiReceipt.count({where:{listenRequestId:key}})).toBe(2));
   await prisma.aiApiReceipt.createMany({data:[
     {userId:a.id,listenRequestId:key,feature:'Listen',operation:'Speech generation',status:429,createdAt:now},
     {userId:b.id,listenRequestId:key,feature:'Listen',operation:'General AI',status:200,costUsd:1,createdAt:now},

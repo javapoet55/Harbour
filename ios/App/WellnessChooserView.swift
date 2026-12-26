@@ -2,7 +2,7 @@ import SwiftUI
 
 struct WellnessChooserView: View {
     let onSelect: (NexdoTab) -> Void
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     private var isDark: Bool { colorScheme == .dark }

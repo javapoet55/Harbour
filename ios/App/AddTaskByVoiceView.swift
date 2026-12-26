@@ -69,7 +69,7 @@ struct AddTaskByVoiceView: View {
 }
 
 private struct VoiceConversationView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase

@@ -1,11 +1,11 @@
 import SwiftUI
 
 struct ShoppingTodayCard:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     var body:some View {ShoppingTodayContent(api:model.momentAPI).id(model.profile?.id)}
 }
 private struct ShoppingTodayContent:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     @StateObject private var store:ShoppingStore
     init(api:APIClient){_store=StateObject(wrappedValue:ShoppingStore(api:api))}
@@ -36,7 +36,7 @@ private func shoppingSummary(_ list:GroceryList)->some View {
     };Spacer();Image(systemName:"chevron.right").foregroundStyle(.secondary)}
 }
 struct RecurringHub:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject var store:ShoppingStore
     @State private var createTask=false
     var body:some View {
@@ -51,7 +51,7 @@ struct RecurringHub:View {
     }
 }
 private struct NewRecurringTask:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var title=""
     @State private var date=Date().addingTimeInterval(3600)
@@ -76,7 +76,7 @@ private struct NewRecurringTask:View {
     }
 }
 struct ShoppingHome: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject var store: ShoppingStore
     @State private var create = false
     @State private var created: GroceryList?

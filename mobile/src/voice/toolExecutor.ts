@@ -4,6 +4,7 @@ import { getApi, type NexdoTask } from '../api';
 import { resolveContacts, type ActionContact } from '../actions/contacts';
 import { calendarPushNotice } from '../lib/calendarPush';
 import { queryKeys } from '../query/keys';
+import { noteWrite } from '../query/taskRevision';
 import { replaceTask } from '../query/useTasks';
 import { useCalendarNotice } from '../store/calendarNotice';
 import type { VoiceToolExecuting } from './conversation';
@@ -184,6 +185,7 @@ export class VoiceToolExecutor implements VoiceToolExecuting {
   }
 
   private removeTask(id: string): void {
+    noteWrite(id);
     this.options.queryClient.setQueryData<{ tasks: NexdoTask[]; timeZone: string }>(queryKeys.tasks.all(), (previous) =>
       previous ? { ...previous, tasks: previous.tasks.filter((task) => task.id !== id) } : previous,
     );

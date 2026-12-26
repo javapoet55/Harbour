@@ -11,6 +11,7 @@ import { File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
 import Storage from '@react-native-async-storage/async-storage';
 import { getApi } from '../src/api';
+import { downloadAudio } from '../src/lib/audioDownload';
 import { useMe } from '../src/query/useMe';
 
 type Episode = {
@@ -261,11 +262,8 @@ function Library({ owner }: { owner: string }) {
         if (item.parts.every((p) => p.ready)) {
           setBusy('Saving for offline playback…');
           const file = audio(owner, item.id);
-          if (!file.exists) {
-            const bytes = await getApi().requestBytes(path + '?audio=' + encodeURIComponent(item.id));
-            if (!bytes || !bytes.mime.startsWith('audio/')) throw Error('Unable to download audio.');
-            file.write(bytes.base64, { encoding: 'base64' });
-          }
+          if (!file.exists && !(await downloadAudio(path + '?audio=' + encodeURIComponent(item.id), file)))
+            throw Error('Unable to download audio.');
           await cacheRows(key, [item, ...items.filter((p) => p.id !== item.id)]);
           reader.close();
           setCurrent(item);

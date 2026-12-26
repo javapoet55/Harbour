@@ -55,6 +55,9 @@ Set `MOMENTS_API_BASE_URL` to the API HTTPS origin and share `HARBOR_CRON_SECRET
 with the API service. The worker calls the protected tick every minute without
 concurrent requests. Enable `MOMENTS_SCHEDULER_ENABLED=true` on the API only after
 this worker is deployed and its cadence is verified. Keep it false otherwise.
+Each tick sends due emails first. Festival dates are then refreshed on the first tick after a
+start, when `FESTIVAL_CATALOG_JSON` changes, and once a day; a wish for a festival is checked
+against the catalog just before it is sent, and opening Moments refreshes that account at once.
 This repository change alone does not provision or activate that service.
 
 The same worker also synchronizes connected calendars on its own timer:

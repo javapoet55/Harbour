@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct CalendarEventDetailsView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State var event: CalendarEvent
@@ -36,6 +36,7 @@ struct CalendarEventDetailsView: View {
     private var notes: String { event.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
     var body: some View {
+        let _ = model.minute
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {

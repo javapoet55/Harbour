@@ -100,7 +100,7 @@ export default function Calendar() {
   const android = isAndroid();
   // Android: the creation row's width and each creation title's width at the base size, to decide
   // whether "Add by Voice" and "Add Manually" fit two-up on one line each (docs/android-polish.md §10).
-  // Held here, not in `IntelligenceCard`, which is re-created on every render.
+  // Held here, not in `IntelligenceCard`, which is unmounted while searching or in Week and Month.
   const [creationFit, setCreationFit] = useState({ row: 0, voice: 0, manual: 0 });
   const measureCreation = (key: 'row' | 'voice' | 'manual', width: number) =>
     setCreationFit((current) => (current[key] === width ? current : { ...current, [key]: width }));
@@ -249,6 +249,8 @@ export default function Calendar() {
     return <CalendarProviderIcon source={event.source} />;
   };
 
+  const filtersButton = <FiltersButton active={filtersActive} onPress={() => setFiltersOpen((open) => !open)} />;
+
   /** `daySection(_:relative:)` (CalendarView.swift:402-440). */
   const daySection = (day: number, relative: boolean) => {
     const rows = calendarRows({ tasks: tasksFor(day), events: eventsFor(day), day, timeZone: zone, now });
@@ -285,7 +287,7 @@ export default function Calendar() {
             <Text style={[styles.heading, { color: theme.colors.ink }]}>{dayTitle(day, relative)}</Text>
             <View style={styles.grow} />
             <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>{itemCount(countFor(day))}</Text>
-            {!relative ? <FiltersButton /> : null}
+            {!relative ? filtersButton : null}
           </View>
         )}
         <View style={[styles.divider, { backgroundColor: separator }]} />
@@ -308,22 +310,6 @@ export default function Calendar() {
       </View>
     );
   };
-
-  /** `filters` (CalendarView.swift:322-335). */
-  function FiltersButton() {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Calendar filters${filtersActive ? ', active' : ''}`}
-        onPress={() => setFiltersOpen((open) => !open)}
-        testID="calendar-filters"
-        style={[styles.filtersButton, { backgroundColor: withAlpha(theme.colors.surface, 0.8), borderColor: withAlpha(brand.nexdoIndigo, 0.18) }]}
-      >
-        {/* No `.font` on the glyph, so `.body`; no `.foregroundStyle`, so nexdoInk (`:332`). */}
-        <TaskSymbol name="slider.horizontal.3" size={17} color={theme.colors.ink} />
-      </Pressable>
-    );
-  }
 
   return (
     <View style={styles.fill}>
@@ -411,7 +397,9 @@ export default function Calendar() {
         <CalendarSegments options={CALENDAR_MODES} value={mode} onChange={setMode} testIDPrefix="calendar-mode" />
 
         {mode === 'Schedule' ? (
-          !hasSearch && !completedOnly ? <IntelligenceCard /> : null
+          !hasSearch && !completedOnly ? (
+            <IntelligenceCard intelligence={intelligence} measure={measureCreation} now={now} twoUp={creationTwoUp} zone={zone} />
+          ) : null
         ) : (
           <>
             {/* `dateNavigation` (CalendarView.swift:348-357) */}
@@ -542,7 +530,7 @@ export default function Calendar() {
                   {/* `.font(.caption2)`, inheriting the view's nexdoInk (CalendarView.swift:316). */}
                   <TaskSymbol name="chevron.down" size={11} color={theme.colors.ink} />
                 </Pressable>
-                <FiltersButton />
+                {filtersButton}
               </View>
 
               {rangeOpen ? (
@@ -568,9 +556,9 @@ export default function Calendar() {
               ) : null}
 
               {/* `summary` (CalendarView.swift:336-340) */}
-              <Summary />
+              {summary()}
 
-              {hasSearch ? <SearchResults /> : days.map((day) => daySection(day, true))}
+              {hasSearch ? searchResults() : days.map((day) => daySection(day, true))}
 
               {/* The backlog disclosure (CalendarView.swift:98-110) */}
               {!completedOnly ? (
@@ -627,7 +615,7 @@ export default function Calendar() {
           ) : (
             <>
               {hasSearch ? (
-                <SearchResults />
+                searchResults()
               ) : (
                 <>
                   {mode === 'Week' ? (
@@ -716,7 +704,7 @@ export default function Calendar() {
   }
 
   /** `summary` (CalendarView.swift:336-340). */
-  function Summary() {
+  function summary() {
     const total = days.reduce((sum, day) => sum + countFor(day), 0);
     const deadlineIds = new Set(
       days.flatMap((day) =>
@@ -744,7 +732,7 @@ export default function Calendar() {
   }
 
   /** `searchResults` (CalendarView.swift:228-237). */
-  function SearchResults() {
+  function searchResults() {
     const matching = days.filter((day) => countFor(day) > 0);
     return (
       <View style={styles.searchResults}>
@@ -757,231 +745,269 @@ export default function Calendar() {
       </View>
     );
   }
+}
 
-  /** `intelligence` (CalendarView.swift:250-270), plus its creation cards (`:271-276`). */
-  function IntelligenceCard() {
-    const today = intelligence.data?.today ?? null;
-    const current = today !== null && today.day === calendarKey(now, zone);
-    const conflicts = reviewableConflicts(today, intelligence.isError, calendarKey(now, zone), zone);
-    return (
-      // Android: the shared form group, like every other card (docs/android-polish.md §10).
-      <View
-        style={[styles.intelligence, { backgroundColor: withAlpha(brand.nexdoBlue, 0.045), borderColor: withAlpha(brand.nexdoBlue, 0.2) }, androidGroup(theme)]}
-        testID="calendar-intelligence"
-      >
-        <View style={styles.intelligenceHeader}>
-          <TaskSymbol name="sparkles" size={15} color="#007AFF" />
-          {/* `.font(.subheadline.bold())` (CalendarView.swift:253) — bold, not semibold. */}
-          <Text style={[styles.subheadline, styles.bold, styles.grow, android && styles.androidShrink, { color: '#007AFF' }]}>Schedule Intelligence</Text>
-          {/* `.sheet(isPresented: $conflicts) { conflictSheet }` (CalendarView.swift:163, `:463-477`).
-              It does NOT link into Ask: `CalendarView`'s `ask` state (`:14`) and the
-              `AskNexdoView(initialPrompt:)` sheet it would present (`:157-160`) are dead code —
-              nothing in the file ever sets `ask = true`. Verified in Phase 6.
-              Phase 5 pointed this at `/today/attention`, a port of a different view; Phase 10 built
-              the sheet itself. */}
-          {/* Android: the link may shrink and wrap, so the header row never clips it. */}
-          {/* Only when there is something to review (`if !reviewableConflicts.isEmpty`, :268). */}
-          {conflicts.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Review conflicts"
-              onPress={() => router.push('/calendar/conflicts')}
-              style={[styles.cancel, android && styles.androidConflicts]}
-              testID="calendar-conflicts"
-            >
-              <Text style={[styles.caption, styles.semibold, android && styles.androidConflictsLabel, { color: '#007AFF' }]}>Review conflicts</Text>
-            </Pressable>
-          ) : null}
-        </View>
-        {current && today ? (
-          <>
-            {/* The heading (`:272-278`): conflicts to review, a clear day, or today's schedule. Only the
-                first carries the warning glyph. */}
-            <View style={styles.recommendation}>
-              {conflicts.length > 0 ? <TaskSymbol name="exclamationmark.triangle" size={17} color={theme.colors.ink} /> : null}
-              <Text style={[styles.heading, styles.grow, { color: theme.colors.ink }]} testID="calendar-intelligence-heading">
-                {intelligenceHeading(today, conflicts.length)}
-              </Text>
-            </View>
-            <Text style={[styles.caption, { color: theme.colors.secondary }]}>
-              {/* `DurationDisplay.durationLabel(info.availableMinutes)` (`:260`) — "7 hours 43 minutes". */}
-              {/* Android ahead of iOS (iOS c8da5cb): "1 calendar commitment", singular. */}
-              {`${today.appointments} calendar commitment${today.appointments === 1 ? '' : 's'} today · ${durationLabel(today.availableMinutes)} of usable time remain`}
+/** `filters` (CalendarView.swift:322-335). */
+function FiltersButton({ active, onPress }: { active: boolean; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Calendar filters${active ? ', active' : ''}`}
+      onPress={onPress}
+      testID="calendar-filters"
+      style={[styles.filtersButton, { backgroundColor: withAlpha(theme.colors.surface, 0.8), borderColor: withAlpha(brand.nexdoIndigo, 0.18) }]}
+    >
+      {/* No `.font` on the glyph, so `.body`; no `.foregroundStyle`, so nexdoInk (`:332`). */}
+      <TaskSymbol name="slider.horizontal.3" size={17} color={theme.colors.ink} />
+    </Pressable>
+  );
+}
+
+/** `intelligence` (CalendarView.swift:250-270), plus its creation cards (`:271-276`). */
+function IntelligenceCard({
+  intelligence,
+  measure,
+  now,
+  twoUp,
+  zone,
+}: {
+  intelligence: ReturnType<typeof useScheduleIntelligence>;
+  measure: (key: 'row' | 'voice' | 'manual', width: number) => void;
+  now: number;
+  /** Both creation titles fit on one line each, side by side. */
+  twoUp: boolean;
+  zone: string;
+}) {
+  const theme = useTheme();
+  const android = isAndroid();
+  const today = intelligence.data?.today ?? null;
+  const current = today !== null && today.day === calendarKey(now, zone);
+  const conflicts = reviewableConflicts(today, intelligence.isError, calendarKey(now, zone), zone);
+  return (
+    // Android: the shared form group, like every other card (docs/android-polish.md §10).
+    <View
+      style={[styles.intelligence, { backgroundColor: withAlpha(brand.nexdoBlue, 0.045), borderColor: withAlpha(brand.nexdoBlue, 0.2) }, androidGroup(theme)]}
+      testID="calendar-intelligence"
+    >
+      <View style={styles.intelligenceHeader}>
+        <TaskSymbol name="sparkles" size={15} color="#007AFF" />
+        {/* `.font(.subheadline.bold())` (CalendarView.swift:253) — bold, not semibold. */}
+        <Text style={[styles.subheadline, styles.bold, styles.grow, android && styles.androidShrink, { color: '#007AFF' }]}>Schedule Intelligence</Text>
+        {/* `.sheet(isPresented: $conflicts) { conflictSheet }` (CalendarView.swift:163, `:463-477`).
+            It does NOT link into Ask: `CalendarView`'s `ask` state (`:14`) and the
+            `AskNexdoView(initialPrompt:)` sheet it would present (`:157-160`) are dead code —
+            nothing in the file ever sets `ask = true`. Verified in Phase 6.
+            Phase 5 pointed this at `/today/attention`, a port of a different view; Phase 10 built
+            the sheet itself. */}
+        {/* Android: the link may shrink and wrap, so the header row never clips it. */}
+        {/* Only when there is something to review (`if !reviewableConflicts.isEmpty`, :268). */}
+        {conflicts.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Review conflicts"
+            onPress={() => router.push('/calendar/conflicts')}
+            style={[styles.cancel, android && styles.androidConflicts]}
+            testID="calendar-conflicts"
+          >
+            <Text style={[styles.caption, styles.semibold, android && styles.androidConflictsLabel, { color: '#007AFF' }]}>Review conflicts</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {current && today ? (
+        <>
+          {/* The heading (`:272-278`): conflicts to review, a clear day, or today's schedule. Only the
+              first carries the warning glyph. */}
+          <View style={styles.recommendation}>
+            {conflicts.length > 0 ? <TaskSymbol name="exclamationmark.triangle" size={17} color={theme.colors.ink} /> : null}
+            <Text style={[styles.heading, styles.grow, { color: theme.colors.ink }]} testID="calendar-intelligence-heading">
+              {intelligenceHeading(today, conflicts.length)}
             </Text>
-          </>
-        ) : intelligence.isFetching || intelligence.isError ? null : (
-          <>
-            {/* `else if !model.intelligenceLoading && model.intelligenceError == nil` (`:263`). */}
-            <Text style={[styles.heading, { color: theme.colors.ink }]}>Review your schedule</Text>
-            <Text style={[styles.caption, { color: theme.colors.secondary }]}>Load today’s conflicts and available time.</Text>
-          </>
-        )}
-        {/* `intelligenceStatus(allowCreation: true)` (CalendarView.swift:268, defined `:295-312`). */}
-        <IntelligenceStatus current={current} />
-        <View
-          onLayout={android ? (event) => measureCreation('row', event.nativeEvent.layout.width) : undefined}
-          style={[styles.creationRow, android && !creationTwoUp && styles.creationColumn]}
-          testID="calendar-creation-row"
-        >
-          {/* Android: both titles measured at the base size, off to the side. */}
-          {android ? (
-            <View pointerEvents="none" style={styles.measure} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-              <Text onLayout={(event) => measureCreation('voice', event.nativeEvent.layout.width)} style={[styles.caption, styles.semibold, styles.natural]} testID="calendar-creation-measure-voice">
-                Add by Voice
-              </Text>
-              <Text onLayout={(event) => measureCreation('manual', event.nativeEvent.layout.width)} style={[styles.caption, styles.semibold, styles.natural]} testID="calendar-creation-measure-manual">
-                Add Manually
-              </Text>
-            </View>
-          ) : null}
-          {/* `.fullScreenCover { AddTaskByVoiceView(calendarOnly: true) }` (CalendarView.swift:161). */}
-          <CreationCard title="Add by Voice" subtitle="Tap and speak" voice onPress={() => router.push('/calendar/voice')} testID="calendar-add-voice" />
-          <CreationCard title="Add Manually" subtitle="Type an event" voice={false} onPress={() => router.push('/calendar/event/new')} testID="calendar-add-manual" />
-        </View>
+          </View>
+          <Text style={[styles.caption, { color: theme.colors.secondary }]}>
+            {/* `DurationDisplay.durationLabel(info.availableMinutes)` (`:260`) — "7 hours 43 minutes". */}
+            {/* Android ahead of iOS (iOS c8da5cb): "1 calendar commitment", singular. */}
+            {`${today.appointments} calendar commitment${today.appointments === 1 ? '' : 's'} today · ${durationLabel(today.availableMinutes)} of usable time remain`}
+          </Text>
+        </>
+      ) : intelligence.isFetching || intelligence.isError ? null : (
+        <>
+          {/* `else if !model.intelligenceLoading && model.intelligenceError == nil` (`:263`). */}
+          <Text style={[styles.heading, { color: theme.colors.ink }]}>Review your schedule</Text>
+          <Text style={[styles.caption, { color: theme.colors.secondary }]}>Load today’s conflicts and available time.</Text>
+        </>
+      )}
+      {/* `intelligenceStatus(allowCreation: true)` (CalendarView.swift:268, defined `:295-312`). */}
+      <IntelligenceStatus current={current} intelligence={intelligence} />
+      <View
+        onLayout={android ? (event) => measure('row', event.nativeEvent.layout.width) : undefined}
+        style={[styles.creationRow, android && !twoUp && styles.creationColumn]}
+        testID="calendar-creation-row"
+      >
+        {/* Android: both titles measured at the base size, off to the side. */}
+        {android ? (
+          <View pointerEvents="none" style={styles.measure} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Text onLayout={(event) => measure('voice', event.nativeEvent.layout.width)} style={[styles.caption, styles.semibold, styles.natural]} testID="calendar-creation-measure-voice">
+              Add by Voice
+            </Text>
+            <Text onLayout={(event) => measure('manual', event.nativeEvent.layout.width)} style={[styles.caption, styles.semibold, styles.natural]} testID="calendar-creation-measure-manual">
+              Add Manually
+            </Text>
+          </View>
+        ) : null}
+        {/* `.fullScreenCover { AddTaskByVoiceView(calendarOnly: true) }` (CalendarView.swift:161). */}
+        <CreationCard stacked={android && !twoUp} title="Add by Voice" subtitle="Tap and speak" voice onPress={() => router.push('/calendar/voice')} testID="calendar-add-voice" />
+        <CreationCard stacked={android && !twoUp} title="Add Manually" subtitle="Type an event" voice={false} onPress={() => router.push('/calendar/event/new')} testID="calendar-add-manual" />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * `intelligenceStatus(allowCreation:)` (CalendarView.swift:295-312), with `allowCreation` true:
+ * the loading line, the error line with its retry, or the "Create Appointments" button when the
+ * review on hand is not today's. Renders nothing when today's review is current.
+ */
+function IntelligenceStatus({ current, intelligence }: { current: boolean; intelligence: ReturnType<typeof useScheduleIntelligence> }) {
+  const theme = useTheme();
+  if (intelligence.isFetching) {
+    return (
+      <View style={styles.loading} testID="calendar-intelligence-loading">
+        <ActivityIndicator />
+        <Text style={[styles.subheadline, styles.centred, { color: theme.colors.ink }]}>Reviewing your schedule…</Text>
       </View>
     );
   }
-
-  /**
-   * `intelligenceStatus(allowCreation:)` (CalendarView.swift:295-312), with `allowCreation` true:
-   * the loading line, the error line with its retry, or the "Create Appointments" button when the
-   * review on hand is not today's. Renders nothing when today's review is current.
-   */
-  function IntelligenceStatus({ current }: { current: boolean }) {
-    if (intelligence.isFetching) {
-      return (
-        <View style={styles.loading} testID="calendar-intelligence-loading">
-          <ActivityIndicator />
-          <Text style={[styles.subheadline, styles.centred, { color: theme.colors.ink }]}>Reviewing your schedule…</Text>
-        </View>
-      );
-    }
-    if (intelligence.isError) {
-      return (
-        <View style={styles.statusBlock} testID="calendar-intelligence-error">
-          <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>{(intelligence.error as Error).message}</Text>
-          {intelligence.data !== undefined ? (
-            <Text style={[styles.caption, { color: theme.colors.secondary }]}>Showing the last successful review.</Text>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Retry schedule intelligence"
-            onPress={() => void intelligence.refetch()}
-            style={styles.retry}
-            testID="calendar-intelligence-retry"
-          >
-            <Text style={[styles.subheadline, styles.semibold, { color: theme.colors.link }]}>Retry schedule intelligence</Text>
-          </Pressable>
-        </View>
-      );
-    }
-    if (!current) {
-      return (
+  if (intelligence.isError) {
+    return (
+      <View style={styles.statusBlock} testID="calendar-intelligence-error">
+        <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>{(intelligence.error as Error).message}</Text>
+        {intelligence.data !== undefined ? (
+          <Text style={[styles.caption, { color: theme.colors.secondary }]}>Showing the last successful review.</Text>
+        ) : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Create Appointments"
-          onPress={() => router.push('/calendar/event/new')}
+          accessibilityLabel="Retry schedule intelligence"
+          onPress={() => void intelligence.refetch()}
           style={styles.retry}
-          testID="calendar-create-appointments"
+          testID="calendar-intelligence-retry"
         >
-          <Text style={[styles.subheadline, styles.semibold, { color: theme.colors.link }]}>Create Appointments</Text>
+          <Text style={[styles.subheadline, styles.semibold, { color: theme.colors.link }]}>Retry schedule intelligence</Text>
         </Pressable>
-      );
-    }
-    return null;
+      </View>
+    );
   }
-
-  /** `calendarCreationCard(_:subtitle:voice:action:)` (CalendarView.swift:277-292). */
-  function CreationCard({
-    title,
-    subtitle,
-    voice,
-    onPress,
-    testID,
-  }: {
-    title: string;
-    subtitle: string;
-    voice: boolean;
-    onPress: () => void;
-    testID: string;
-  }) {
+  if (!current) {
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={title}
-        onPress={onPress}
-        testID={testID}
-        style={[
-          styles.creationCard,
-          {
-            backgroundColor: voice ? withAlpha(brand.nexdoIndigo, 0.05) : theme.colors.background,
-            borderColor: withAlpha(brand.nexdoIndigo, 0.18),
-          },
-          android && !creationTwoUp && styles.creationCardStacked,
-        ]}
+        accessibilityLabel="Create Appointments"
+        onPress={() => router.push('/calendar/event/new')}
+        style={styles.retry}
+        testID="calendar-create-appointments"
       >
-        {/* The voice circle is a leading-to-trailing indigo-to-blue gradient (CalendarView.swift:283). */}
-        {voice ? (
-          <LinearGradient
-            colors={[brand.nexdoIndigo, brand.nexdoBlue]}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={styles.creationIcon}
-          >
-            <TaskSymbol name="mic.fill" size={22} color="#FFFFFF" />
-          </LinearGradient>
-        ) : (
-          <View style={[styles.creationIcon, { backgroundColor: withAlpha(brand.nexdoMagenta, 0.07) }]}>
-            {/* `.font(.title2)` (CalendarView.swift:280). */}
-            <TaskSymbol name="plus" size={22} color={theme.colors.link} />
-          </View>
-        )}
-        <View style={styles.creationText}>
-          {/* `.lineLimit(1).minimumScaleFactor(0.8)` (CalendarView.swift:287): Roboto is ~9% narrower
-              than SF Pro on a 4.5% narrower screen, so "Add Manually" is the label that runs out. */}
-          {/* Android draws the title at the base size: two-up only when it fits on one line, else the
-              cards stack (docs/android-polish.md §10). */}
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit={!android}
-            minimumFontScale={android ? undefined : 0.8}
-            style={[styles.caption, styles.semibold, { color: theme.colors.ink }]}
-          >
-            {title}
-          </Text>
-          <Text numberOfLines={1} style={[styles.caption2, { color: theme.colors.secondary }]}>
-            {subtitle}
-          </Text>
-        </View>
+        <Text style={[styles.subheadline, styles.semibold, { color: theme.colors.link }]}>Create Appointments</Text>
       </Pressable>
     );
   }
+  return null;
+}
 
-  function FilterToggle({
-    label: name,
-    value,
-    onChange,
-    testID,
-  }: {
-    label: string;
-    value: boolean;
-    onChange: (next: boolean) => void;
-    testID: string;
-  }) {
-    return (
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel={name}
-        accessibilityState={{ checked: value }}
-        onPress={() => onChange(!value)}
-        style={styles.menuRow}
-        testID={testID}
-      >
-        <Text style={[theme.typography.body, styles.grow, { color: theme.colors.ink }]}>{name}</Text>
-        {value ? <Text style={[theme.typography.body, { color: theme.colors.link }]}>✓</Text> : null}
-      </Pressable>
-    );
-  }
+/** `calendarCreationCard(_:subtitle:voice:action:)` (CalendarView.swift:277-292). */
+function CreationCard({
+  stacked,
+  title,
+  subtitle,
+  voice,
+  onPress,
+  testID,
+}: {
+  stacked: boolean;
+  title: string;
+  subtitle: string;
+  voice: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const theme = useTheme();
+  const android = isAndroid();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={onPress}
+      testID={testID}
+      style={[
+        styles.creationCard,
+        {
+          backgroundColor: voice ? withAlpha(brand.nexdoIndigo, 0.05) : theme.colors.background,
+          borderColor: withAlpha(brand.nexdoIndigo, 0.18),
+        },
+        stacked && styles.creationCardStacked,
+      ]}
+    >
+      {/* The voice circle is a leading-to-trailing indigo-to-blue gradient (CalendarView.swift:283). */}
+      {voice ? (
+        <LinearGradient
+          colors={[brand.nexdoIndigo, brand.nexdoBlue]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={styles.creationIcon}
+        >
+          <TaskSymbol name="mic.fill" size={22} color="#FFFFFF" />
+        </LinearGradient>
+      ) : (
+        <View style={[styles.creationIcon, { backgroundColor: withAlpha(brand.nexdoMagenta, 0.07) }]}>
+          {/* `.font(.title2)` (CalendarView.swift:280). */}
+          <TaskSymbol name="plus" size={22} color={theme.colors.link} />
+        </View>
+      )}
+      <View style={styles.creationText}>
+        {/* `.lineLimit(1).minimumScaleFactor(0.8)` (CalendarView.swift:287): Roboto is ~9% narrower
+            than SF Pro on a 4.5% narrower screen, so "Add Manually" is the label that runs out. */}
+        {/* Android draws the title at the base size: two-up only when it fits on one line, else the
+            cards stack (docs/android-polish.md §10). */}
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit={!android}
+          minimumFontScale={android ? undefined : 0.8}
+          style={[styles.caption, styles.semibold, { color: theme.colors.ink }]}
+        >
+          {title}
+        </Text>
+        <Text numberOfLines={1} style={[styles.caption2, { color: theme.colors.secondary }]}>
+          {subtitle}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function FilterToggle({
+  label: name,
+  value,
+  onChange,
+  testID,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (next: boolean) => void;
+  testID: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={name}
+      accessibilityState={{ checked: value }}
+      onPress={() => onChange(!value)}
+      style={styles.menuRow}
+      testID={testID}
+    >
+      <Text style={[theme.typography.body, styles.grow, { color: theme.colors.ink }]}>{name}</Text>
+      {value ? <Text style={[theme.typography.body, { color: theme.colors.link }]}>✓</Text> : null}
+    </Pressable>
+  );
 }
 
 /** `Color(red: 0.18, green: 0.36, blue: 0.59)` on the selected day (CalendarView.swift:366). */

@@ -1,7 +1,7 @@
 import {beforeAll,afterAll,it,expect,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {prisma} from '@/server/db';
-import {saveMoment,generateDraft,approveDraft,schedule,changePlan} from './service';
+import {saveMoment,generateDraft,approveDraft,schedule,changePlan,refreshDueCatalogs,sendDueEmails} from './service';
 import {saveFestival,deleteFestival,festivalSettings,refreshFestivalCatalog} from './festival';
 let userId='';
 beforeAll(async()=>{userId=(await prisma.user.create({data:{email:randomUUID()+'@example.com',name:'Fixture',passwordHash:''}})).id;});
@@ -72,4 +72,29 @@ it('edits occasion fields while preserving identity, recipients, drafts and remi
 it('does not treat a type change with approved text as a message-only edit',async()=>{
  const {m,input}=await fixture();await saveFestival(userId,input);await makePlan(m.id);
  await expect(saveFestival(userId,{...input,type:'anniversary',settings:{...input.settings,approvedAt:new Date().toISOString()}})).rejects.toThrow('schedules');
+});
+
+it('refreshes festival dates once a day, sooner for a new catalog, and retries only who failed',async()=>{
+ const {m}=await fixture();await prisma.importantMoment.update({where:{id:m.id},data:{source:'festivalCatalog'}});
+ const state={at:0,catalog:'',retry:new Set<string>()},seen:string[]=[];let fail=true;
+ // Other test files share this database, so only this account is counted.
+ const refresh=async(id:string)=>{if(id===userId)seen.push(id);return id!==userId||!fail;};
+ const at=(minutes:number)=>new Date(+new Date('2030-01-01')+minutes*60000);
+ vi.stubEnv('FESTIVAL_CATALOG_JSON','[]');
+ await refreshDueCatalogs(at(0),state,refresh);expect(seen).toHaveLength(1);
+ fail=false;await refreshDueCatalogs(at(1),state,refresh);expect(seen).toHaveLength(2);
+ await refreshDueCatalogs(at(2),state,refresh);await refreshDueCatalogs(at(1439),state,refresh);expect(seen).toHaveLength(2);
+ await refreshDueCatalogs(at(1440),state,refresh);expect(seen).toHaveLength(3);
+ vi.stubEnv('FESTIVAL_CATALOG_JSON','[{}]');await refreshDueCatalogs(at(1441),state,refresh);expect(seen).toHaveLength(4);
+});
+it('never emails a wish for a festival whose official date has just moved',async()=>{
+ const {m,input}=await fixture();
+ await prisma.importantMoment.update({where:{id:m.id},data:{source:'festivalCatalog',festivalSettings:JSON.stringify({...input.settings,catalogID:'moved',catalogManaged:true})}});
+ const plan=await makePlan(m.id);
+ await prisma.deliveryPlan.update({where:{id:plan.id},data:{channel:'email',automaticDelivery:true,status:'SCHEDULED',nextAttemptAt:new Date('2030-10-20T15:00:00Z')}});
+ vi.stubEnv('FESTIVAL_CATALOG_JSON',JSON.stringify([{id:'moved',name:'Test Festival',dates:['2030-10-25'],sourceURL:'https://example.com/official'}]));
+ let calls=0;
+ await sendDueEmails({send:async()=>{calls++;return {kind:'sent',id:'wrong'};}},new Date('2030-10-20T15:01:00Z'),{draft:{moment:{userId}}});
+ expect(calls).toBe(0);
+ expect((await prisma.deliveryPlan.findUniqueOrThrow({where:{id:plan.id}})).status).toBe('CANCELLED');
 });

@@ -1,3 +1,5 @@
+import { fetch as streamingFetch } from 'expo/fetch';
+
 import { getApiUrl } from '../config';
 import { createApiClient, isApiError, messages, type ApiClient, type ApiError } from './client';
 import type {
@@ -27,6 +29,7 @@ import type {
   PasswordResetResponse,
   ProfileResponse,
   RegistrationResponse,
+  TaskHistoryPage,
   TasksResponse,
   VoiceUsage,
   VoiceUsageInput,
@@ -48,7 +51,7 @@ export function onSignedOut(handler: () => void): void {
 
 /** The app-wide client for the configured API origin, created on first use. */
 export function getApi(): ApiClient {
-  instance ??= createApiClient({ baseUrl: getApiUrl(), onSignedOut: () => signedOutHandler?.() });
+  instance ??= createApiClient({ baseUrl: getApiUrl(), streamingFetch, onSignedOut: () => signedOutHandler?.() });
   return instance;
 }
 
@@ -133,7 +136,14 @@ export const endpoints = {
   // device through `TaskQuery`; it never passes the server's q/status/priority/energy/due parameters.
   // `src/lib/taskQuery.ts` is that filter. Keeping it client-side is what makes the date-pill counts
   // possible: every pill's count comes from one pass over the same array.
-  tasks: (client: ApiClient = getApi()) => client.get<TasksResponse>('/api/tasks'),
+  // It arrives in two halves, which `src/query/taskHistory.ts` puts together: the open tasks, then the
+  // finished ones. A server that does not know `scope` answers the first request with everything.
+  tasks: (client: ApiClient = getApi()) => client.get<TasksResponse>('/api/tasks?scope=active'),
+
+  taskHistory: ({ since, cursor }: { since?: string; cursor?: string | null } = {}, client: ApiClient = getApi()) =>
+    client.get<TaskHistoryPage>(
+      `/api/tasks?scope=history&limit=500${since ? `&since=${encodeURIComponent(since)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    ),
 
   createTask: (input: TaskCreateInput, client: ApiClient = getApi()) => client.post<TaskResponse>('/api/tasks', input),
 

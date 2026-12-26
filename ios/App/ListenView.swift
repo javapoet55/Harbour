@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ListenView: View {
   @ObservedObject var store: ListenStore
-  @EnvironmentObject private var model: AppModel
+  @Environment(AppModel.self) private var model
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.isShownTab) private var isShownTab
   @State private var refreshedAt: [String: Date] = [:]

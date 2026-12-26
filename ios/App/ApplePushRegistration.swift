@@ -92,7 +92,7 @@ final class ApplePushRegistration: ObservableObject {
 }
 
 struct ApplePushControls: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var push = ApplePushRegistration.shared
     var body: some View {
         if !push.status.isEmpty { Text(push.status).font(.caption) }

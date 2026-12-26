@@ -3,7 +3,7 @@ import EventKit
 
 /// Provider selection and consent guidance. Authentication still uses the server's OAuth flow.
 struct CalendarConnectionView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var appleAccess = EKEventStore.authorizationStatus(for: .event) == .fullAccess
     @State private var provider: CalendarConnectProvider?
@@ -85,7 +85,7 @@ enum CalendarConnectProvider: String, CaseIterable, Identifiable, Hashable {
 
 private struct CalendarProviderConnectionView: View {
     let provider: CalendarConnectProvider
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var stepBadgeSize = 36
     @StateObject private var oauth = CalendarOAuthCoordinator()

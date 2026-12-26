@@ -15,10 +15,19 @@ import { followUpTaskChange } from '@/server/task-follow-ups';
 import { taskTimelineCondition } from '@/lib/task-timeline';
 import { parseLifeReminder } from '@/lib/life-reminders';
 import { inc } from '@/lib/metrics';
+import { FINISHED, savedTask, taskHistoryPage, taskHistoryState, taskListInclude } from '@/server/task-list';
 
 async function healthHandlerGET(req: Request) {
   const user = await requireUser();
   const params = new URL(req.url).searchParams;
+  // `scope=active` answers with open work and says where the history stands; `scope=history` pages through the
+  // rest. Without a scope every task is returned, as released apps expect.
+  const scope = params.get('scope');
+  if (scope === 'history') {
+    const page = await taskHistoryPage(user.id, params);
+    return page ? NextResponse.json({ ...page, timeZone: user.timeZone }) : NextResponse.json({ error: 'Invalid history page.' }, { status: 400 });
+  }
+  const history = scope === 'active' ? await taskHistoryState(user.id) : undefined;
   const query = params.get('q')?.trim().slice(0, 100);
   const status = params.get('status');
   const priority = params.get('priority');
@@ -29,17 +38,17 @@ async function healthHandlerGET(req: Request) {
   const tasks = await prisma.task.findMany({
     where: {
       userId: user.id, deletedAt: null,
-      AND: [taskTimelineCondition(params.get('timeline'), user.timeZone, now), ...(due === 'OVERDUE' ? [{ status: { notIn: ['COMPLETED', 'CANCELLED'] } }] : [])],
+      AND: [taskTimelineCondition(params.get('timeline'), user.timeZone, now), ...(due === 'OVERDUE' ? [{ status: { notIn: FINISHED } }] : []), ...(history ? [{ status: { notIn: FINISHED } }] : [])],
       ...(query ? { OR: [{ title: { contains: query } }, { notes: { contains: query } }, { waitingOn: { contains: query } }, { project: { name: { contains: query } } }] } : {}),
       ...(status && status !== 'ALL' ? { status } : {}),
       ...(priority && priority !== 'ALL' ? { priority } : {}),
       ...(energy && energy !== 'ALL' ? { energyLevel: energy } : {}),
       ...(due === 'OVERDUE' ? { dueAt: { lt: now } } : due === 'NEXT_24_HOURS' ? { dueAt: { gte: now, lte: tomorrow } } : due === 'UNSCHEDULED' ? { startAt: null } : {}),
     },
-    include: { subtasks: true, category: true, project: true, recurrence: true, tags: { include: { tag: true } } },
+    include: taskListInclude,
     orderBy: [{ status: 'asc' }, { dueAt: 'asc' }],
   });
-  return NextResponse.json({ tasks, timeZone: user.timeZone });
+  return NextResponse.json({ tasks, timeZone: user.timeZone, ...(history ? { history } : {}) });
 }
 
 async function healthHandlerPOST(req: Request) {
@@ -106,7 +115,7 @@ async function healthHandlerPOST(req: Request) {
       if (intent.recurrenceRule) inc('life_reminder_recurring_created');
     }
     await followUpTaskChange(user.id, { push: startAt && !intent.recognized ? [task.id] : [] });
-    return NextResponse.json({ task });
+    return NextResponse.json(await savedTask(user.id, task));
   } catch (error) { return jsonError(error); }
 }
 

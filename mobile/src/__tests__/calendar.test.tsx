@@ -1037,3 +1037,30 @@ it('remembers Yes, connect calendar as an answer, so the offer does not return (
   await fireEvent.press(screen.getByTestId('calendar-connect-prompt-yes'));
   await waitFor(async () => expect(await AsyncStorage.getItem('nexdo.calendarConnectOffer.answered.u1')).toBe('true'));
 });
+
+/** A component made inside render is a new type each time, so React throws its views away on every keystroke. */
+describe('Calendar keeps its views', () => {
+  it('leaves the search field, filter button and creation cards mounted while the screen redraws', async () => {
+    mockIntelligence.mockResolvedValue(intelligenceToday([CONFLICT]));
+    await renderCalendar();
+    await waitFor(() => expect(screen.getByTestId('calendar-intelligence')).toBeTruthy());
+    const filters = screen.getByTestId('calendar-filters');
+    const card = screen.getByTestId('calendar-intelligence');
+
+    // Compared here rather than by `toBe`, which would print both trees when it fails.
+    await fireEvent.press(screen.getByTestId('calendar-search-open'));
+    const field = await screen.findByTestId('calendar-search-input', {}, { timeout: 5000 });
+    expect(screen.getByTestId('calendar-intelligence') === card).toBe(true);
+
+    let remounts = 0;
+    let shown = screen.getByTestId('calendar-filters');
+    for (const term of ['p', 'pa', 'pac', 'pack']) {
+      await fireEvent.changeText(screen.getByTestId('calendar-search-input'), term);
+      if (screen.getByTestId('calendar-filters') !== shown) remounts += 1;
+      shown = screen.getByTestId('calendar-filters');
+    }
+    expect(remounts).toBe(0);
+    expect(shown === filters).toBe(true);
+    expect(screen.getByTestId('calendar-search-input') === field).toBe(true);
+  });
+});

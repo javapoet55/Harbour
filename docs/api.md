@@ -9,10 +9,11 @@ All routes except `/api/auth/login` require the `harbor_session` cookie.
 | POST | `/api/auth/logout-everywhere` | Sign out every browser and app of the account, this one included |
 | GET | `/api/me` | Current user and preferences |
 | GET | `/api/agenda?days=3` | Tasks, events, overdue, waiting, unscheduled |
-| GET/POST | `/api/tasks` | List or create a task |
-| PATCH | `/api/tasks/:id` | Complete, cancel, reschedule |
+| GET/POST | `/api/tasks` | List or create a task. Without `scope` the list holds every task. `?scope=active` returns open tasks and `history: { total, latest, labels }`; `?scope=history&limit=500` pages through completed and cancelled ones (`nextCursor`, passed back as `cursor`), and `since=<latest>` returns only those changed from then on. A client holding history with the same `history` values has nothing to fetch |
+| PATCH | `/api/tasks/:id` | Complete, cancel, reschedule. Like a create, answers `{ task, full: true }` with the task exactly as the list shows it, and `next` when completing a repeating task created its next occurrence. Without `full`, reload the list |
 | PATCH | `/api/tasks/bulk` | Update up to 100 owned tasks by status, priority, energy, or project |
 | POST | `/api/assistant` | `{ transcript, confirmActionId? }` |
+| POST | `/api/assistant/explanation` | `{ contextActionId }` → `{ explanation }`, an optional sentence about an answer already shown, or `null`. At most one model call per answer |
 | GET | `/api/planner` | Tomorrow’s recommended plan |
 | GET/POST | `/api/planner/replan` | Preview or approve continuous replanning changes |
 | GET/DELETE | `/api/insights` | Consent-gated personalized predictions or telemetry erasure |

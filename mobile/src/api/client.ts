@@ -107,6 +107,11 @@ export type Exchange = {
 export type ApiClientOptions = {
   baseUrl: string;
   fetch?: typeof fetch;
+  /**
+   * A fetch whose response body can be read as it arrives, for `requestStream`. React Native's own
+   * fetch hands a body over only once all of it is in memory. Falls back to `fetch`.
+   */
+  streamingFetch?: (url: string, init: StreamInit) => Promise<Response>;
   onExchange?: (exchange: Exchange) => void;
   /**
    * Called whenever any request finds the session gone, before the SIGNED_OUT error is thrown.
@@ -115,6 +120,8 @@ export type ApiClientOptions = {
    */
   onSignedOut?: () => void;
 };
+
+export type StreamInit = { method: 'GET'; headers: Record<string, string>; credentials: 'include'; redirect: 'manual'; signal: AbortSignal };
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 
@@ -261,10 +268,93 @@ export function createApiClient(options: ApiClientOptions) {
     return { base64: bytesToBase64(new Uint8Array(bytes)), mime: response.headers.get('content-type') ?? 'image/jpeg' };
   }
 
+  /**
+   * A GET whose body goes to `write` piece by piece as it arrives, so a long recording is never held in
+   * memory. Same session, limits and errors as `requestBytes`. Resolves to `false`, with nothing
+   * written, for a 404 or for a body whose type does not start with `type`.
+   *
+   * `timeoutMs` covers the whole download. A failed `write` stops it and is thrown as it is.
+   */
+  async function requestStream(
+    path: string,
+    write: (bytes: Uint8Array) => void,
+    { accept, type, signal, timeoutMs = 60_000 }: { accept: string; type: string; signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<boolean> {
+    if (!path.startsWith('/api/') || /[\\\s]/.test(path)) {
+      throw new ApiError({ status: 0, code: 'INSECURE_URL', message: messages.insecureUrl });
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal?.aborted) abort();
+    signal?.addEventListener('abort', abort);
+    const timer = setTimeout(abort, timeoutMs);
+    const started = Date.now();
+    const report = (status: number | null, error?: string) =>
+      options.onExchange?.({ method: 'GET', path, status, setCookieVisible: false, bodyText: '', durationMs: Date.now() - started, ...(error === undefined ? {} : { error }) });
+    const network = (cause: unknown) => {
+      report(null, String(cause));
+      return new ApiError({ status: 0, code: 'NETWORK', message: messages.network });
+    };
+    try {
+      let response: Response;
+      try {
+        response = await (options.streamingFetch ?? doFetch)(baseUrl + path, { method: 'GET', headers: { Accept: accept }, credentials: 'include', redirect: 'manual', signal: controller.signal });
+      } catch (cause) {
+        throw network(cause);
+      }
+      const refuse = () => {
+        abort(); // The body is not wanted: stop receiving it.
+        report(response.status);
+      };
+      if (response.status === 401 || isLoginRedirect(response, baseUrl)) {
+        refuse();
+        options.onSignedOut?.();
+        throw new ApiError({ status: 401, code: 'SIGNED_OUT', message: messages.signedOut });
+      }
+      if (response.status === 404) {
+        refuse();
+        return false;
+      }
+      if (response.status < 200 || response.status >= 300) {
+        refuse();
+        throw new ApiError({ status: response.status, message: messages.response(response.status) });
+      }
+      if (!(response.headers.get('content-type') ?? '').startsWith(type)) {
+        refuse();
+        return false;
+      }
+      const reader = response.body?.getReader();
+      if (!reader) throw network('no readable body');
+      for (;;) {
+        let part: Awaited<ReturnType<typeof reader.read>>;
+        try {
+          part = await reader.read();
+        } catch (cause) {
+          throw network(cause);
+        }
+        // A stream may end quietly when it is cancelled: what arrived so far is not the whole body.
+        if (controller.signal.aborted) throw network('aborted');
+        if (part.done) break;
+        try {
+          write(part.value);
+        } catch (cause) {
+          refuse();
+          throw cause;
+        }
+      }
+      report(response.status);
+      return true;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    }
+  }
+
   return {
     baseUrl,
     request,
     requestBytes,
+    requestStream,
     get: <T>(path: string, options?: Omit<RequestOptions, 'method' | 'body'>) => request<T>(path, { ...options, method: 'GET' }),
     post: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, 'method' | 'body'>) => request<T>(path, { ...options, method: 'POST', body }),
     put: <T>(path: string, body?: unknown, options?: Omit<RequestOptions, 'method' | 'body'>) => request<T>(path, { ...options, method: 'PUT', body }),

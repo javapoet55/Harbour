@@ -96,12 +96,17 @@ struct TaskRefreshChecks {
         }
         return data
     }
+    static var accountReply: String { #"{"user":{"id":"qa","name":"QA","email":"qa@example.test","timeZone":"\#(TimeZone.autoupdatingCurrent.identifier)"}}"# }
     @MainActor static func main() async throws {
         // A hanging/failing optional service must not keep Tasks loading.
         MockProtocol.state.configure { request in
             if request.url?.path == "/api/tasks" {
                 expect(request.timeoutInterval == 15, "Task reads need a bounded timeout")
                 return Reply(body: "{\"tasks\":[]}", delay: 0.02)
+            }
+            // The account's time zone decides which day tasks belong to, so this read is not optional.
+            if request.url?.path == "/api/me" {
+                return Reply(body: accountReply)
             }
             return Reply(status: 500, delay: 1)
         }
@@ -282,6 +287,7 @@ struct TaskRefreshChecks {
                 let rows = [record, record.replacingOccurrences(of: "evt", with: "second")].prefix(expectedCopies).joined(separator: ",")
                 return Reply(body: #"{"timeZone":"America/Los_Angeles","range":{"days":["2099-01-01"]},"tasks":[],"events":[\#(rows)],"overdue":[]}"#)
             case "/api/schedule-intelligence": return Reply(status: 503)
+            case "/api/me": return Reply(body: accountReply)
             default: preconditionFailure("Unexpected Calendar voice route: \(request.url!.path)")
             }
         }

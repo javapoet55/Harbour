@@ -74,7 +74,7 @@ import CoreMotion
             let format = UIGraphicsImageRendererFormat(); format.scale = min(2, 1170 / window.bounds.width)
             let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
             return image.jpegData(compressionQuality: 0.7)
-        }, onDone: { [weak self] in self?.close() }).environmentObject(model)
+        }, onDone: { [weak self] in self?.close() }).environment(model)
         let controller = UIHostingController(rootView: flow)
         controller.modalPresentationStyle = .overFullScreen
         controller.isModalInPresentation = true

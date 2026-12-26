@@ -18,7 +18,7 @@ extension AppModel {
 }
 
 struct TodayAttentionSheet: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
     let includeFollowUps: Bool
 
@@ -41,7 +41,7 @@ private struct TodayAttentionList: View {
     @State private var completionError: String?
     private var attention: TodayAttention { completing?.attention ?? liveAttention }
     private var dismissed: [TaskAction] { completing?.dismissed ?? liveDismissed }
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var reviewID: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
