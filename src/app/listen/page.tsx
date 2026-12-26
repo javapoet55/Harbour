@@ -7,6 +7,7 @@ import {
   BriefcaseBusiness,
   Check,
   ChevronDown,
+  Compass,
   CloudUpload,
   Download,
   FileText,
@@ -294,7 +295,8 @@ function Player({ episode, onSave, onDismiss }: { episode: Episode; onDismiss: (
 
 export default function Listen() {
   const reader=useReader(loadReading);
-  const [tab,setTab]=useState<ListenTab>('Discover');
+  const [shelf,setShelf]=useState('Podcasts');
+  const [tab,setTab]=useState<ListenTab|'My AI Radio'>('Discover');
   const input = useRef<HTMLInputElement>(null),
     modal = useRef<HTMLDialogElement>(null),
     request = useRef(''),
@@ -325,6 +327,7 @@ export default function Listen() {
     setError(err instanceof Error ? err.message : 'Please try again.');
   }
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restore a direct library link after hydration
     if (new URLSearchParams(window.location.search).get("tab") === "library") setTab("My Library");
     let live = true;
     try {
@@ -413,20 +416,24 @@ export default function Listen() {
       <div className="nl">
         <header>
           <span className="nl-logo">
-            <Headphones />
+            <Compass />
           </span>
           <div>
-            <h1>NexDo Listen</h1>
-            <p>Your knowledge. Anywhere.</p>
+            <h1>NexDo Discover</h1>
+            <p>Watch, Hear, and Personalize.</p>
           </div>
         </header>
-        <nav className="nd-tabs" aria-label="Listen">
-          {listenTabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}</button>)}
+        <nav className="nd-tabs" aria-label="Discover">
+          {([listenTabs[0],'My AI Radio',...listenTabs.slice(1)] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t==='Discover'?'Daily Picks':t==='My Library'?'Library':t}</button>)}
         </nav>
+        {tab==='My Library' && <div className="web-shelves" role="group" aria-label="Library collections">
+          {['Podcasts','Stations & notes','Stories & videos'].map(name=><button key={name} aria-pressed={shelf===name} onClick={()=>setShelf(name)}>{name}{name==='Podcasts' && !loading ? ' · '+library.length : ''}</button>)}
+          <button onClick={()=>setTab('Create')}>+ Create podcast</button>
+        </div>}
         <div className={tab==='Discover' ? 'picks-layout' : undefined}>
           <ReaderPanel reader={reader}/>
-          {(tab==='Stations'||tab==='My Library') && <Stations reader={reader} library={tab==='My Library'}/>}
-          {tab==='Discover' && <Discovery reader={reader}/>}
+          {(tab==='Stations'||(tab==='My Library'&&shelf==='Stations & notes')) && <Stations reader={reader} library={tab==='My Library'}/>}
+          {(tab==='Discover'||tab==='My AI Radio') && <Discovery key={tab} radio={tab==='My AI Radio'} reader={reader}/>}
         </div>
         {tab==='Create' && <div className="nl-hero">
           <Wave />
@@ -435,11 +442,9 @@ export default function Listen() {
               <Sparkles size={15} /> AI AUDIO STUDIO
             </small>
             <h2>
-              Don’t just read it.
-              <br />
-              Listen to it.
+              Create a podcast
             </h2>
-            <p>Turn a PDF or public webpage into a conversation in your language.</p>
+            <p>Choose a source, then customize the language and voices.</p>
           </div>
           <input
             hidden
@@ -494,7 +499,7 @@ export default function Listen() {
             {error}
           </p>
         )}
-        {(tab==='My Library'||tab==='Create') && <>
+        {((tab==='My Library'&&shelf==='Podcasts')||tab==='Create') && <>
         <div className="nl-heading">
           <h2>Your podcast library</h2>
           <span>{library.length} / {podcastLimit}</span>
@@ -565,7 +570,7 @@ export default function Listen() {
           </article>
         ))}
         </>}
-        {tab==='My Library' && <Discovery reader={reader} library />}
+        {tab==='My Library' && shelf==='Stories & videos' && <Discovery reader={reader} library />}
         {current && !reader.active && (
           <Player
             key={current.id}

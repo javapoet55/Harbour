@@ -97,7 +97,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     element?.showModal();
     return () => { element?.close(); opener?.focus(); };
-  }, []);
+  }, [editing]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,6 +107,23 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
       .catch(() => { if (!controller.signal.aborted) setLoadFailed(true); });
     return () => controller.abort();
   }, [eventId]);
+
+  async function toggleCompletion() {
+    if (!event || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const completed = !event.completedAt;
+      const res = await fetch('/api/calendar/events/' + encodeURIComponent(eventId), {
+        method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({completed})
+      });
+      if (!res.ok) throw Error(await problem(res,'Unable to update appointment.'));
+      const result = await res.json();
+      if (!result.success || result.event?.id !== eventId || !!result.event.completedAt !== completed) throw Error('Refresh Calendar to check the result.');
+      onChanged(completed?'Event completed.':'Event reopened.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to update appointment.'); }
+    finally { setBusy(false); }
+  }
 
   async function remove() {
     if (!event) return;
@@ -135,17 +152,19 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }} aria-busy={busy}>
       <header className="nx-sheet-head">
         <button type="button" className="nx-pill-button" disabled={busy} onClick={onClose}>Close</button>
-        <h2 id={titleId}>Appointment</h2>
+        <h2 id={titleId}>Event details</h2>
         <span />
       </header>
       <div className="nx-sheet-body">
         <div className="nx-form-card">
+          <div className="web-day-card"><strong>{new Intl.DateTimeFormat('en-US',{timeZone,weekday:'long',month:'long',day:'numeric'}).format(startMs)}</strong>
+            <span>{event?.completedAt?'Completed':fallback.allDay?'All day':Math.round((endMs-startMs)/60000)+' min'}</span></div>
           <h3 style={{ fontSize: 20, fontWeight: 700, overflowWrap: 'anywhere' }}>{shown.title}</h3>
           <p><Clock size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{describe(startMs, timeZone)} – {describe(endMs, timeZone)}</p>
           <p className="nx-hint">{timeZone}{fallback.allDay ? ' · All-day / continuing appointment' : ''}</p>
           <p style={{ overflowWrap: 'anywhere' }}><MapPin size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} /><span className="sr-only">Location: </span>{shown.location?.trim() || (!event && fallback.location === undefined ? 'Location unavailable' : 'No location added')}</p>
           {tripURL && <a className="nx-outline-button" href={tripURL}>Review shopping list</a>}
-          {shown.notes && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown.notes}</p>}
+          {shown.notes && <details className="web-section"><summary>Notes</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown.notes}</p></details>}
           {!event && !loadFailed && <p className="nx-hint" role="status">Loading details…</p>}
           {loadFailed && <p className="nx-hint">Showing what the calendar has. Details could not be loaded.</p>}
           {event && !editable && <p className="nx-hint">This appointment comes from a connected calendar. Edit it there.</p>}
@@ -153,10 +172,10 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
         {confirming && <p role="alert" className="nx-sheet-error">Delete this event? This also removes it from its connected calendar, if any. This can’t be undone.</p>}
         {error && <p role="alert" className="nx-sheet-error">{error}</p>}
       </div>
-      {editable && <footer className="nx-sheet-foot">
+      {event && <footer className="nx-sheet-foot">
         {confirming
           ? <><button type="button" className="nx-secondary" disabled={busy} onClick={() => setConfirming(false)}>Keep</button><button type="button" className="nx-primary nx-danger" disabled={busy} onClick={() => void remove()}>{busy ? 'Deleting…' : 'Delete event'}</button></>
-          : <><button type="button" className="nx-secondary" aria-label="Delete event" onClick={() => setConfirming(true)}><Trash2 size={18} aria-hidden="true" /></button><button type="button" className="nx-primary" onClick={() => setEditing(true)}>Edit Event</button></>}
+          : <><button type="button" className="nx-primary" disabled={busy} onClick={toggleCompletion}>{event.completedAt?'Reopen':'Mark complete'}</button>{editable && <><button type="button" disabled={busy} className="nx-secondary" aria-label="Delete event" onClick={() => setConfirming(true)}><Trash2 size={18} aria-hidden="true" /></button><button type="button" className="nx-secondary" disabled={busy} onClick={() => setEditing(true)}>Edit Event</button></>}</>}
       </footer>}
     </div>
   </dialog>;

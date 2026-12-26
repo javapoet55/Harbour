@@ -63,6 +63,7 @@ export function RadioCard({ data, reader, tune }: { data: DiscoveryData; reader:
           </button>
           {!s.items.length && <button className="air-tune" onClick={tune}>Interests</button>}
         </div>
+        {!s.studio.daily && s.format==='article' && <p className="air-usage">Eligible article text goes to OpenAI for narration and uses voice minutes.</p>}
         {s.studio.daily && !!s.items.length && <p className="air-usage">New mixes use voice minutes and send story text and preferences to OpenAI. Replays use saved audio.</p>}
       </div>
       <div className="air-body">

@@ -157,6 +157,8 @@ function repeatTask() {
 async function plan(req: Request) {
   try {
     const user = await requireUser();
+    const expectedOwner = req.headers?.get('x-nexdo-owner');
+    if (expectedOwner && expectedOwner !== user.id) return Response.json({ error: 'Account changed. Refresh and try again.' }, { status: 409 });
     const parsed = request.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return Response.json({ error: 'Allow voice and speak one short request.' }, { status: 400, headers });
     const { transcript, pending: prior, last } = parsed.data;

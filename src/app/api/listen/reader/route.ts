@@ -95,7 +95,10 @@ export const POST = healthRoute('POST /api/listen/reader', async (request: Reque
     if (!item)
       return reply({ error: 'This pick is no longer available. Refresh Discover or open the original.' }, 404);
     const article = await fetchArticle(item.url, undefined, item.sourceDomain);
-    if (mode === 'article') return reply({ text: article.text, owner: user.id });
+    if (mode === 'article') return reply({ text: article.text, owner: user.id,
+      ...(request.headers.get('x-nexdo-narration') === '1' ? {
+        allowNarration: !item.aiRestricted && item.category !== 'india' && !blockedInput([item.title,article.title,article.text])
+      } : {}) });
     if (
       item.aiRestricted ||
       item.category === 'india' ||

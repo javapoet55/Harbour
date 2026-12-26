@@ -9,6 +9,7 @@ export type Reading = { seconds?: BriefSeconds; item: DiscoveryItem; mode: Forma
 export type DailyRequest = { ids: string[]; index: number; lens?: Lens };
 export type RecordingRequest = DailyRequest | { pick: string; station?: true };
 export type Source = {
+  allowNarration?:boolean;
   seconds?: BriefSeconds;
   mp3?: string;
   why?: string;
@@ -148,7 +149,7 @@ export function useReader(
         const full = radioLead(item, index) + '. ' + value.text;
         const budget = session.budget;
         const source = {
-          owner,
+          owner, allowNarration:value.allowNarration,
           text: budget
             ? excerpt(full, Math.min(budget.seconds[index], (budget.end - Date.now()) / 1000), rate)
             : full,

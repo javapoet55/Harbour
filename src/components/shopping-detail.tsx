@@ -232,6 +232,7 @@ export function ShoppingDetail({ id }: { id: string }) {
     {draft.items.length > 0 && <div className="sp-progress"><progress max={draft.items.length} value={checked} aria-label="Items checked" /><p>{checked} of {itemCount(draft.items.length)} checked</p></div>}
 
     {!readOnly && <>
+      <button type="button" className="web-mic" onClick={()=>setEditing(newItem(crypto.randomUUID()))}>Add from product label</button>
       <form className="sp-add" onSubmit={addTyped}>
         <input aria-label="Add an item" placeholder="Add an item, or several separated by commas" maxLength={400} autoComplete="off" value={quick} disabled={adding} onChange={(event) => setQuick(event.target.value)} />
         <button type="submit" disabled={adding || quick.trim() === ''}>{adding ? 'Adding…' : 'Add'}</button>

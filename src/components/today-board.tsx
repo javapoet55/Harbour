@@ -24,7 +24,6 @@ export function TodayBoard() {
   const focus = useFocusSession();
   const focusTaskId = focus.session?.taskId;
   const focusSeconds = focus.seconds;
-  const focusRunning = Boolean(focus.session?.endsAt && focusSeconds > 0);
   const [editingTask, setEditingTask] = useState<AgendaPayload['tasks'][number] | null>(null);
   const [criticalFirst, setCriticalFirst] = useState(true);
 
@@ -121,10 +120,7 @@ export function TodayBoard() {
     await load();
   }
 
-  function toggleFocus(taskId: string) {
-    if (focusTaskId !== taskId || focusSeconds === 0) { void focus.start(taskId, data?.tasks.find((task) => task.id === taskId)?.title ?? 'Focus'); return; }
-    focus.toggle();
-  }
+
 
   if (error && !data) return <p role="alert" className="text-[var(--danger)]">{error} <button type="button" className="underline" onClick={() => void load().catch(() => setError('Could not load your day.'))}>Try again</button></p>;
   if (!data) return <p className="text-[var(--muted)]">Loading your day…</p>;
@@ -135,10 +131,10 @@ export function TodayBoard() {
       <MobileDay data={data} tasks={displayedTodayTasks} completed={completedToday} weather={<Weather />} snapshot={<TodaySnapshot {...snapshot} onOpenTask={openSnapshotTask} />} criticalFirst={criticalFirst} toggleSort={() => setCriticalFirst((value) => !value)} openTask={setEditingTask} complete={complete} restore={restore} add={(value) => addTask(undefined, value)} />
       <div className="hidden md:block">
         <MyDayDashboard data={data} snapshot={snapshot.data} completedToday={completedToday.length} onOpenTask={setEditingTask} onComplete={complete} onReload={load}
-          onStartFocus={(taskId, taskTitle) => { if (focusTaskId !== taskId || focusSeconds === 0) void focus.start(taskId, taskTitle); }} />
+          onStartFocus={(taskId, taskTitle) => { if (focusTaskId !== taskId || focusSeconds === 0) void focus.start(taskId, taskTitle, data.tasks.find(t=>t.id===taskId)?.durationMin); }} />
       </div>
       <DailyPlan data={data} onChanged={load} />
-      {editingTask ? <TaskDetailSheet task={editingTask} timeZone={data.timeZone} focusControl={<button type="button" className="harbor-btn w-full" onClick={() => toggleFocus(editingTask.id)}>{focusTaskId === editingTask.id ? `${focusRunning ? 'Pause' : 'Resume'} focus · ${String(Math.floor(focusSeconds / 60)).padStart(2, '0')}:${String(focusSeconds % 60).padStart(2, '0')}` : 'Start a 25-minute focus session'}</button>} onClose={() => setEditingTask(null)} onSaved={async () => { setEditingTask(null); await load(); }} onComplete={async () => { await complete(editingTask.id); setEditingTask(null); }} /> : null}
+      {editingTask ? <TaskDetailSheet task={editingTask} timeZone={data.timeZone} onClose={() => setEditingTask(null)} onSaved={async () => { setEditingTask(null); await load(); }} onComplete={async () => { await complete(editingTask.id); setEditingTask(null); }} /> : null}
     </div>
   );
 }
@@ -173,7 +169,7 @@ function taskTitleParts(title: string): TaskTitlePart[] {
   return parts;
 }
 
-export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose, onSaved, onComplete, onReopen }: { task: AgendaPayload['tasks'][number]; timeZone: string; focusControl?: React.ReactNode; folders?: Folder[]; onClose: () => void; onSaved: () => Promise<void>; onComplete: () => Promise<void>; onReopen?: () => Promise<void> }) {
+export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose, onSaved, onComplete, onReopen }: { task: AgendaPayload['tasks'][number]; timeZone: string; focusControl?: (minutes:number) => React.ReactNode; folders?: Folder[]; onClose: () => void; onSaved: () => Promise<void>; onComplete: () => Promise<void>; onReopen?: () => Promise<void> }) {
   const scheduledAt = task.startAt ?? task.dueAt;
   const localParts = scheduledAt ? Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(scheduledAt)).map((part) => [part.type, part.value])) : null;
   const [title, setTitle] = useState(task.title);
@@ -248,7 +244,7 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
   }
 
   return <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#172033]/45 backdrop-blur-[2px] sm:items-center sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="max-h-[94dvh] w-full overflow-y-auto rounded-t-[28px] bg-[#fffdf8] shadow-2xl sm:max-w-2xl sm:rounded-[28px]" role="dialog" aria-modal="true" aria-labelledby="task-detail-title">
+    <section className="web-task max-h-[94dvh] w-full overflow-y-auto rounded-t-[28px] bg-[#fffdf8] shadow-2xl sm:max-w-2xl sm:rounded-[28px]" role="dialog" aria-modal="true" aria-labelledby="task-detail-title">
       <TaskAgentCard taskId={task.id}/>
       <form onSubmit={save}>
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--line)] bg-[#fffdf8]/95 px-5 py-4 backdrop-blur sm:px-7">
@@ -273,8 +269,14 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
           </div>
           <button type="button" onClick={onClose} className="ml-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--brand-soft)] text-xl text-[var(--brand)]" aria-label="Close task details">×</button>
         </header>
-        <div className="space-y-6 p-5 sm:p-7">
-          {focusControl ?? <FocusSessionControl taskId={task.id} title={task.title} />}
+        <div className="web-task-body">
+          {focusControl?.(duration) ?? <FocusSessionControl minutes={duration} taskId={task.id} title={task.title} />}
+          <details className="web-section"><summary>Notes<span>{notes.trim() ? notes.trim().slice(0,48) : 'Add notes'}</span></summary>
+            <div className="space-y-3">
+          <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-[var(--faint)]">Notes</span><textarea className="min-h-28 w-full resize-y rounded-2xl border border-[var(--line)] bg-white p-3 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#315b8a]" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Context, links, or anything you need to remember…" /></label>
+            </div></details>
+          <details className="web-section"><summary>Task settings<span>{priority.toLowerCase() + ' · ' + duration + ' min'}</span></summary>
+            <div className="space-y-3">
           <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-[var(--faint)]">Task</span><input autoFocus className="harbor-input text-lg font-semibold" value={title} onChange={(event) => setTitle(event.target.value)} /></label>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -289,6 +291,9 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
             <label className="flex items-center gap-3"><input type="checkbox" checked={splittable} onChange={(event) => setSplittable(event.target.checked)} /><span>Can make progress in shorter sessions</span></label>
             {splittable && <label className="mt-3 block text-sm">Smallest useful session<select className="harbor-input mt-1" value={minFocusMin} onChange={(event) => setMinFocusMin(Number(event.target.value))}>{[5, 10, 15, 25, 30, 45, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}</select></label>}
           </div>
+            </div></details>
+          <details className="web-section"><summary>Schedule<span>{date ? date + ' · ' + time : 'Unscheduled'}</span></summary>
+            <div className="space-y-3">
           <div className="rounded-2xl border border-[var(--line)] bg-white p-4">
             <p className="mb-3 text-xs font-bold uppercase tracking-wide text-[var(--faint)]">Schedule</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><DetailField label="Date"><input type="date" className="harbor-input" value={date} onChange={(event) => setDate(event.target.value)} /></DetailField><DetailField label="Start time"><input type="time" className="harbor-input" value={time} onChange={(event) => setTime(event.target.value)} /></DetailField></div>
@@ -299,9 +304,11 @@ export function TaskDetailSheet({ task, timeZone, focusControl, folders, onClose
             <label className="flex min-h-16 cursor-pointer items-center gap-3 rounded-2xl border border-[var(--line)] bg-white px-4"><input type="checkbox" className="h-5 w-5 accent-[#3d5a80]" checked={critical} onChange={(event) => setCritical(event.target.checked)} /><span><span className="block text-sm font-semibold">Important reminders</span><span className="text-xs text-[var(--muted)]">Use escalation channels</span></span></label>
           </div>
 
+            </div></details>
+          <details className="web-section"><summary>Steps<span>{subtasks.length}</span></summary>
+            <div className="space-y-3">
           <div><p className="mb-2 text-xs font-bold uppercase tracking-wide text-[var(--faint)]">Steps</p><div className="space-y-2">{subtasks.map((item, index) => <div key={`${item}-${index}`} className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-white px-3 py-2"><span className="h-4 w-4 rounded-full border border-[var(--faint)]" aria-hidden="true"/><span className="flex-1 text-sm">{item}</span><button type="button" onClick={() => setSubtasks((items) => items.filter((_, itemIndex) => itemIndex !== index))} className="h-8 w-8 rounded-full text-[var(--muted)] hover:bg-[#f3eee5]" aria-label={`Remove subtask ${item}`}>×</button></div>)}</div><div className="mt-2 flex gap-2"><input className="harbor-input" value={newSubtask} onChange={(event) => setNewSubtask(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addSubtask(); } }} placeholder="Add a step" aria-label="New subtask"/><button type="button" className="harbor-btn" onClick={addSubtask}>Add</button></div></div>
-
-          <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-[var(--faint)]">Notes</span><textarea className="min-h-28 w-full resize-y rounded-2xl border border-[var(--line)] bg-white p-3 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#315b8a]" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Context, links, or anything you need to remember…" /></label>
+            </div></details>
           {error ? <p className="text-sm text-[var(--danger)]" role="alert">{error}</p> : null}
         </div>
         <footer className="sticky bottom-0 flex gap-3 border-t border-[var(--line)] bg-[#fffdf8]/95 p-4 backdrop-blur sm:px-7"><button type="button" className="harbor-btn" disabled={saving || (done && !onReopen)} onClick={() => void markComplete()}>{done ? (onReopen ? 'Mark incomplete' : 'Done') : 'Mark complete'}</button><button type="submit" className="harbor-btn harbor-btn-brand flex-1" disabled={saving || !title.trim()}>{saving ? 'Saving…' : 'Save changes'}</button></footer>
