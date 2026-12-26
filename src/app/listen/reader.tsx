@@ -1,4 +1,5 @@
 'use client';
+import { metered, speakAI } from '@/lib/web-voice';
 import { LocalVoice } from '@/lib/listen-local-voice';
 import {BriefLengths,StoryActions} from '@/lib/radio-actions';
 import type {Lens} from '@/lib/radio-plan';
@@ -9,7 +10,7 @@ import { useEffect,useMemo,useRef,useState } from 'react';
 import { endpoint,language,rates,splitText,type Reader,type BriefVoice,type Mode,type RecordingRequest,type Source } from '@/lib/use-reader';
 
 export async function loadReading(id:string,mode:Mode,lens?:Lens,daily?:RecordingRequest,seconds?:Source["seconds"],voice?:BriefVoice):Promise<Source>{
-  const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(daily??{id,mode,lens,seconds,voice})});
+  const res=await fetch(daily?'/api/listen/daily':endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Nexdo-Narration':'1'},body:JSON.stringify(daily??{id,mode,lens,seconds,voice})});
   const body=await res.json();
   if(daily && 'ids' in daily && ((res.status===409 && ['busy','exhausted'].includes(body.fallback)) ||
     (res.status===502 && body.fallback==='failed'))) return body;
@@ -45,6 +46,61 @@ function DailyPlayer({r}:{r:Reader}){
 }
 const backupVoice = 'nexdo-offline-en';
 function Narrator({reader}:{reader:Reader}){
+  const [device,setDevice]=useState(false);
+  if (!reader.source?.allowNarration || reader.active?.item.aiRestricted || reader.active?.item.category==='india' || device)
+    return <DeviceNarrator reader={reader}/>;
+  return <OpenNarrator reader={reader} local={()=>setDevice(true)}/>;
+}
+
+function OpenNarrator({reader,local}:{reader:Reader;local:()=>void}){
+  const {source,key,rate,speed,setTransport}=reader;
+  const replay=useRef<import('@/lib/web-voice').SpeechReplay>({});
+  useEffect(()=>{const state=replay.current;return ()=>{if(state.audio)URL.revokeObjectURL(state.audio.src);};},[]);
+  const chunks=useMemo(()=>splitText(source!.text,1800),[source]);
+  const [index,seek]=useState(()=>Math.min(chunks.length-1,Math.max(0,Number(get(key+':ai'))||0)));
+  const [playing,play]=useState(true);
+  const [error,report]=useState('');
+  const next=useRef(reader.next);
+  useEffect(()=>{next.current=reader.next;});
+  useEffect(()=>{
+    if(!playing || !source || !chunks[index])return;
+    const controller=new AbortController();
+    let disposed=false;
+    const start=setTimeout(()=>{
+      void metered(source.owner,controller,()=>speakAI(chunks[index],source.owner,controller.signal,rate,replay.current))
+        .then(()=>{
+          if(controller.signal.aborted)return;
+          const n=index+1;
+          save(key+':ai',String(n<chunks.length?n:0));
+          if(n<chunks.length)seek(n);else next.current();
+        }).catch(e=>{if(!disposed){play(false);report(controller.signal.aborted?'Voice time expired.':e instanceof Error?e.message:'Try again.');}});
+    },50);
+    return ()=>{disposed=true;clearTimeout(start);controller.abort();};
+  },[playing,source,chunks,index,key,rate]);
+  useEffect(()=>{
+    setTransport({playing,toggle:()=>play(v=>!v)});
+    return ()=>setTransport(undefined);
+  },[setTransport,playing]);
+  const pause=<button onClick={()=>{report('');play(!playing);}}>{playing?'Pause':'Resume'}</button>;
+  return <>
+    {reader.station && <RadioNav reader={reader}>{pause}</RadioNav>}
+    <div className="nr-actions">
+      <button disabled={!index} onClick={()=>seek(index-1)}>Back</button>
+      {!reader.station && pause}
+      <button disabled={index+1>=chunks.length} onClick={()=>seek(index+1)}>Forward</button>
+      <span>{index+1} / {chunks.length}</span>
+      <select aria-label="Reading speed" value={rate} onChange={e=>speed(Number(e.target.value))}>{rates.map(v=><option key={v} value={v}>{v}×</option>)}</select>
+      <button onClick={local}>Use device voice</button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <small>OpenAI voice · Uses voice minutes · Playback resumes at the start of a section</small>
+    {reader.station?.mode!=='Driving' && <details><summary>Article text</summary><p>{source?.text}</p></details>}
+  </>;
+}
+
+function DeviceNarrator({reader}:{reader:Reader}){
+  const replay=useRef<import('@/lib/web-voice').SpeechReplay>({});
+  useEffect(()=>{const state=replay.current;return ()=>{if(state.audio)URL.revokeObjectURL(state.audio.src);};},[]);
   const chunks=useMemo(()=>splitText(reader.source!.text,210),[reader.source]);
   const lang=language(reader.active!.item);
   const [at,seek]=useState(()=>Math.min(chunks.length-1,Math.max(0,Number((reader.station?.budget?0:get(reader.key)))||0)));
@@ -179,7 +235,7 @@ export function ReaderPanel({reader:r}:{reader:Reader}){
       </svg>}
       {playlist&&r.notice&&<p role="status">{r.notice}</p>}
       {r.active&&<>
-        <small>{r.answer?'AI ANSWER':podcast?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Check the original':r.active.mode==='headline'?'HEADLINE':'DEVICE VOICE'} · {r.active.item.publisher}</small>
+        <small>{r.answer?'AI ANSWER':podcast?'OPENAI VOICES · CORAL + ASH':r.station?.daily&&r.source?.fallback?'DAILY MIX · DEVICE VOICE · HEADLINE':r.station?.daily?'DAILY MIX · CORAL + ASH · AI VOICES':r.active.mode==='brief'?'AI QUICK BRIEF · Check the original':r.active.mode==='headline'?'HEADLINE':'ARTICLE'} · {r.active.item.publisher}</small>
         <h2>{r.active.item.title}</h2>
         {r.explore?null:r.active.mode==='brief'&&!r.station&&!r.active.seconds?<BriefLengths r={r}/>:r.error?<p role="alert">{r.error} {(podcast||r.station?.daily)&&<button onClick={()=>r.jump(r.station!.index)}>Retry</button>}</p>:r.source?r.source.seconds?<BriefPlayer key={r.key} r={r}/>:r.source.audio?podcast?<PickAudio key={r.key} reader={r}/>:<DailyPlayer key={r.key} r={r}/>:<Narrator key={r.key} reader={r}/>:<p role="status">{podcast||r.station?.daily?'Preparing your two-host podcast…':'Preparing narration…'}</p>}
         {r.station&&!r.source&&<RadioNav reader={r}/>}

@@ -6,10 +6,11 @@ import { NexdoLogo } from './nexdo-logo';
 import { useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Headphones, CalendarDays, CalendarHeart, CircleCheck, Home, LogOut, Settings, ShoppingCart, Sparkles, Sun, Plus, X,
+  Compass, CalendarDays, CalendarHeart, CircleCheck, Home, LogOut, Settings, ShoppingCart, Sparkles, Sun, Plus, X,
 } from 'lucide-react';
 import { queueAssistantShortcut } from '@/lib/assistant-shortcut';
 import { cn } from '@/lib/utils';
+import { createContext } from 'react';
 import { FocusSessionProvider, FocusSessionBanner } from './focus-session';
 import { OfflineBanner } from './offline-banner';
 import { InstallPrompt } from './install-prompt';
@@ -19,7 +20,7 @@ import { InstallPrompt } from './install-prompt';
 // /insights, /import-export) still exist and open by address.
 const DESKTOP = [
   { href: '/voice', label: 'Ask NexDo', icon: Sparkles },
-  { href: '/listen', label: 'Listen', icon: Headphones },
+  { href: '/listen', label: 'Discover', icon: Compass },
   { href: '/', label: 'My Day', icon: Home },
   { href: '/tasks', label: 'Tasks', icon: CircleCheck },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
@@ -34,7 +35,10 @@ const MOBILE = [
   { href: '/tasks', label: 'Tasks', icon: CircleCheck },
   { href: '/voice', label: 'Ask NexDo', icon: Sparkles },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { href: '/listen', label: 'Discover', icon: Compass },
 ];
+
+export const WebOwner = createContext('');
 
 export function AppShell({
   userName,
@@ -66,7 +70,7 @@ export function AppShell({
 
   const initials = userName.trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || 'N';
   return (
-    <FocusSessionProvider userId={userId}><OfflineBanner /><InstallPrompt /><div className="harbor-shell">
+    <WebOwner.Provider value={userId}><FocusSessionProvider userId={userId}><OfflineBanner /><InstallPrompt /><div className="harbor-shell">
       <aside className="harbor-side border-r border-[var(--line)] bg-[var(--bg-elev)] p-5">
         <Link href="/" aria-label="Nexdo home"><NexdoLogo priority /></Link>
         <div className="side-user">
@@ -115,6 +119,6 @@ export function AppShell({
         </nav>
         <dialog ref={moreRef} className="donext-more"><header><div><p>{userName}</p><h2>More</h2></div><button aria-label="Close More" onClick={() => moreRef.current?.close()}><X size={23} /></button></header><nav aria-label="More options">{DESKTOP.filter((item) => !['/', '/calendar'].includes(item.href)).map((item) => { const Icon = item.icon; return <Link key={item.href} href={item.href} onClick={() => moreRef.current?.close()}><Icon size={20} />{item.label}</Link>; })}</nav><button className="harbor-btn w-full" onClick={() => { moreRef.current?.close(); void logout(); }}>Sign out</button></dialog>
       </div>
-    </div></FocusSessionProvider>
+    </div></FocusSessionProvider></WebOwner.Provider>
   );
 }

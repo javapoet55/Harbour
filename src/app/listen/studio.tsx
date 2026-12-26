@@ -254,7 +254,7 @@ export function StudioPanel({ s, summary, matched, station = false, customTopics
       {!station && !s.daily && <>
       <strong className="air-row">
         <Clock3 size={17} />{' '}
-        Playlist length · Device voice
+        Playlist length · Eligible articles use OpenAI voice minutes
       </strong>
       <div className="air-row mix-time">
         {lengths.map((n) => (

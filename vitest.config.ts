@@ -13,6 +13,8 @@ closeSync(openSync(databaseFile, 'wx'));
 process.env.HARBOR_DATABASE_URL = `file:${databaseFile}?socket_timeout=60`;
 
 export default defineConfig({
+  // Pure shared mobile helpers are compiled here without installing the Expo SDK.
+  esbuild: { tsconfigRaw: JSON.stringify({ compilerOptions: { jsx: 'react-jsx' } }) },
   test: {
     environment: 'node',
     // mobile/ has its own Jest tests. The admin frontend runs its own Vitest suite (cd admin && npm test).

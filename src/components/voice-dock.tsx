@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { listenLocal, readReply } from '@/lib/local-voice';
+import { useContext } from 'react';
+import { WebOwner } from './app-shell';
+import { metered, ownerHeaders, speakAI } from '@/lib/web-voice';
+import { listenLocal } from '@/lib/local-voice';
 import { converse, type Phase } from '../../mobile/src/voice/screened';
 import { Square, Mic, CalendarDays, ChevronRight, Sparkles } from 'lucide-react';
 import { takeAssistantShortcut } from '@/lib/assistant-shortcut';
@@ -45,6 +48,7 @@ function AnswerSections({ visual }: { visual: Turn['visual'] }) {
 }
 
 export function VoiceDock() {
+  const owner = useContext(WebOwner);
   const focus = useFocusSession();
   const pathname = usePathname();
 
@@ -95,7 +99,7 @@ export function VoiceDock() {
     try {
       const res = await fetch('/api/assistant', {
         method: 'POST', signal,
-        headers: { 'Content-Type': 'application/json' },
+        headers: ownerHeaders(owner),
         body: JSON.stringify({ transcript, confirmActionId, rejectActionId, contextActionId: contextActionRef.current }),
       });
       const data = await res.json();
@@ -109,6 +113,7 @@ export function VoiceDock() {
       return data;
     } catch (err) {
       if (signal?.aborted || requestId !== turnRequestRef.current) return;
+      if (transcript) setText(transcript);
       setState('error');
       setError(err instanceof Error ? err.message : 'Something went wrong');
     }
@@ -135,12 +140,12 @@ export function VoiceDock() {
     const { signal } = session;
     setError('');
     try {
-      await converse(signal, {
+      await metered(owner, session, () => converse(signal, {
         phase: setPhase,
         listen: () => listenLocal(signal),
         ask: words => submit(words, undefined, undefined, signal),
-        speak: reply => readReply(reply, signal),
-      });
+        speak: reply => speakAI(reply, owner, signal),
+      }));
     } catch (err) {
       if (!signal.aborted) setError(err instanceof Error ? err.message : 'Voice unavailable. Type your request instead.');
     } finally {
@@ -166,13 +171,14 @@ export function VoiceDock() {
   return (
     <section aria-label="Ask NexDo conversation">
       <div className="harbor-card p-3 sm:p-5">
+        <p className="text-sm mb-2">The microphone uses on-device transcription and OpenAI replies. Tap Stop to interrupt. Voice minutes apply.</p>
         <div className="voice-composer flex items-center gap-2">
           <button
             type="button"
             className={cn('mic harbor-btn size-11 rounded-full p-0', state !== 'idle' && 'font-bold')}
             data-state={state}
             aria-label={phase ? 'End conversation' : 'Start voice conversation'}
-            disabled={!phase && (state === 'confirm' || state === 'processing')}
+            disabled={!owner || !phase && (state === 'confirm' || state === 'processing')}
             onClick={listen}
           >
             {phase ? <Square className="size-4" /> : <Mic className="size-5" />}

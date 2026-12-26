@@ -46,6 +46,8 @@ async function healthHandlerGET(req: Request) {
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
+    const expectedOwner = req.headers?.get('x-nexdo-owner');
+    if (expectedOwner && expectedOwner !== user.id) return Response.json({ error: 'Account changed. Refresh and try again.' }, { status: 409 });
     const body = await req.json();
     validateTaskDates(body);
     if (body.idempotencyKey !== undefined && (typeof body.idempotencyKey !== 'string' || !body.idempotencyKey.trim() || body.idempotencyKey.length > 200)) throw new Error('INVALID_TASK');

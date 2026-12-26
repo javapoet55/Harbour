@@ -296,16 +296,17 @@ export function EventSheet({ timeZone, onClose, onSaved }: { timeZone: string; o
     }
   }
 
-  return <Sheet id="event-sheet-title" title="New Event" busy={busy} canSave={title.trim().length > 0 && Boolean(date && from && to)} saveLabel={busy ? 'Saving…' : 'Save Event'} onClose={onClose} onSubmit={() => void save()}>
+  return <Sheet id="event-sheet-title" title="Create manual event" busy={busy} canSave={title.trim().length > 0 && Boolean(date && from && to)} saveLabel={busy ? 'Saving…' : 'Save Event'} onClose={onClose} onSubmit={() => void save()}>
     <div className="nx-form-card">
       <div><label className="nx-label" htmlFor="event-title"><CalendarDays size={15} aria-hidden="true" />EVENT</label>
         <input id="event-title" className="nx-field nx-title-field" maxLength={200} autoComplete="off" placeholder="Dinner with Priya" value={title} disabled={busy} onChange={(event) => setTitle(event.target.value)} /></div>
       <hr />
-      <div><label className="nx-label" htmlFor="event-date"><CalendarDays size={15} aria-hidden="true" />DATE</label><input id="event-date" type="date" className="nx-field" value={date} min={today} disabled={busy} onChange={(event) => setDate(event.target.value)} /></div>
+      <div className="web-day-card"><strong>{date ? new Intl.DateTimeFormat('en-US',{month:'long',weekday:'long',day:'numeric'}).format(new Date(date+'T12:00')):'Choose a day'}</strong><span>{timeZone}</span></div>
       <div className="qa-two">
         <div><label className="nx-label" htmlFor="event-from"><Clock size={15} aria-hidden="true" />STARTS</label><input id="event-from" type="time" className="nx-field" value={from} disabled={busy} onChange={(event) => { const value = event.target.value; setFrom(value); if (value && to <= value) setTo(addMinutes(value, 60)); }} /></div>
         <div><label className="nx-label" htmlFor="event-to"><Clock size={15} aria-hidden="true" />ENDS</label><input id="event-to" type="time" className="nx-field" value={to} disabled={busy} onChange={(event) => setTo(event.target.value)} /></div>
       </div>
+      <div><label className="nx-label" htmlFor="event-date"><CalendarDays size={15} aria-hidden="true" />DATE</label><input id="event-date" type="date" className="nx-field" value={date} min={today} disabled={busy} onChange={(event) => setDate(event.target.value)} /></div>
       <hr />
       <div><label className="nx-label" htmlFor="event-location"><MapPin size={15} aria-hidden="true" />LOCATION</label>
         <input id="event-location" className="nx-field" maxLength={200} autoComplete="off" placeholder="Optional" value={location} disabled={busy} onChange={(event) => setLocation(event.target.value)} /></div>

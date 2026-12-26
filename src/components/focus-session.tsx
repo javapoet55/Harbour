@@ -100,10 +100,10 @@ export function FocusSessionProvider({ userId, children }: { userId: string; chi
   return <Context.Provider value={{ session, seconds, start, toggle, stop, loading, error }}>{children}</Context.Provider>;
 }
 
-export function FocusSessionControl({ taskId, title }: { taskId: string; title: string }) {
+export function FocusSessionControl({ taskId, title, minutes = 25 }: { taskId: string; title: string; minutes?: number }) {
   const focus = useFocusSession();
   const active = focus.session?.taskId === taskId;
-  return <div><button type="button" className="harbor-btn w-full" disabled={focus.loading} onClick={() => { if (active && focus.seconds > 0) focus.toggle(); else void focus.start(taskId, title); }}>{active ? `${focus.seconds === 0 ? 'Finished' : focus.session?.endsAt ? 'Pause' : 'Resume'} focus · ${formatFocus(focus.seconds)}` : 'Start a 25-minute focus session'}</button>{focus.error && <p role="alert">{focus.error}</p>}</div>;
+  return <div><button type="button" className="harbor-btn w-full" disabled={focus.loading} onClick={() => { if (active && focus.seconds > 0) focus.toggle(); else void focus.start(taskId, title, minutes); }}>{active ? `${focus.seconds === 0 ? 'Finished' : focus.session?.endsAt ? 'Pause' : 'Resume'} focus · ${formatFocus(focus.seconds)}` : `Start a ${minutes}-minute focus session`}</button>{focus.error && <p role="alert">{focus.error}</p>}</div>;
 }
 export const formatFocus = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 

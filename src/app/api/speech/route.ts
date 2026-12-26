@@ -13,6 +13,8 @@ export const runtime = 'nodejs';
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
+    const expectedOwner = req.headers?.get('x-nexdo-owner');
+    if (expectedOwner && expectedOwner !== user.id) return Response.json({ error: 'Account changed. Refresh and try again.' }, { status: 409 });
     if (user?.preference?.voiceEnabled === false) return Response.json({ error: 'Spoken replies are disabled in Settings.' }, { status: 403 });
     const body = await req.json().catch(() => null);
     if (typeof body?.text !== 'string' || !body.text.trim() || body.text.length > 4000) {
