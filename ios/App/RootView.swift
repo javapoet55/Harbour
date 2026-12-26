@@ -171,8 +171,8 @@ struct RootView: View {
 enum NexdoTab: String, CaseIterable, Identifiable {
     case today, tasks, calendar, askAI, listen
     var id: String { rawValue }
-    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar"; case .listen: "Listen" } }
-    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar"; case .listen: "headphones" } }
+    var title: String { switch self { case .today: "Today"; case .tasks: "Tasks"; case .askAI: "Ask AI"; case .calendar: "Calendar"; case .listen: "Discover" } }
+    var icon: String { switch self { case .today: "sun.max"; case .tasks: "checkmark.circle"; case .askAI: "sparkles"; case .calendar: "calendar"; case .listen: "safari" } }
 }
 
 struct NexdoTabBar: View {
@@ -189,6 +189,7 @@ struct NexdoTabBar: View {
                 Button { onSelect(tab) } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.icon)
+                            .symbolVariant(tab == .listen && activeTab == tab ? .fill : .none)
                             .font(.system(size: 19, weight: activeTab == tab ? .semibold : .regular))
                         Text(tab.title).font(.caption2.weight(activeTab == tab ? .semibold : .regular))
                             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
