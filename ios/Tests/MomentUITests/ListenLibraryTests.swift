@@ -16,7 +16,10 @@ final class ListenLibraryTests: XCTestCase {
     defer { app.terminate() }
     let listen = app.buttons["navigation.listen"]
     XCTAssertTrue(listen.waitForExistence(timeout: 15))
+    XCTAssertEqual(listen.label, "Discover")
     listen.tap()
+    XCTAssertTrue(app.navigationBars["NexDo Discover"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Watch, Hear, and Personalize."].exists)
     let library = app.buttons["Library"].firstMatch
     XCTAssertTrue(library.waitForExistence(timeout: 8))
     library.tap()
