@@ -960,7 +960,7 @@ struct CalendarEventEditor: View {
         .scrollDismissesKeyboard(.interactively)
         .background { TodayBackdrop(subtle: true) }
         .foregroundStyle(Color.nexdoInk)
-        .navigationTitle("New Event").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Create New Event").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { Image(systemName: "xmark") }
@@ -972,8 +972,18 @@ struct CalendarEventEditor: View {
             NavigationStack {
                 ScrollView {
                     if field == .end {
-                        DatePicker("Ends", selection: $schedule.end, in: start..., displayedComponents: [.date, .hourAndMinute])
-                            .datePickerStyle(.graphical).padding()
+                        VStack(spacing: 12) {
+                            DatePicker("Time", selection: $schedule.end, in: start..., displayedComponents: .hourAndMinute)
+                                .datePickerStyle(.compact)
+                                .accessibilityIdentifier("event-end-time")
+                            Divider()
+                            DatePicker("End date", selection: $schedule.end, in: start..., displayedComponents: .date)
+                                .datePickerStyle(.graphical)
+                                .accessibilityIdentifier("event-end-date")
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                        .padding(.bottom, 32)
                     } else if field == .date {
                         DatePicker("Event date", selection: startBinding, displayedComponents: .date)
                             .datePickerStyle(.graphical).padding()
@@ -985,7 +995,7 @@ struct CalendarEventEditor: View {
                 .navigationTitle(field.rawValue).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { picker = nil } } }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents(field == .end ? [.fraction(0.78), .large] : [.medium, .large])
         }
         .environment(\.timeZone, zone)
         .tint(accent).interactiveDismissDisabled(saving)
@@ -998,7 +1008,7 @@ struct CalendarEventEditor: View {
 
     private var dayCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            TextField("Event title", text: $title, axis: .vertical)
+            TextField("Type Event Title here", text: $title, axis: .vertical)
                 .font(.title.bold()).lineLimit(1...4).frame(minHeight: 44)
                 .accessibilityLabel("Event title").accessibilityIdentifier("event-title")
             Button { picker = .date } label: {
