@@ -1,4 +1,5 @@
 'use client';
+import { browserZone, fixedZone, setFixedZone } from '@/lib/browser-zone';
 import { VoiceBalance } from '@/components/voice-balance';
 
 import { useEffect, useState } from 'react';
@@ -15,6 +16,8 @@ export default function SettingsPage() {
   const [pref, setPref] = useState<PreferenceForm | null>(null);
   const [name, setName] = useState(() => readCachedProfile().name ?? '');
   const [nextAction, setNextAction] = useState({ enabled: false, switchingThreshold: 10 });
+  const [automatic, setAutomatic] = useState(true);
+  const [owner, setOwner] = useState('');
   const [timeZone, setTimeZone] = useState(() => readCachedProfile().timeZone ?? '');
   const [saved, setSaved] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -49,7 +52,11 @@ export default function SettingsPage() {
         setPref(data.user?.preference ?? null);
         setName(data.user?.name ?? '');
         if (data.user?.nextAction) setNextAction(data.user.nextAction);
-        setTimeZone(data.user?.timeZone ?? '');
+        const id = data.user?.id ?? '';
+        setOwner(id);
+        const manual = fixedZone(id);
+        setAutomatic(!manual);
+        setTimeZone(manual ?? browserZone() ?? data.user?.timeZone ?? '');
       });
     fetch('/api/calendar/connections').then((r) => r.json()).then((data) => {
       if (!cancelled) { setConnections(data.connections ?? []); setDefaultCalendarId(data.defaultCalendarId ?? null); }
@@ -60,14 +67,19 @@ export default function SettingsPage() {
   }, []);
 
   async function save() {
+    const zone = automatic ? browserZone() : timeZone.trim();
+    if (!owner || !zone) { setSaved('Choose a valid time zone first.'); return; }
     const response = await fetch('/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, timeZone, preference: pref, nextAction }),
+      body: JSON.stringify({ name, timeZone: zone, expectedOwner: owner, preference: pref, nextAction }),
     });
     if (!response.ok) { setSaved('Could not save settings. Please check your values and retry.'); return; }
-    writeCachedProfile({ name, timeZone });
-    window.dispatchEvent(new CustomEvent('harbor:profile-updated', { detail: { name, timeZone } }));
+    try { setFixedZone(owner, automatic ? undefined : zone); }
+    catch { setSaved('Saved to your profile, but this browser cannot remember the time zone preference.'); return; }
+    setTimeZone(zone);
+    writeCachedProfile({ name, timeZone: zone });
+    window.dispatchEvent(new CustomEvent('harbor:profile-updated', { detail: { name, timeZone: zone } }));
     window.dispatchEvent(new Event('harbor:tasks-updated'));
     setSaved('Saved. Relative dates now use this time zone.');
   }
@@ -100,8 +112,14 @@ export default function SettingsPage() {
           <label className="mt-3 block text-sm">Display name
             <input className="harbor-input mt-1" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
           </label>
+          <label className="mt-3 block text-sm">
+            <input type="checkbox" checked={automatic} onChange={e=>{
+              setAutomatic(e.target.checked);
+              if(e.target.checked) setTimeZone(browserZone() ?? '');
+            }}/> Use this browser’s time zone automatically
+          </label>
           <label className="mt-3 block text-sm">Time zone
-            <input className="harbor-input mt-1" value={timeZone} onChange={(e) => setTimeZone(e.target.value)} />
+            <input className="harbor-input mt-1" value={timeZone} readOnly={automatic} onChange={(e) => setTimeZone(e.target.value)} />
           </label>
           <label className="mt-3 block text-sm">Working hours
             <div className="mt-1 flex gap-2">

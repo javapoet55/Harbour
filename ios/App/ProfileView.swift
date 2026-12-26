@@ -344,12 +344,6 @@ struct ProfileSettingsView: View {
     private var settingsWithLifecycle: some View {
         settingsPage
         .task { if loading { await load() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
-            Task {
-                do { try await model.synchronizeDeviceTimeZone() }
-                catch { failure = error.localizedDescription }
-            }
-        }
         .task(id: model.profile?.id) { await refreshAppleCalendarStatus() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refreshAppleCalendarStatus() } }
@@ -691,7 +685,7 @@ struct ProfileSettingsView: View {
         }
         #endif
         await model.loadCalendarConnections()
-        do { try await model.synchronizeDeviceTimeZone(); try await model.reloadProfile(); name = model.profile?.name ?? ""; preferences = model.profile?.preference; next = model.profile?.nextAction ?? next
+        do { try await model.synchronizeDeviceTimeZone(checkServer: true); name = model.profile?.name ?? ""; preferences = model.profile?.preference; next = model.profile?.nextAction ?? next
             if preferences == nil { failure = "Settings are unavailable. Please retry." }
         } catch { failure = error.localizedDescription }
     }
