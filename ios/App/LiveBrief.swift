@@ -43,7 +43,7 @@ struct LiveBriefEntry: View {
                     .background(LinearGradient(colors: [Color(red: 0.1, green: 0.17, blue: 0.34), .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
                 }
                 .buttonStyle(.plain)
-                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config).environmentObject(model) }
+                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config).environment(model) }
             }
         }
         .task(id: model.profile?.id) {
