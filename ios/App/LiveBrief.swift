@@ -127,7 +127,7 @@ private struct BriefConversation: View {
                     VStack(alignment: .leading, spacing: 24) {
                         Image(systemName: "waveform.circle.fill").font(.system(size: 60)).foregroundStyle(.mint)
                         Text("Your day, in conversation").font(.largeTitle.bold())
-                        Text("Ask about tasks, conflicts or free time. \(config.name) can read your schedule and can’t make changes.")
+                        Text("Ask about tasks, conflicts or free time. \(config.name) can prepare task and appointment changes. Review each change and tap to confirm it.")
                         Picker("Brief length", selection: $length) {
                             Text("Quick").tag("quick")
                             Text("Standard").tag("standard")
@@ -144,6 +144,25 @@ private struct BriefConversation: View {
         }
         .padding().background(Color(red: 0.06, green: 0.09, blue: 0.19).ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .sheet(item: Binding(get: { call.review }, set: { _ in })) { item in
+            VStack(alignment: .leading, spacing: 18) {
+                Text(item.title).font(.title2.bold())
+                ScrollView {
+                    Text(item.summary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text("Only the button below approves this change.").font(.footnote).foregroundStyle(.secondary)
+                Button {
+                    call.decide(item, confirm: true, model: model)
+                } label: {
+                    Text(call.saving ? "Please wait…" : item.label).frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).tint(item.destructive ? .red : .blue)
+                Button("Cancel", role: .cancel) {
+                    call.decide(item, confirm: false, model: model)
+                }.frame(maxWidth: .infinity)
+            }
+            .padding(24).controlSize(.large).disabled(call.saving)
+            .interactiveDismissDisabled().presentationDetents([.medium, .large])
+        }
         .onDisappear { call.stop() }
         .onChange(of: phase) { _, value in if value == .background { call.stop("Call ended in the background.") } }
         .onChange(of: model.profile?.id) { _, value in if value != config.owner { call.stop(); dismiss() } }
@@ -196,8 +215,21 @@ private struct BriefPlaybackIndicator: View {
     }
 }
 
+private struct ChangeReview: Decodable, Identifiable, Sendable {
+    let id, title, summary, label: String
+    let destructive: Bool
+}
+
+private struct ChangeReply: Decodable, Sendable {
+    let proposal: ChangeReview?
+    let message: String
+    let saved: Bool?
+}
+
 @MainActor private final class BriefCall: NSObject, ObservableObject, RoomDelegate {
     let meter = BriefMeter()
+    @Published var review: ChangeReview?
+    @Published var saving = false
     @Published var active = false
     @Published var ready = false
     @Published var muted = false
@@ -271,7 +303,7 @@ private struct BriefPlaybackIndicator: View {
                 try await model.synchronizeDeviceTimeZone(checkServer: true)
                 guard model.profile?.id == config.owner, self.room === room else { throw APIError.signedOut }
                 let zone = TimeZone.autoupdatingCurrent.identifier
-                let body: [String: Any] = ["owner": owner, "consent": true, "timeZone": zone, "length": length]
+                let body: [String: Any] = ["owner": owner, "consent": true, "supportsChanges": true, "timeZone": zone, "length": length]
                 let result: BriefSession = try await api.request("/api/live-brief", method: "POST", body: JSONSerialization.data(withJSONObject: body), timeout: 25)
                 try Task.checkCancellation()
                 session = result
@@ -326,6 +358,7 @@ private struct BriefPlaybackIndicator: View {
     }
 
     func stop(_ message: String = "") {
+        review = nil; saving = false
         poll?.cancel(); idle?.cancel()
         poll = nil; idle = nil
         let previous = room
@@ -479,6 +512,37 @@ private struct BriefPlaybackIndicator: View {
         }
     }
 
+    func decide(_ item: ChangeReview, confirm: Bool, model: AppModel) {
+        guard review?.id == item.id, !saving, let room, let api, let zone = session?.facts.timeZone,
+              model.profile?.id == owner else { return }
+        saving = true
+        lastActivity = Date()
+        Task {
+            let body: [String: Any] = ["owner": owner, "consent": true, "timeZone": zone,
+                "supportsChanges": true, "decision": ["id": item.id, "confirm": confirm]]
+            do {
+                let result: ChangeReply = try await api.request("/api/live-brief", method: "POST",
+                    body: JSONSerialization.data(withJSONObject: body), timeout: 35)
+                if result.saved == true, model.profile?.id == owner {
+                    Task { await model.refresh() }
+                }
+                guard self.room === room else { return }
+                review = nil; saving = false; notice = result.message
+                if result.saved == true { facts = nil }
+                nextTurn()
+                caption = ""
+                try? await publish(["type": "response.create", "response": [
+                    "instructions": "Report this NexDo result once. Do not call tools. " + result.message
+                ]], to: room)
+            } catch {
+                guard self.room === room else { return }
+                review = nil; saving = false
+                notice = confirm ? "Couldn’t verify the change. Check your schedule before trying again." : "Cancelled."
+                if confirm { await model.refresh() }
+            }
+        }
+    }
+
     private func answer(_ calls: [[String: Any]], question: BriefTurn, room: Room) async {
         guard let api, let zone = session?.facts.timeZone else { return }
         let shouldSpeak = question.claimReply()
@@ -487,11 +551,32 @@ private struct BriefPlaybackIndicator: View {
                 try Task.checkCancellation()
                 guard self.room === room, let id = item["call_id"] as? String else { return }
                 var output = #"{"error":{"message":"Schedule unavailable. Do not guess."}}"#
-                if item["name"] as? String == "read_schedule", let raw = item["arguments"] as? String,
+                if let name = item["name"] as? String, ["read_schedule", "propose_change"].contains(name), let raw = item["arguments"] as? String,
                    let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
-                    let key = try BriefTurn.key(args)
+                    let key = try BriefTurn.key(["name": name, "arguments": args])
                     if let cached = question[key] {
                         output = cached
+                    } else if name == "propose_change" {
+                        var message = "Finish the current review first. Nothing else was changed."
+                        if review == nil, question === turn {
+                            let body: [String: Any] = ["owner": owner, "consent": true, "timeZone": zone,
+                                "supportsChanges": true, "tool": ["name": name, "arguments": args]]
+                            do {
+                                let result: ChangeReply = try await api.request("/api/live-brief", method: "POST",
+                                    body: JSONSerialization.data(withJSONObject: body), timeout: 15)
+                                guard self.room === room, !Task.isCancelled else { return }
+                                if question === turn {
+                                    review = result.proposal
+                                    message = result.message
+                                    notice = review == nil ? message : ""
+                                }
+                            } catch {
+                                message = "Couldn’t prepare this change. Nothing was saved."
+                            }
+                        }
+                        // The review ID stays on this device. The delegate can only propose.
+                        output = String(decoding: try JSONEncoder().encode(["message": message]), as: UTF8.self)
+                        question[key] = output
                     } else {
                         let body: [String: Any] = ["owner":owner, "consent":true, "timeZone":zone, "tool":["name":"read_schedule","arguments":args]]
                         do {

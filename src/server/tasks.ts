@@ -89,14 +89,15 @@ export async function createTask(input: {
   }
 }
 
-export async function updateTask(userId: string, id: string, data: Prisma.TaskUpdateInput) {
+export async function updateTask(userId: string, id: string, data: Prisma.TaskUpdateInput, expectedVersion?: Date) {
   return prisma.$transaction(async tx => {
     const existing = await tx.task.findFirst({ where: { id, userId, deletedAt: null } });
     if (!existing) throw new Error('NOT_FOUND');
     if (data.project?.connect?.id) await validateProjectAssignment(tx, userId, data.project.connect.id);
-    const updated = await tx.task.update({ where: { id }, data });
+    const updated = await tx.task.update({ where: { id, updatedAt: expectedVersion }, data });
     if (updated.deletedAt || ['COMPLETED', 'CANCELLED'].includes(updated.status)) await cancelTaskReminders(tx, userId, id);
-    else if ((updated.startAt || updated.reminderAt) && (updated.critical !== existing.critical || existing.status === 'COMPLETED')) await reconcileTaskAlerts(tx, updated);
+    else if ((updated.startAt || updated.reminderAt) && (updated.critical !== existing.critical || existing.status === 'COMPLETED' ||
+      (expectedVersion && updated.dueAt?.getTime() !== existing.dueAt?.getTime()))) await reconcileTaskAlerts(tx, updated);
     if (updated.title !== existing.title || updated.notes !== existing.notes) await classifyNewTask(tx, updated);
     return updated;
   });
@@ -203,17 +204,17 @@ export async function finishFocusWork(userId: string, taskId: string, sessionId:
   });
 }
 
-export async function deleteTask(userId: string, id: string, db?: Prisma.TransactionClient) {
+export async function deleteTask(userId: string, id: string, db?: Prisma.TransactionClient, expectedVersion?: Date) {
   const remove = async (tx: Prisma.TransactionClient) => {
     const task = await tx.task.findFirst({ where: { id, userId } });
     if (!task) throw new Error('NOT_FOUND');
     await cancelTaskReminders(tx, userId, id);
-    return tx.task.update({ where: { id }, data: { deletedAt: task.deletedAt ?? new Date(), status: 'CANCELLED' } });
+    return tx.task.update({ where: { id, updatedAt: expectedVersion }, data: { deletedAt: task.deletedAt ?? new Date(), status: 'CANCELLED' } });
   };
   return db ? remove(db) : prisma.$transaction(remove);
 }
 
-export async function scheduleTask(userId: string, id: string, startAt: Date, durationMin?: number, metadata: Prisma.TaskUpdateInput = {}) {
+export async function scheduleTask(userId: string, id: string, startAt: Date, durationMin?: number, metadata: Prisma.TaskUpdateInput = {}, expectedVersion?: Date) {
   const duration = durationMin ?? 30;
   if (!Number.isFinite(+startAt) || !Number.isInteger(duration) || duration < 1 || duration > 1440) throw new Error('INVALID_TASK');
   return prisma.$transaction(async (tx) => {
@@ -225,11 +226,11 @@ export async function scheduleTask(userId: string, id: string, startAt: Date, du
     const shiftedDueAt = startAndDueCoupled ? new Date(startAt) : task.dueAt;
     const shiftedReminderAt = task.reminderAt && task.startAt ? new Date(task.reminderAt.getTime() + startAt.getTime() - task.startAt.getTime()) : task.reminderAt;
     const status = typeof metadata.status === 'string' ? metadata.status : task.status === 'INBOX' ? 'PLANNED' : task.status;
-    const updated = await tx.task.update({ where: { id }, data: {
+    const updated = await tx.task.update({ where: { id, updatedAt: expectedVersion }, data: {
       ...metadata,
       startAt,
       completedAt: status === 'COMPLETED' ? task.completedAt : null,
-      dueAt: shiftedDueAt,
+      dueAt: expectedVersion && metadata.dueAt instanceof Date ? metadata.dueAt : shiftedDueAt,
       reminderAt: shiftedReminderAt,
       durationMin: duration,
       status,
