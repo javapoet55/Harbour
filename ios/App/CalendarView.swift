@@ -208,7 +208,7 @@ struct CalendarView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable {
                     async let analysis: Void = model.refreshScheduleIntelligence()
-                    await model.refresh(); await moments.refresh(); await load()
+                    await model.refresh(waitForTimeZone: true); await moments.refresh(); await load()
                     await analysis
                 }
             }

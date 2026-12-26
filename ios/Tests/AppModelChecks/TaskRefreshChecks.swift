@@ -110,8 +110,30 @@ struct TaskRefreshChecks {
         await first.refresh()
         expect(Date().timeIntervalSince(start) < 0.5, "Task refresh waited for optional services")
         expect(!first.tasksLoading && !first.busy && !first.tasksLoadFailed && first.error == nil, "Refresh did not settle independently")
+        expect(MockProtocol.state.count("/api/tasks") == 1, "Slow timezone check skipped tasks")
         await first.reset()
         print("PASS: task refresh finishes before slow optional services")
+
+        // A profile read or timezone write outage must not suppress fresh task data.
+        for failedPath in ["/api/me", "/api/settings"] {
+            let account = try model()
+            let other = TimeZone.autoupdatingCurrent.identifier == "Asia/Tokyo" ? "America/Los_Angeles" : "Asia/Tokyo"
+            MockProtocol.state.configure { request in
+                switch request.url?.path {
+                case "/api/tasks":
+                    return Reply(body: #"{"tasks":[{"id":"fresh","title":"Fresh","status":"PLANNED","priority":"NORMAL","durationMin":30}]}"#)
+                case "/api/me" where failedPath != "/api/me":
+                    return Reply(body: #"{"user":{"id":"qa","name":"QA","email":"qa@example.test","timeZone":"\#(other)"}}"#)
+                default: return Reply(status: 500)
+                }
+            }
+            await account.refreshToday()
+            expect(MockProtocol.state.count(failedPath) == 1, "Missing timezone failure fixture")
+            expect(account.tasks.first?.id == "fresh" && !account.tasksLoadFailed && !account.tasksLoading, "Timezone failure blocked tasks")
+            expect(account.profile?.id == "qa" && account.error == nil, "Timezone failure interrupted the session")
+            await account.reset()
+            print("PASS: Today loads fresh tasks when \(failedPath) fails")
+        }
 
         // Inline failure retains data, and a subsequent retry clears the error.
         let second = try model()
@@ -256,6 +278,8 @@ struct TaskRefreshChecks {
         }
         MockProtocol.state.configure { request in
             switch request.url?.path {
+            case "/api/me":
+                return Reply(body: #"{"user":{"id":"qa","name":"QA","email":"qa@example.test","timeZone":"\#(TimeZone.autoupdatingCurrent.identifier)"}}"#)
             case "/api/voice/usage":
                 return Reply(body: #"{"month":"2026-12","usedSeconds":15,"limitMinutes":100,"remainingSeconds":5985,"asOf":"2026-12-24"}"#)
             case "/api/voice/task-plan":
