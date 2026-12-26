@@ -2,7 +2,7 @@ import Foundation
 
 /// Scoped to one user utterance or typed submission. Nuance may retry a
 /// delegation with a different call ID, even after the tool has succeeded.
-struct BriefTurn {
+final class BriefTurn {
     private var outputs: [Data: String] = [:]
     private var replied = false
 
@@ -15,7 +15,7 @@ struct BriefTurn {
         set { outputs[key] = newValue }
     }
 
-    mutating func claimReply() -> Bool {
+    func claimReply() -> Bool {
         guard !replied else { return false }
         replied = true
         return true

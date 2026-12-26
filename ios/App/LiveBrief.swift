@@ -220,15 +220,13 @@ private struct BriefPlaybackIndicator: View {
     private var handled = Set<String>()
     private var turn = BriefTurn()
     private var work: Task<Void, Never>?
-    private var generation = 0
     private var receivingSpeech = false
+    private var interruptID = ""
 
+    // Transcript fragments can arrive while a lookup is in flight. Finish the
+    // tool exchange even if a new utterance starts, or Nuance waits for its result.
     private func nextTurn() {
-        generation += 1
-        work?.cancel()
-        work = nil
         turn = BriefTurn()
-        pending.removeAll()
         receivingSpeech = false
     }
 
@@ -343,7 +341,8 @@ private struct BriefPlaybackIndicator: View {
         room = nil; api = nil; session = nil; facts = nil; video = nil
         active = false; ready = false; muted = false; toggling = false; admitted = false
         caption = ""; notice = message; conversation = ""
-        nextTurn(); parts.removeAll(); handled.removeAll()
+        work?.cancel(); work = nil
+        pending.removeAll(); nextTurn(); parts.removeAll(); handled.removeAll()
         if let previous {
             Task {
                 _ = try? await previous.localParticipant.setMicrophone(enabled: false)
@@ -371,9 +370,14 @@ private struct BriefPlaybackIndicator: View {
         try await room.localParticipant.publish(data: data, options: DataPublishOptions(topic: "nuance_live", reliable: true))
     }
 
+    private func stopSpeech(in room: Room) async throws {
+        interruptID = UUID().uuidString
+        try await publish(["type": "session.output_audio.interrupt", "event_id": interruptID], to: room)
+    }
+
     func interrupt() {
         guard let room else { return }
-        Task { try? await publish(["type": "session.output_audio.interrupt"], to: room) }
+        Task { try? await stopSpeech(in: room) }
     }
 
     func ask(_ text: String) {
@@ -382,7 +386,7 @@ private struct BriefPlaybackIndicator: View {
         lastActivity = Date(); caption = ""; notice = ""
         Task {
             do {
-                try await publish(["type": "session.output_audio.interrupt"], to: room)
+                try await stopSpeech(in: room)
                 try await publish(["type": "response.item.create", "item": ["type":"message", "role":"user", "content":text]], to: room)
                 try await publish(["type":"response.create"], to: room)
             } catch { if self.room === room { notice = "Could not send your question." } }
@@ -439,13 +443,22 @@ private struct BriefPlaybackIndicator: View {
                 caption = ""
             }
             lastActivity = Date()
-        case "session.output_transcript.delta":
+        case "session.input_transcript.done":
+            // A correction is still the same question.
+            if !receivingSpeech, !(event["replaces_event_id"] is String) { nextTurn() }
             receivingSpeech = false
+            lastActivity = Date()
+        case "session.output_transcript.delta":
             lastActivity = Date()
             if notice == "I couldn’t check that. Please ask again." { notice = "" }
             caption = String((caption + (event["delta"] as? String ?? "")).suffix(200))
         case "session.closed": stop("Call ended.")
-        case "error", "response.failed": notice = "I couldn’t check that. Please ask again."
+        case "error", "response.failed":
+            // Stopping an already silent avatar can race with the end of speech.
+            let error = event["error"] as? [String: Any]
+            if error?["code"] as? String == "command_refused",
+               error?["client_event_id"] as? String == interruptID { return }
+            notice = "I couldn’t check that. Please ask again."
         case "response.event":
             guard let id = event["delegation_id"] as? String, let inner = event["event"] as? [String: Any] else { return }
             if inner["type"] as? String == "response.output_item.done",
@@ -455,20 +468,20 @@ private struct BriefPlaybackIndicator: View {
             }
             if inner["type"] as? String == "response.completed", let calls = pending.removeValue(forKey: id) {
                 let previous = work
-                let current = generation
+                let question = turn
                 work = Task {
                     await previous?.value
-                    guard !Task.isCancelled, current == generation, self.room === room else { return }
-                    await answer(calls, room: room)
+                    guard !Task.isCancelled, self.room === room else { return }
+                    await answer(calls, question: question, room: room)
                 }
             }
         default: break
         }
     }
 
-    private func answer(_ calls: [[String: Any]], room: Room) async {
+    private func answer(_ calls: [[String: Any]], question: BriefTurn, room: Room) async {
         guard let api, let zone = session?.facts.timeZone else { return }
-        let shouldSpeak = turn.claimReply()
+        let shouldSpeak = question.claimReply()
         do {
             for item in calls {
                 try Task.checkCancellation()
@@ -477,7 +490,7 @@ private struct BriefPlaybackIndicator: View {
                 if item["name"] as? String == "read_schedule", let raw = item["arguments"] as? String,
                    let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
                     let key = try BriefTurn.key(args)
-                    if let cached = turn[key] {
+                    if let cached = question[key] {
                         output = cached
                     } else {
                         let body: [String: Any] = ["owner":owner, "consent":true, "timeZone":zone, "tool":["name":"read_schedule","arguments":args]]
@@ -485,10 +498,9 @@ private struct BriefPlaybackIndicator: View {
                             let result: BriefFacts = try await api.request("/api/live-brief", method:"POST", body: JSONSerialization.data(withJSONObject:body), timeout:15)
                             guard self.room === room else { return }
                             try Task.checkCancellation()
-                            facts = result
-                            notice = ""
+                            if question === turn { facts = result; notice = "" }
                             output = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
-                            turn[key] = output
+                            question[key] = output
                         } catch APIError.signedOut { stop("Please sign in again."); return }
                         catch APIError.server(409, _) { stop("Account or time zone changed. Restart the brief."); return }
                         catch { if !Task.isCancelled { notice = "Schedule unavailable. Please try again." } }
@@ -497,7 +509,7 @@ private struct BriefPlaybackIndicator: View {
                 try Task.checkCancellation()
                 // Acknowledge repeat tool calls silently, including calls with new IDs.
                 var result: [String: Any] = ["type":"function_call_output","call_id":id,"output":output]
-                if !shouldSpeak { result["reply"] = false }
+                if !shouldSpeak || question !== turn { result["reply"] = false }
                 try await publish(["type":"response.item.create","item":result], to:room)
             }
             try Task.checkCancellation()
