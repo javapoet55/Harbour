@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct BugReportView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var coordinator = BugReportCoordinator.shared
     let diagnostics: BugDiagnostics
@@ -227,7 +227,7 @@ struct BugReportView: View {
 }
 
 private struct BugReportHistory: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let status: BugReportStatus
     @State private var reports: [SubmittedBugReport] = []
     @State private var nextCursor: String?
@@ -341,7 +341,7 @@ struct BugReportPreview: View {
 
 #if DEBUG
 struct BugReportCapturePreview: View {
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
     var body: some View {
         VStack(spacing: 30) {
             Text("ORIGINAL TASKS SCREEN").font(.title.bold())

@@ -10,8 +10,9 @@ function list(overrides: Partial<GroceryList> = {}): GroceryList {
 function harness(lists: GroceryList[] = [list()]) {
   const post = jest.fn<Promise<ShoppingResult>, [ShoppingEnvelope]>(async () => ({ list: list() }));
   const snapshot = jest.fn(async () => ({ lists }));
-  const store = createShoppingStore({ lists: snapshot, post, alternatives: jest.fn(), transcriptionSession: jest.fn() });
-  return { store, post, snapshot };
+  const photos = jest.fn(async (_listId: string): Promise<ReadonlyMap<string, string>> => new Map());
+  const store = createShoppingStore({ lists: snapshot, photos, post, alternatives: jest.fn(), transcriptionSession: jest.fn() });
+  return { store, post, snapshot, photos };
 }
 
 describe('shoppingApi', () => {
@@ -33,7 +34,7 @@ describe('shoppingApi', () => {
     await shoppingApi.image({ name: 'Milk', details: '', consent: true }, api);
     await shoppingApi.transcriptionSession(api);
     expect(calls.map((call) => call.url)).toEqual(['https://api.example.com/api/shopping', 'https://api.example.com/api/shopping/image', 'https://api.example.com/api/realtime/transcription-session']);
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ operation: 'save', id: 'l1', revision: 4, input: { title: 'x' } });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ operation: 'save', id: 'l1', revision: 4, input: { title: 'x' }, light: 'logos' });
     expect(JSON.parse(String(calls[1].init.body))).toEqual({ name: 'Milk', details: '', consent: true });
     expect(JSON.parse(String(calls[2].init.body))).toEqual({ consent: true, scope: 'shopping' });
   });
@@ -44,14 +45,15 @@ describe('shoppingApi', () => {
 });
 
 describe('ShoppingStore', () => {
-  it('writes with the list’s id and revision, puts the answer first, then refreshes', async () => {
+  it('writes with the list’s id and revision, and keeps the answer without fetching every list again', async () => {
     const saved = list({ revision: 5, title: 'Saved' });
     const h = harness([list({ id: 'other' }), saved]);
     h.post.mockResolvedValueOnce({ list: saved });
     const result = await h.store.getState().action('save', list(), listInput(list()));
     expect(result).toEqual(saved);
     expect(h.post).toHaveBeenCalledWith({ operation: 'save', id: 'l1', revision: 4, input: listInput(list()) });
-    expect(h.snapshot).toHaveBeenCalledTimes(1);
+    expect(h.snapshot).not.toHaveBeenCalled();
+    expect(h.store.getState().lists).toEqual([saved]);
     expect(h.store.getState().busy).toBe(false);
   });
 
@@ -128,5 +130,70 @@ describe('ShoppingStore', () => {
     expect(h.store.getState().error).toBe('Nexdo could not reach the server.');
     await h.store.getState().refresh();
     expect(h.store.getState().error).toBeNull();
+  });
+});
+
+describe('photos and ticks', () => {
+  const row = (id: string, extra: Partial<GroceryList['items'][number]> = {}) => ({ id, name: id, category: 'Pantry', quantity: '1', size: '', notes: '', checked: false, ...extra });
+
+  it('asks for lists without photos and sends an unchanged photo by name', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const api = createApiClient({
+      baseUrl: 'https://api.example.com',
+      fetch: async (url, init) => {
+        calls.push({ url: String(url), init: init ?? {} });
+        return new Response(JSON.stringify({ lists: [], items: [{ id: 'a', imageData: '/9j/A' }] }), { status: 200 });
+      },
+    });
+    await shoppingApi.lists(api);
+    expect(await shoppingApi.photos('l 1', api)).toEqual(new Map([['a', '/9j/A']]));
+    const items = [row('a', { imageRef: 'a', imageData: '/9j/A' }), row('b', { imageRef: 'b' }), row('c', { imageData: '/9j/NEW' }), row('d', { imageData: null })];
+    await shoppingApi.post({ operation: 'save', id: 'l1', revision: 4, input: listInput(list({ items })) }, api);
+    expect(calls.map((call) => call.url)).toEqual(['https://api.example.com/api/shopping?view=logos', 'https://api.example.com/api/shopping?photos=l%201', 'https://api.example.com/api/shopping']);
+    const sent = JSON.parse(String(calls[2].init.body)).input.items;
+    // A photo that never loaded is named, never sent as "none".
+    expect(sent.map((item: Record<string, unknown>) => [item.imageRef, item.imageData])).toEqual([['a', undefined], ['b', undefined], [undefined, '/9j/NEW'], [undefined, null]]);
+  });
+
+  it('ticks one item without the rest of the list', async () => {
+    const h = harness();
+    const value = list({ items: [row('a', { imageRef: 'a', imageData: '/9j/A' }), row('b')] });
+    h.store.setState({ lists: [value] });
+    h.post.mockResolvedValueOnce({ ok: true, revision: 5 });
+    expect(await h.store.getState().check(value, 'a', true)).toBe(5);
+    expect(h.post).toHaveBeenCalledWith({ operation: 'check', id: 'l1', revision: 4, input: { itemId: 'a', checked: true } });
+    expect(h.snapshot).not.toHaveBeenCalled();
+    expect(h.store.getState().lists[0]).toMatchObject({ revision: 5, items: [{ checked: true, imageData: '/9j/A' }, { checked: false }] });
+  });
+
+  it('leaves the list alone and says why when a tick is refused', async () => {
+    const h = harness();
+    const value = list({ items: [row('a')] });
+    h.store.setState({ lists: [value] });
+    h.post.mockRejectedValueOnce(new ApiError({ status: 409, message: 'This list changed on another device. Refresh before saving.' }));
+    expect(await h.store.getState().check(value, 'a', true)).toBeNull();
+    expect(h.store.getState()).toMatchObject({ lists: [value], busy: false, error: 'This list changed on another device. Refresh before saving.' });
+  });
+
+  it('keeps photos through a save, including for items the server gave new ids', async () => {
+    const h = harness();
+    const sent = listInput(list({ items: [row('a', { imageRef: 'a', imageData: '/9j/A' }), row('new', { imageData: '/9j/N' })] }));
+    h.post.mockResolvedValueOnce({ list: list({ revision: 5, items: [row('a', { imageRef: 'a' }), row('server', { imageRef: 'server' })] }) });
+    const saved = await h.store.getState().action('save', list(), sent);
+    expect(saved?.items.map((item) => item.imageData)).toEqual(['/9j/A', '/9j/N']);
+  });
+
+  it('loads a list’s photos and keeps them over a refresh until the list changes', async () => {
+    const bare = list({ items: [row('a', { imageRef: 'a' })] });
+    const h = harness([bare]);
+    h.photos.mockResolvedValue(new Map([['a', '/9j/A']]));
+    await h.store.getState().refresh();
+    await h.store.getState().loadPhotos('l1');
+    expect(h.store.getState().lists[0].items[0].imageData).toBe('/9j/A');
+    await h.store.getState().refresh();
+    expect(h.store.getState().lists[0].items[0].imageData).toBe('/9j/A');
+    h.snapshot.mockResolvedValueOnce({ lists: [{ ...bare, revision: 9 }] });
+    await h.store.getState().refresh();
+    expect(h.store.getState().lists[0].items[0].imageData).toBeUndefined();
   });
 });

@@ -4,6 +4,15 @@ import { Pressable } from 'react-native';
 import { Text } from '../../../src/components';
 import { stackHeaderOptions, useTheme } from '../../../src/theme';
 
+function CancelButton() {
+  const theme = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => router.back()} hitSlop={8}>
+      <Text style={{ fontSize: 17, lineHeight: 22, color: theme.colors.link }}>Cancel</Text>
+    </Pressable>
+  );
+}
+
 /**
  * The Tasks tab's navigation stack.
  *
@@ -22,17 +31,6 @@ import { stackHeaderOptions, useTheme } from '../../../src/theme';
 export default function TasksTabLayout() {
   const theme = useTheme();
 
-  const closeButton = (label: string) => {
-    function CloseButton() {
-      return (
-        <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => router.back()} hitSlop={8}>
-          <Text style={{ fontSize: 17, lineHeight: 22, color: theme.colors.link }}>{label}</Text>
-        </Pressable>
-      );
-    }
-    return CloseButton;
-  };
-
   return (
     <Stack
       screenOptions={{
@@ -49,9 +47,9 @@ export default function TasksTabLayout() {
           the detail's menu (`editing`, `:276`), so `new` and `edit` are modals. */}
       <Stack.Screen
         name="project/[id]/edit"
-        options={{ presentation: 'modal', title: 'Edit Folder', headerLeft: closeButton('Cancel') }}
+        options={{ presentation: 'modal', title: 'Edit Folder', headerLeft: CancelButton }}
       />
-      <Stack.Screen name="project/new" options={{ presentation: 'modal', title: 'New Folder', headerLeft: closeButton('Cancel') }} />
+      <Stack.Screen name="project/new" options={{ presentation: 'modal', title: 'New Folder', headerLeft: CancelButton }} />
     </Stack>
   );
 }

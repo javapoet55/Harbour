@@ -47,7 +47,7 @@ describe('shoppingApi.alternatives', () => {
 
 describe('ShoppingStore.alternatives', () => {
   function harness(alternatives: jest.Mock) {
-    return createShoppingStore({ lists: jest.fn(), post: jest.fn(), alternatives, transcriptionSession: jest.fn() });
+    return createShoppingStore({ lists: jest.fn(), photos: jest.fn(), post: jest.fn(), alternatives, transcriptionSession: jest.fn() });
   }
 
   it('sends only the four item fields and returns the server answer without touching busy or error', async () => {
@@ -67,7 +67,7 @@ describe('ShoppingStore.alternatives', () => {
   it('reuses an answer for five minutes per item, unless refreshed, and not after a change', async () => {
     let clock = 1_000;
     const alternatives = jest.fn(async () => RESPONSE);
-    const store = createShoppingStore({ lists: jest.fn(), post: jest.fn(), alternatives, transcriptionSession: jest.fn() }, () => clock);
+    const store = createShoppingStore({ lists: jest.fn(), photos: jest.fn(), post: jest.fn(), alternatives, transcriptionSession: jest.fn() }, () => clock);
     await store.getState().alternatives(item());
     clock += 299_000;
     await store.getState().alternatives(item());

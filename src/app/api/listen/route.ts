@@ -10,6 +10,7 @@ import { voiceAllowanceResponse, recordVoiceUsage } from '@/server/voice/usage';
 import { jsonError } from '@/lib/http';
 import { pdfLimit, podcastLimit } from '@/lib/listen';
 import { settings, plan, speak } from '@/server/listen';
+import { storedAudioResponse } from '@/server/stored-audio';
 import { ArticleError, articleUrl, fetchArticle } from '@/server/listen-article';
 
 export const runtime = 'nodejs';
@@ -38,37 +39,20 @@ export const GET = healthRoute('GET /api/listen', async (req: Request) => {
         await prisma.listenEpisode.findMany({ where: { userId }, select, orderBy: { createdAt: 'desc' } }),
         { headers },
       );
-    const episode = await prisma.listenEpisode.findFirst({
-      where: { userId, id },
-      select: { parts: { orderBy: { sequence: 'asc' }, select: { audio: true } } },
-    });
-    if (!episode) return fail('Episode unavailable.', 404);
-    if (!episode.parts.length || episode.parts.some((p) => !p.audio))
-      return fail('Finish generating audio first.', 409);
-    const bytes = Buffer.concat(episode.parts.map((p) => p.audio!));
-    const meta = {
+    if (!await prisma.listenEpisode.findFirst({ where: { userId, id }, select: { id: true } })) return fail('Episode unavailable.', 404);
+    // length() and substr() count bytes for stored audio in both Postgres and the SQLite test database.
+    const parts = await prisma.$queryRaw<Array<{ sequence: number; size: number | bigint | null }>>`
+      SELECT "sequence", length("audio") AS "size" FROM "ListenPart" WHERE "episodeId" = ${id} ORDER BY "sequence"`;
+    if (!parts.length || parts.some((part) => part.size === null)) return fail('Finish generating audio first.', 409);
+    return await storedAudioResponse(req, parts.map(({ sequence, size }) => ({
+      size: Number(size),
+      read: async (offset, length) => (await prisma.$queryRaw<Array<{ bytes: Uint8Array | null }>>`
+        SELECT substr("audio", CAST(${offset + 1} AS INTEGER), CAST(${length} AS INTEGER)) AS "bytes"
+        FROM "ListenPart" WHERE "episodeId" = ${id} AND "sequence" = CAST(${Number(sequence)} AS INTEGER)`)[0]?.bytes ?? null,
+    })), {
       ...headers,
       'Content-Type': 'audio/mpeg',
-      'Accept-Ranges': 'bytes',
       'Content-Disposition': 'inline; filename="NexDo-' + id + '.mp3"',
-    };
-    const range = req.headers.get('range');
-    if (!range) return new Response(bytes, { headers: { ...meta, 'Content-Length': String(bytes.length) } });
-    const match = /^bytes=(\d+)-(\d*)$/.exec(range);
-    const start = Number(match?.[1]),
-      end = Math.min(Number(match?.[2] || bytes.length - 1), bytes.length - 1);
-    if (!match || start > end)
-      return new Response(null, {
-        status: 416,
-        headers: { ...headers, 'Content-Range': 'bytes */' + bytes.length },
-      });
-    return new Response(bytes.subarray(start, end + 1), {
-      status: 206,
-      headers: {
-        ...meta,
-        'Content-Length': String(end - start + 1),
-        'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
-      },
     });
   } catch (e) {
     return jsonError(e);

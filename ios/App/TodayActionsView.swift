@@ -8,7 +8,7 @@ struct TodayActionSelection: Identifiable {
 }
 
 struct TodayFollowUpsView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
     @State var selectedActionID: String
     @State private var selection: TodayActionSelection?
@@ -106,7 +106,7 @@ private struct ActionGlass: ViewModifier {
 }
 
 struct ActionNeededCard: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var envelope: TaskAgentEnvelope?
     @State private var loaded = false
     @State private var failed = false
@@ -301,7 +301,7 @@ struct NextActionRow: View {
 }
 
 struct ActionQueueSheet: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTask: NexdoTask?

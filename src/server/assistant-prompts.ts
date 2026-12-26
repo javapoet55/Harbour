@@ -1,7 +1,14 @@
+import { createHash } from 'node:crypto';
 import { prisma } from './db';
 import { observedFetch } from './health/telemetry';
 import { normalizeAssistantPrompts } from '@/lib/assistant-prompts';
 import { log } from '@/lib/logger';
+
+// Suggestions for the same tasks, page and conversation are reused instead of paid for again. They mention the
+// time of day, so they are not kept for long; a failed attempt is kept only briefly.
+const FRESH_MS = 30 * 60_000, FAILED_MS = 60_000, MAX_ENTRIES = 500;
+const recent = new Map<string, { until: number; prompts: Promise<string[]> }>();
+export function clearAssistantPrompts() { recent.clear(); }
 
 export async function generateAssistantPrompts(userId: string, timeZone: string, conversation: { question?: string; answer?: string; page?: string }) {
   const tasks = await prisma.task.findMany({
@@ -11,6 +18,22 @@ export async function generateAssistantPrompts(userId: string, timeZone: string,
   });
   const fallback = normalizeAssistantPrompts(tasks.length ? ['Which of my tasks should I prioritize today?', 'Which tasks have upcoming deadlines?', 'Help me plan time for my unfinished tasks.'] : undefined);
   if (!process.env.OPENAI_API_KEY) return fallback;
+  const now = Date.now();
+  const key = createHash('sha256').update(JSON.stringify([userId, timeZone, tasks, conversation.page, conversation.question, conversation.answer])).digest('hex');
+  const known = recent.get(key);
+  if (known && known.until > now) return known.prompts;
+  for (const [id, entry] of recent) if (entry.until <= now || recent.size >= MAX_ENTRIES) recent.delete(id);
+  const entry = { until: now + FRESH_MS, prompts: requestPrompts(timeZone, tasks, conversation).then((prompts) => {
+    if (prompts) return normalizeAssistantPrompts(prompts, fallback);
+    entry.until = Date.now() + FAILED_MS;
+    return fallback;
+  }) };
+  recent.set(key, entry);
+  return entry.prompts;
+}
+
+/** One model call. Null when it failed or answered with something unusable. */
+async function requestPrompts(timeZone: string, tasks: unknown[], conversation: { question?: string; answer?: string; page?: string }): Promise<unknown[] | null> {
   try {
     const response = await observedFetch('https://api.openai.com/v1/responses', {
       method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
@@ -29,9 +52,10 @@ export async function generateAssistantPrompts(userId: string, timeZone: string,
     if (!response.ok) throw new Error('Prompt generation unavailable');
     const result = await response.json();
     const text = result.output_text || result.output?.flatMap((item: { content?: Array<{ type?: string; text?: string }> }) => item.content || []).find((item: { type?: string }) => item.type === 'output_text')?.text;
-    return normalizeAssistantPrompts(JSON.parse(text || '{}').prompts, fallback);
+    const prompts = JSON.parse(text || '{}').prompts;
+    return Array.isArray(prompts) ? prompts : null;
   } catch {
     log('warn', 'assistant_prompt_suggestions_unavailable');
-    return fallback;
+    return null;
   }
 }

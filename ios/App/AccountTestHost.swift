@@ -3,18 +3,18 @@ import SwiftUI
 
 // Run the account flow with an isolated session. Never load credentials or send a real report.
 struct AccountTestHost: View {
-    @StateObject private var model: AppModel
+    @State private var model: AppModel
     @State private var showing = true
     init() {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [AccountFixture.self]
         let model = AppModel(api: try! APIClient(baseURL: URL(string: "https://settings.invalid")!, configuration: config))
         model.profile = try! JSONDecoder().decode(Profile.self, from: AccountFixture.profile)
-        _model = StateObject(wrappedValue: model)
+        _model = State(initialValue: model)
     }
     var body: some View {
         Text("Closed").sheet(isPresented: $showing) {
-            AccountView().environmentObject(model)
+            AccountView().environment(model)
                 .onAppear { BugReportCoordinator.shared.configure(model: model, active: true) }
         }
     }

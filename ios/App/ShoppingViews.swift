@@ -1,11 +1,11 @@
 import SwiftUI
 
 struct ShoppingTodayCard:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     var body:some View {ShoppingTodayContent(api:model.momentAPI).id(model.profile?.id)}
 }
 private struct ShoppingTodayContent:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     @StateObject private var store:ShoppingStore
     init(api:APIClient){_store=StateObject(wrappedValue:ShoppingStore(api:api))}
@@ -36,7 +36,7 @@ private func shoppingSummary(_ list:GroceryList)->some View {
     };Spacer();Image(systemName:"chevron.right").foregroundStyle(.secondary)}
 }
 struct RecurringHub:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject var store:ShoppingStore
     @State private var createTask=false
     var body:some View {
@@ -51,7 +51,7 @@ struct RecurringHub:View {
     }
 }
 private struct NewRecurringTask:View {
-    @EnvironmentObject private var model:AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var title=""
     @State private var date=Date().addingTimeInterval(3600)
@@ -76,7 +76,7 @@ private struct NewRecurringTask:View {
     }
 }
 struct ShoppingHome: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject var store: ShoppingStore
     @State private var create = false
     @State private var created: GroceryList?
@@ -368,6 +368,11 @@ struct ShoppingDetail:View {
                     do{try await Task.sleep(for:.seconds(60))}catch{return}
                 } while !Task.isCancelled
             }
+            .task(id:"photos-\(list.id)-\(list.revision)-\(list.needsPhotos)"){
+                guard list.needsPhotos else{return}
+                let id=list.id,photos=await store.loadPhotos(id)
+                if list.id == id{list=list.withPhotos(photos)}
+            }
             .task(id: "store-hours-\(list.storePlaceId ?? "")-\(offersScenePhase)") {
                 openStorePlaceID = nil
                 guard offersScenePhase == .active, let placeID = list.storePlaceId, !placeID.isEmpty else { return }
@@ -464,9 +469,15 @@ struct ShoppingDetail:View {
         save(next)
     }
     private func toggle(_ row:GroceryItem) {
-        var next=list
-        if let index=next.items.firstIndex(where:{$0.id==row.id}){next.items[index].checked.toggle()}
-        save(next)
+        let original=list
+        guard original.completedAt == nil,let index=original.items.firstIndex(where:{$0.id==row.id}) else{return}
+        // Shown at once, then saved on its own: the rest of the list is neither sent nor fetched.
+        list.items[index].checked.toggle()
+        let checked=list.items[index].checked
+        Task{
+            if let revision=await store.check(original,itemID:row.id,checked:checked){list.revision=revision;error=nil}
+            else {list=original;error=store.error}
+        }
     }
     private func delete(_ row:GroceryItem){var next=list;next.items.removeAll{$0.id==row.id};if selectedCategory != "All" && !next.items.contains(where:{$0.category==selectedCategory}){selectedCategory="All"};save(next)}
     private func persistAlternative(_ next: GroceryList) async -> Bool {

@@ -14,6 +14,7 @@ import { createTask } from './tasks';
 import { buildDailyPlan } from './planner';
 import { loadScheduleContext } from './schedule-intelligence';
 import { scheduleContextVersion } from './replanner';
+import { POST as EXPLAIN } from '@/app/api/assistant/explanation/route';
 import { buildPersonalizedInsights } from './predictions';
 
 const jar = vi.hoisted(() => new Map<string, { value: string; secure?: boolean }>());
@@ -72,6 +73,10 @@ describe('full authenticated API → real SQLite → engines → real provider a
     expect(result.status).toBe(200);
     expect(result.body.executive?.priorities[0].taskId).toBe(important.id);
     expect(JSON.stringify(result.body)).not.toMatch(/6 PM|cancelled|OTHER-USER-PRIVATE|PRIVATE-NOTE/);
+    expect(calls.filter((call) => call.url.includes('/responses'))).toHaveLength(0);
+    // The explanation is asked for afterwards; a model answer that is not one of the given facts is dropped.
+    const explained = await EXPLAIN(new Request('https://example.test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contextActionId: result.body.contextActionId }) }));
+    expect(await explained.json()).toEqual({ explanation: null });
     expect(calls.filter((call) => call.url.includes('/responses'))).toHaveLength(1);
     expect(JSON.stringify(calls)).not.toMatch(/PRIVATE-NOTE|passwordHash|not-sent-to-provider/);
     await ask('I have 45 minutes free. What should I do?'); // another screen's recommendation

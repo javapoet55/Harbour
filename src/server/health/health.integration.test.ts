@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '@/server/db';
 import { getHealth,incidentAction,updateRule,evaluateAlerts } from './service';
 import { healthContext,recordEvent,observedFetch } from './telemetry';
-// recordEvent stops waiting after 200 ms and lets the write finish in the background, so wait for the row itself.
+// recordEvent saves in the background and may still be retrying, so wait for the row itself.
 const written=(where:{traceId?:string;model?:string})=>vi.waitFor(()=>prisma.healthEvent.findFirstOrThrow({where}),{timeout:10_000,interval:20});
 it('persists sanitized correlated measurements and retrieves missing states honestly',async()=>{
  vi.stubEnv('NEXDO_HEALTH_ENABLED','true');const traceId=randomUUID().replaceAll('-','');

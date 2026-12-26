@@ -5,7 +5,7 @@ struct DailyBriefView: View {
     let intent: NexdoAIIntent
     let name: String
     let sections: [AssistantTurn.Section]
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     private var visibleSections: [AssistantTurn.Section] {
         sections.compactMap { section in
             guard !section.title.lowercased().contains("calendar freshness") else { return nil }

@@ -3,9 +3,10 @@ import { allowedModelRequest } from '../ai-preflight';
 import { blockedResponse } from '@/lib/prompt-policy';
 import { recordApiReceipt, apiCostOperation } from '@/server/ai-api-costs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { inc } from '@/lib/metrics';
 import { prisma } from '@/server/db';
+import { finishInBackground, retryWrite } from '@/server/background-write';
 
 export const healthContext = new AsyncLocalStorage<{ traceId: string; feature: string; userId?: string; listen?: ListenCharge; capped?:boolean }>();
 export const newTrace = () => randomBytes(16).toString('hex');
@@ -16,19 +17,21 @@ export function safeError(error: unknown) {
 }
 export type Measurement = { kind: 'api' | 'provider' | 'scheduler' | 'job'; service: string; operation: string; status: number; durationMs: number; model?: string; errorCode?: string; inputTokens?: number; outputTokens?: number; costUsd?: number };
 let pending = 0;
-export async function recordEvent(event: Measurement) {
+/** Saves one measurement after the response. A slow or unavailable database never holds a request back. */
+export async function recordEvent(event: Measurement | Promise<Measurement>) {
   if (process.env.NEXDO_HEALTH_ENABLED !== 'true') return;
   if (pending >= 50) { inc('health.dropped_events'); return; }
   pending++;
   inc('health.events');
   const context = healthContext.getStore();
-  const write = prisma.healthEvent.create({ data: { ...event, traceId: context?.traceId ?? newTrace(), feature: context?.feature ?? 'background' } })
-    .catch(() => { inc('health.write_failures'); })
-    .finally(() => { pending--; });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([write, new Promise<void>(resolve=>{timer=setTimeout(resolve,200);})]);
-  if(timer)clearTimeout(timer);
-
+  const id = randomUUID(), createdAt = new Date();
+  await finishInBackground((async () => {
+    try {
+      const data = { ...await event, id, createdAt, traceId: context?.traceId ?? newTrace(), feature: context?.feature ?? 'background' };
+      await retryWrite(() => prisma.healthEvent.create({ data }));
+    } catch { inc('health.write_failures'); }
+    finally { pending--; }
+  })());
 }
 export function featureFor(route: string) {
   if (route.includes('/execute-email')) return 'Email Execute';
@@ -62,8 +65,8 @@ export function healthRoute<A extends unknown[]>(operation: string, handler: (..
         if(context?.capped && !response.ok) response=Response.json({error:'Listen AI budget reached. Saved recordings remain available.'},{status:429});
         if(listen && context?.userId && response.ok && response.headers.get('content-type')?.startsWith('audio/')){
           const userId=context.userId, day=new Date().toISOString().slice(0,10);
-          await prisma.listenPlay.upsert({where:{day_userId:{day,userId}},create:{day,userId},update:{}})
-            .catch(()=>inc('listen.play_write_failed'));
+          await finishInBackground(retryWrite(()=>prisma.listenPlay.upsert({where:{day_userId:{day,userId}},create:{day,userId},update:{}}))
+            .catch(()=>inc('listen.play_write_failed')));
         }
         status = response.status;
         // Responses returned by fetch/redirect may have immutable headers.
@@ -101,8 +104,14 @@ export async function observedFetch(input: Parameters<typeof fetch>[0], init?: R
   let response: Response | undefined;
   try { response = await observedHealthFetch(input, init); return response; }
   finally {
-    const usd=await recordApiReceipt(url.pathname, init, response, context?.feature ?? 'Background', context?.userId,
+    // Reads its own copy of the response, taken before this returns.
+    const receipt=recordApiReceipt(url.pathname, init, response, context?.feature ?? 'Background', context?.userId,
       context?.feature === 'Listen' && context.userId ? listenRequestId : undefined);
+    // Only a budgeted request waits: it must settle its cost before the next one is allowed.
+    // Streamed speech reports its usage at the very end, so nothing here may wait for it.
+    const streaming=response?.headers.get('content-type')?.includes('text/event-stream');
+    if(!ticket){ const saved=finishInBackground(receipt); if(!streaming) await saved; }
+    const usd=ticket ? await receipt : undefined;
     if(ticket){
       try {
         if(usd!==undefined) await settle(ticket,usd);
@@ -129,12 +138,15 @@ async function observedHealthFetch(input: Parameters<typeof fetch>[0], init?: Re
   if(service==='OpenAI' && init?.body instanceof FormData) {const value=init.body.get('model');if(typeof value==='string'&&/^[a-z0-9][a-z0-9._-]{0,79}$/.test(value))model=value;}
   const start = performance.now();
   let status = 0; let errorCode: string | undefined;
-  let usage: {inputTokens?:number;outputTokens?:number;costUsd?:number} = {};
+  let usage: ReturnType<typeof readUsage> | undefined;
   try { const response = await fetch(input, init); status = response.status;
-    if(service === 'OpenAI' && response.ok && response.headers.get('content-type')?.includes('application/json') && !url.pathname.includes('images')) usage = await readUsage(response, model);
+    if(service === 'OpenAI' && response.ok && response.headers.get('content-type')?.includes('application/json') && !url.pathname.includes('images')) usage = readUsage(response, model);
     return response; }
   catch (error) { errorCode = safeError(error); throw error; }
-  finally { await recordEvent({ kind: 'provider', service, operation: service === 'OpenAI' && url.pathname.includes('images') ? 'Image generation' : 'request', model, status, durationMs: performance.now() - start, errorCode, ...usage }); }
+  finally {
+    const measured = { kind: 'provider' as const, service, operation: service === 'OpenAI' && url.pathname.includes('images') ? 'Image generation' : 'request', model, status, durationMs: performance.now() - start, errorCode };
+    await recordEvent(usage ? usage.then((counts) => ({ ...measured, ...counts })) : measured);
+  }
 }
 export async function measuredJob<T>(service: string, run: () => Promise<T>): Promise<T> {
   return healthContext.run({ traceId: newTrace(), feature: 'background' }, async () => {
@@ -145,7 +157,7 @@ export async function measuredJob<T>(service: string, run: () => Promise<T>): Pr
 }
 
 // Read a bounded clone only to extract numeric usage. No body is persisted or logged.
-async function readUsage(response:Response, model:string|undefined) {
+async function readUsage(response:Response, model:string|undefined):Promise<{inputTokens?:number;outputTokens?:number;costUsd?:number}> {
  const reader=response.clone().body?.getReader(); if(!reader)return {};
  const timer=setTimeout(()=>{void reader.cancel().catch(()=>{});},1000);
  try {

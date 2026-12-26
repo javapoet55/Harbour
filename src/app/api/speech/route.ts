@@ -1,7 +1,7 @@
 import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { refundAiQuota, takeAiQuota } from '@/server/ai-quota';
-import { speechAudio } from '@/server/voice/speech-stream';
+import { speechStream } from '@/server/voice/speech-stream';
 import { observedFetch } from '@/server/health/telemetry';
 import { healthRoute } from '@/server/health/telemetry';
 import { nexdoPersonality } from "@/server/assistant-personality";
@@ -36,8 +36,12 @@ async function healthHandlerPOST(req: Request) {
       }),
       signal: AbortSignal.any([req.signal, AbortSignal.timeout(45000)]),
     });
-    if (!response.ok) { await refundAiQuota(user, 'spoken_replies'); return Response.json({ error: 'OpenAI voice is temporarily unavailable. You can still read the answer.' }, { status: 502 }); }
-    return new Response(await speechAudio(response) as BodyInit, {
+    const audio = response.ok ? await speechStream(response).catch((error) => {
+      if (req.signal.aborted) throw error; // The listener left; the provider did nothing wrong.
+      return null;
+    }) : null;
+    if (!audio) { await refundAiQuota(user, 'spoken_replies'); return Response.json({ error: 'OpenAI voice is temporarily unavailable. You can still read the answer.' }, { status: 502 }); }
+    return new Response(audio, {
       headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, no-store' },
     });
   } catch (err) {

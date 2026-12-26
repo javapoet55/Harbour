@@ -39,6 +39,7 @@ import {
   useSaveClarifiedStep,
   useStartTask,
   useTask,
+  useTaskHistoryLoading,
   useUpdateTask,
   type ScheduleConflict,
 } from '../../src/query/useTasks';
@@ -149,6 +150,7 @@ export default function TaskDetail() {
   const profile = useSession((state) => state.profile);
   const queryClient = useQueryClient();
   const task = useTask(id);
+  const historyLoading = useTaskHistoryLoading();
   const tripURL = useShoppingTripLink(id);
   const contactAction = useCoordinator((state) => state.actions.find((item) => item.taskId === id));
 
@@ -194,7 +196,8 @@ export default function TaskDetail() {
   if (!task || !original) {
     return (
       <View style={[styles.fill, styles.centre, { backgroundColor: theme.colors.background }]}>
-        <Text style={[theme.typography.body, { color: theme.colors.secondary }]}>This task is no longer in your list.</Text>
+        {/* A finished task may still be on its way. */}
+        <Text style={[theme.typography.body, { color: theme.colors.secondary }]}>{historyLoading ? 'Loading tasks…' : 'This task is no longer in your list.'}</Text>
       </View>
     );
   }

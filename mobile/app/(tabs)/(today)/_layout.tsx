@@ -6,6 +6,15 @@ import { Text } from '../../../src/components';
 import { pushedHeaderOptions } from '../../../src/components/PushedHeader';
 import { stackHeaderOptions, useTheme } from '../../../src/theme';
 
+function DoneButton() {
+  const theme = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8}>
+      <Text style={{ fontSize: 17, lineHeight: 22, color: theme.colors.link }}>Done</Text>
+    </Pressable>
+  );
+}
+
 /**
  * The Today tab's navigation stack.
  *
@@ -29,17 +38,6 @@ import { stackHeaderOptions, useTheme } from '../../../src/theme';
 export default function TodayLayout() {
   const theme = useTheme();
 
-  const doneButton = () => {
-    function DoneButton() {
-      return (
-        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8}>
-          <Text style={{ fontSize: 17, lineHeight: 22, color: theme.colors.link }}>Done</Text>
-        </Pressable>
-      );
-    }
-    return DoneButton;
-  };
-
   // Every PUSH in this stack gets the iOS 26 bar: transparent over the page's backdrop, with the round
   // glass back button (UI-parity pass 2, `src/components/PushedHeader.tsx`). Sheets keep the opaque bar.
   const insets = useSafeAreaInsets();
@@ -56,7 +54,7 @@ export default function TodayLayout() {
       <Stack.Screen name="today/index" options={{ headerShown: false }} />
       <Stack.Screen
         name="today/do-now"
-        options={{ presentation: 'modal', title: 'What should I do now?', headerRight: doneButton() }}
+        options={{ presentation: 'modal', title: 'What should I do now?', headerRight: DoneButton }}
       />
       {/* The remaining `navigationDestination`s (RootView.swift:1193-1200) all PUSH. */}
       <Stack.Screen name="today/schedule-check" options={{ ...pushed, title: 'Schedule check' }} />

@@ -7,8 +7,10 @@ final class ShoppingPreviewProtocol:URLProtocol,@unchecked Sendable {
     nonisolated(unsafe) private static var lists:[[String:Any]]=[]
     override class func canInit(with request:URLRequest)->Bool{request.url?.host=="shopping-preview.invalid"}
     override class func canonicalRequest(for request:URLRequest)->URLRequest{request}
-    static func reset(){
+    /// SwiftUI makes the preview more than once. Its items must keep their IDs, as a server's do.
+    static func seed(){
         lock.lock();defer{lock.unlock()}
+        guard lists.isEmpty else{return}
         var items:[GroceryItem]=[
             .init(name:"Bananas",category:"Produce",quantity:"6"),
             .init(name:"Tomatoes",category:"Produce",quantity:"4",notes:"Organic"),
@@ -27,9 +29,33 @@ final class ShoppingPreviewProtocol:URLProtocol,@unchecked Sendable {
         let encoded=(try! JSONSerialization.jsonObject(with:JSONEncoder().encode(items))) as! [[String:Any]]
         lists=[["id":"preview-list","title":"Weekly Shopping List","date":MomentDates.day(Date().addingTimeInterval(2*86400),zone:"America/Los_Angeles"),"timeZone":"America/Los_Angeles","weekly":true,"revision":0,"items":encoded]]
     }
+    /// As the server answers phones: photos are named, and `?photos=` returns them.
+    private static func light(_ list:[String:Any])->[String:Any] {
+        var list=list
+        list["items"]=(list["items"] as? [[String:Any]] ?? []).map{item in
+            var item=item
+            if item["imageData"] is String{item["imageData"]=nil;item["imageRef"]=item["id"]}
+            return item
+        }
+        return list
+    }
+    /// A saved item that names its photo keeps the one already here.
+    private static func withPhotos(_ items:Any?,from list:[String:Any])->[[String:Any]] {
+        let old=list["items"] as? [[String:Any]] ?? []
+        return (items as? [[String:Any]] ?? []).map{item in
+            guard let ref=item["imageRef"] as? String else{return item}
+            var item=item
+            item["imageRef"]=nil;item["imageData"]=old.first{$0["id"] as? String==ref}?["imageData"]
+            return item
+        }
+    }
     override func startLoading(){
         Self.lock.lock();defer{Self.lock.unlock()}
-        var response:[String:Any]=["lists":Self.lists]
+        var response:[String:Any]=["lists":Self.lists.map(Self.light)]
+        if let id=URLComponents(url:request.url!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="photos"})?.value {
+            let items=Self.lists.first{$0["id"] as? String==id}?["items"] as? [[String:Any]] ?? []
+            response=["items":items.compactMap{item in (item["imageData"] as? String).map{["id":item["id"] ?? "","imageData":$0]}}]
+        }
         var status = 200
         if request.url?.path == "/api/shopping/offers", request.httpMethod != "POST" {
             let item=(Self.lists.first?["items"] as? [[String:Any]])?.first ?? [:]
@@ -49,7 +75,7 @@ final class ShoppingPreviewProtocol:URLProtocol,@unchecked Sendable {
             let input=json["input"] as? [String:Any] ?? [:]
             let operation=json["operation"] as? String ?? ""
             if operation=="create"{
-                var list=input;list["id"]=UUID().uuidString;list["revision"]=0;Self.lists.insert(list,at:0);response=["list":list]
+                var list=input;list["id"]=UUID().uuidString;list["revision"]=0;Self.lists.insert(list,at:0);response=["list":Self.light(list)]
             }else if operation=="alternatives", ProcessInfo.processInfo.arguments.contains("-shopping-alternatives-failure") {
                 status = 503; response = ["error":"Product data is temporarily unavailable. Please try again."]
             }else if operation=="alternatives" {
@@ -75,10 +101,20 @@ final class ShoppingPreviewProtocol:URLProtocol,@unchecked Sendable {
                 response=["items":[try! JSONSerialization.jsonObject(with:JSONEncoder().encode(item))]]
             }else if let index=Self.lists.firstIndex(where:{$0["id"] as? String==json["id"] as? String}){
                 var list=Self.lists[index]
-                if operation=="save"{for (key,value) in input{list[key]=value};list["revision"]=(list["revision"] as? Int ?? 0)+1}
+                if operation=="save"{let items=Self.withPhotos(input["items"],from:list);for (key,value) in input{list[key]=value};list["items"]=items;list["revision"]=(list["revision"] as? Int ?? 0)+1}
                 if operation=="share"{list["shareToken"]=String(repeating:"a",count:64)}
                 if operation=="revoke"{list["shareToken"]=nil}
-                Self.lists[index]=list;response=["list":list]
+                if operation=="check"{
+                    if !(list["items"] as? [[String:Any]] ?? []).contains(where:{$0["id"] as? String==input["itemId"] as? String}){status=404}
+                    list["revision"]=(list["revision"] as? Int ?? 0)+1
+                    list["items"]=(list["items"] as? [[String:Any]] ?? []).map{item in
+                        var item=item
+                        if item["id"] as? String==input["itemId"] as? String{item["checked"]=input["checked"]}
+                        return item
+                    }
+                }
+                Self.lists[index]=list
+                response=operation=="check" ? ["ok":true,"revision":list["revision"] ?? 0]:["list":Self.light(list)]
                 if operation=="delete"{Self.lists.remove(at:index);response=[:]}
             }
         }
@@ -108,7 +144,7 @@ final class ShoppingPreviewProtocol:URLProtocol,@unchecked Sendable {
 struct ShoppingDesignPreview:View {
     @StateObject private var store:ShoppingStore
     init(){
-        ShoppingPreviewProtocol.reset()
+        ShoppingPreviewProtocol.seed()
         let config=URLSessionConfiguration.ephemeral;config.protocolClasses=[ShoppingPreviewProtocol.self]
         _store=StateObject(wrappedValue:ShoppingStore(api:try! APIClient(baseURL:URL(string:"https://shopping-preview.invalid")!,configuration:config)))
     }

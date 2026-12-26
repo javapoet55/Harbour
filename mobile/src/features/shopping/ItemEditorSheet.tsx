@@ -72,7 +72,7 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
     setNotice(null);
     try {
       const data = await encodeItemImage(uri, manipulatorEncoder);
-      update({ imageData: data });
+      update({ imageData: data, imageRef: undefined });
       setError(null);
       return data;
     } catch (caught) {
@@ -291,7 +291,7 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
                         destructive
                         title="Remove Image"
                         onPress={() => {
-                          update({ imageData: null });
+                          update({ imageData: null, imageRef: undefined });
                           setNotice(null);
                         }}
                         testID="item-remove-image"

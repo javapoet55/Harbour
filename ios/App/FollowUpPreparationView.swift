@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One saved preparation is reused from the task, Today, and its notification.
 struct FollowUpPreparationView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let task: NexdoTask
     let action: TaskAction

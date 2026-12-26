@@ -43,7 +43,7 @@ final class CalendarOAuthCoordinator: NSObject, ObservableObject, ASWebAuthentic
 }
 
 struct ProfileAvatar: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let name: String
     var size: CGFloat = 76
     private var photo: UIImage? {
@@ -65,7 +65,7 @@ struct ProfileAvatar: View {
 }
 
 struct AccountView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var confirmsSignOut = false
@@ -189,7 +189,7 @@ struct AccountView: View {
 }
 
 private struct ChangePasswordView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var current = ""
     @State private var new = ""
     @State private var confirmation = ""
@@ -264,7 +264,7 @@ struct ProfileSettingsView: View {
     var openCalendarSettings = false
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
     @AppStorage(AppVoice.volumeStorageKey) private var appVoiceVolume = AppVoice.defaultVolume
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var appleCalendarAccess = false

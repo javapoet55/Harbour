@@ -13,6 +13,7 @@ import {
   type ShoppingSnapshot,
   type TranscriptionSession,
 } from '../../api/shopping';
+import { photosOf, placed, toggled, withPhotos, withSentPhotos } from './model';
 
 /**
  * `ShoppingStore` (ios/App/ShoppingStore.swift:9-38).
@@ -25,6 +26,7 @@ import {
 
 export type ShoppingDeps = {
   lists: () => Promise<ShoppingSnapshot>;
+  photos: (listId: string) => Promise<ReadonlyMap<string, string>>;
   post: (envelope: ShoppingEnvelope) => Promise<ShoppingResult>;
   alternatives: (input: ShoppingAlternativeInput) => Promise<ShoppingAlternativesResponse>;
   transcriptionSession: () => Promise<TranscriptionSession>;
@@ -36,7 +38,14 @@ export type ShoppingState = {
   error: string | null;
   refresh: () => Promise<void>;
   /** Returns the list the server answered with, or `null` on failure, on delete, or while busy. */
-  action: (operation: Exclude<ShoppingOperation, 'parse' | 'alternatives'>, list: GroceryList | null, input: unknown, idempotencyKey?: string) => Promise<GroceryList | null>;
+  action: (operation: Exclude<ShoppingOperation, 'parse' | 'alternatives' | 'check'>, list: GroceryList | null, input: unknown, idempotencyKey?: string) => Promise<GroceryList | null>;
+  /**
+   * Ticks or unticks one item without sending or fetching the rest of the list. Answers with the list's new
+   * revision, or `null` on failure or while busy. Refused like a save when the list changed elsewhere.
+   */
+  check: (list: GroceryList, itemId: string, checked: boolean) => Promise<number | null>;
+  /** The open list's photos, by item id; `null` when they could not be loaded (the drawn artwork stays). */
+  loadPhotos: (listId: string) => Promise<ReadonlyMap<string, string> | null>;
   parse: (text: string) => Promise<GroceryItem[]>;
   /**
    * `alternatives(for:refresh:)` (ShoppingStore.swift:39-53). Never touches `busy` or `error`. An answer
@@ -68,7 +77,14 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
     async refresh() {
       try {
         const snapshot = await deps.lists();
-        set({ lists: snapshot.lists, error: null });
+        // Photos already loaded still belong to a list whose revision has not moved.
+        set((state) => ({
+          lists: snapshot.lists.map((list) => {
+            const before = state.lists.find((value) => value.id === list.id);
+            return before?.revision === list.revision ? withPhotos(list, photosOf(before)) : list;
+          }),
+          error: null,
+        }));
       } catch (error) {
         set({ error: describe(error) });
       }
@@ -80,16 +96,45 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
       try {
         const envelope: ShoppingEnvelope = { operation, input, ...(list ? { id: list.id, revision: list.revision } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) };
         const result = await deps.post(envelope);
-        const value = result.list ?? null;
-        if (value) set((state) => ({ lists: [value, ...state.lists.filter((item) => item.id !== value.id)] }));
+        const sent = (input as Partial<GroceryList> | null | undefined)?.items ?? list?.items;
+        const value = result.list ? withSentPhotos(result.list, sent) : null;
+        if (value) set((state) => ({ lists: placed(state.lists, value) }));
         if (operation === 'delete' && list) set((state) => ({ lists: state.lists.filter((item) => item.id !== list.id) }));
-        await get().refresh();
+        // The answer says everything about a write, except that completing also finishes the old list.
+        if (operation === 'complete') await get().refresh();
         return value;
       } catch (error) {
         set({ error: describe(error) });
         return null;
       } finally {
         set({ busy: false });
+      }
+    },
+
+    async check(list, itemId, checked) {
+      if (get().busy) return null;
+      set({ busy: true, error: null });
+      try {
+        const { revision } = await deps.post({ operation: 'check', id: list.id, revision: list.revision, input: { itemId, checked } });
+        if (revision === undefined) throw new Error(messages.invalidResponse);
+        const apply = (value: GroceryList) => (value.items.find((item) => item.id === itemId)?.checked === checked ? value : toggled(value, itemId));
+        set((state) => ({ lists: state.lists.map((value) => (value.id === list.id ? { ...apply(value), revision } : value)) }));
+        return revision;
+      } catch (error) {
+        set({ error: describe(error) });
+        return null;
+      } finally {
+        set({ busy: false });
+      }
+    },
+
+    async loadPhotos(listId) {
+      try {
+        const photos = await deps.photos(listId);
+        set((state) => ({ lists: state.lists.map((value) => (value.id === listId ? withPhotos(value, photos) : value)) }));
+        return photos;
+      } catch {
+        return null;
       }
     },
 
@@ -129,6 +174,7 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
 
 export const shoppingStore = createShoppingStore({
   lists: () => shoppingApi.lists(),
+  photos: (listId) => shoppingApi.photos(listId),
   post: (envelope) => shoppingApi.post(envelope),
   alternatives: (input) => shoppingApi.alternatives(input),
   transcriptionSession: () => shoppingApi.transcriptionSession(),

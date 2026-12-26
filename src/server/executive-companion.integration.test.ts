@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadScheduleContext } from './schedule-intelligence';
 import { prisma } from './db';
-import { runConversationalAgent } from './conversational-agent';
+import { explainExecutiveRecommendation, runConversationalAgent } from './conversational-agent';
 import { pushTaskToExternal } from './calendar-sync';
 import { applyReplanProposal } from './replanner';
+import { explainExecutiveTurn } from './executive-companion';
 import { PATCH } from '@/app/api/tasks/[id]/route';
 import { requireUser } from './auth';
 
@@ -147,10 +148,18 @@ describe('executive conversation integrated with owned data', () => {
     });
     vi.stubGlobal('fetch', remote);
     const result = await turn('What should I focus on today?');
+    // The answer does not wait for the explanation.
+    expect(remote).not.toHaveBeenCalled();
+    expect(result.executive?.conversationalSummary).toBe(result.executive?.summary);
+    const explain = () => explainExecutiveTurn(userId, result.contextActionId!, explainExecutiveRecommendation);
+    // Asked for twice at once, and again later: one model call.
+    const [first, second] = await Promise.all([explain(), explain()]);
+    expect([first, second]).toContain('Meaningful work: high importance');
+    expect(await explain()).toBe('Meaningful work: high importance');
     expect(remote).toHaveBeenCalledTimes(1);
+    await expect(explainExecutiveTurn('someone-else', result.contextActionId!, explainExecutiveRecommendation)).rejects.toThrow('NOT_FOUND');
     const input = JSON.parse(String(remote.mock.calls[0][1].body)).input;
     expect(input).not.toMatch(/PRIVATE-NOTE|passwordHash|never-send|accountEmail|userId/);
-    expect(result.executive?.conversationalSummary).toBe('Meaningful work: high importance');
     expect(result.executive?.priorities[0].title).toBe('Meaningful work');
   });
   it('falls back to deterministic facts when the explanation provider fails', async () => {
@@ -159,6 +168,7 @@ describe('executive conversation integrated with owned data', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     const result = await turn('What should I focus on today?');
     expect(result.executive?.priorities[0].title).toBe('Saved work');
+    expect(await explainExecutiveTurn(userId, result.contextActionId!, explainExecutiveRecommendation)).toBeNull();
   });
   it('starts the recommended 45-minute focus through the existing task endpoint', async () => {
     const task = await create('Long proposal', { priority: 'CRITICAL', durationMin: 90, splittable: true, minFocusMin: 15 });

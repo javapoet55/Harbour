@@ -20,6 +20,12 @@ export type GroceryItem = {
   notes: string;
   /** Base64 JPEG (it must start `/9j/`), or `null`. Swift always encodes the key, so `null` removes an image. */
   imageData?: string | null;
+  /**
+   * Names a photo the server has. Lists arrive without photos, which are most of their size; the open list
+   * then loads its own (`photos`). While this is set a save sends it instead of the photo, so an unloaded or
+   * unchanged photo is kept. Clear it whenever `imageData` is changed.
+   */
+  imageRef?: string;
   checked: boolean;
   /**
    * Phase 12 (ShoppingList.swift:12-38). Swift sends `brand`, `barcode`, `favorite` and
@@ -63,7 +69,7 @@ export type GroceryList = {
 export type ShoppingSnapshot = { lists: GroceryList[] };
 
 /** `ShoppingResult` (ShoppingStore.swift:4): `list` for create/save/complete/share/revoke, `items` for parse, neither for delete. */
-export type ShoppingResult = { list?: GroceryList | null; items?: GroceryItem[] | null; ok?: boolean };
+export type ShoppingResult = { list?: GroceryList | null; items?: GroceryItem[] | null; ok?: boolean; /** `check`: the list's new revision. */ revision?: number };
 
 /** `ShoppingInput` (ShoppingStore.swift:5-8). */
 export type ShoppingInput = {
@@ -81,7 +87,7 @@ export type ShoppingInput = {
   storeZip?: string;
 };
 
-export type ShoppingOperation = 'parse' | 'create' | 'save' | 'delete' | 'complete' | 'share' | 'revoke' | 'alternatives';
+export type ShoppingOperation = 'parse' | 'create' | 'save' | 'check' | 'delete' | 'complete' | 'share' | 'revoke' | 'alternatives';
 
 /** `ShoppingAlternativeInput` (ShoppingStore.swift:9): the item, every field sent even when empty. */
 export type ShoppingAlternativeInput = { name: string; category: string; quantity: string; size: string; brand?: string; barcode?: string };
@@ -119,10 +125,27 @@ export type ShoppingEnvelope = { operation: ShoppingOperation; id?: string; revi
 /** The transcription-session answer: a 60-second client secret (`VoiceTaskSession`). */
 export type TranscriptionSession = { value: string; expiresAt: number; model: string };
 
-export const shoppingApi = {
-  lists: (client: ApiClient = getApi()) => client.get<ShoppingSnapshot>('/api/shopping'),
+/** Asks for the answer without photos, and sends each unchanged photo by name (`imageRef`). */
+function wireEnvelope(envelope: ShoppingEnvelope): ShoppingEnvelope & { light?: 'logos' } {
+  if (envelope.operation === 'parse' || envelope.operation === 'alternatives') return envelope;
+  const input = envelope.input as Partial<ShoppingInput> | null | undefined;
+  const items = input?.items?.map((item) => {
+    if (!item.imageRef) return item;
+    const { imageData: _kept, ...rest } = item;
+    return rest;
+  });
+  return { ...envelope, ...(items ? { input: { ...input, items } } : {}), light: 'logos' };
+}
 
-  post: (envelope: ShoppingEnvelope, client: ApiClient = getApi()) => client.post<ShoppingResult>('/api/shopping', envelope),
+export const shoppingApi = {
+  /** Every list, with store logos but without item photos. */
+  lists: (client: ApiClient = getApi()) => client.get<ShoppingSnapshot>('/api/shopping?view=logos'),
+
+  /** One list's photos, by item. */
+  photos: async (listId: string, client: ApiClient = getApi()) =>
+    new Map((await client.get<{ items: { id: string; imageData: string }[] }>(`/api/shopping?photos=${encodeURIComponent(listId)}`)).items.map((item) => [item.id, item.imageData])),
+
+  post: (envelope: ShoppingEnvelope, client: ApiClient = getApi()) => client.post<ShoppingResult>('/api/shopping', wireEnvelope(envelope)),
 
   /**
    * `ShoppingStore.alternatives(for:)` (ShoppingStore.swift:36-42): the `alternatives` operation
@@ -279,7 +302,7 @@ export const shoppingOffersApi = {
    * explicitly. Carries the list's revision; 409 when the list, the trip or the offer changed.
    */
   choose: (input: { listId: string; itemId: string; offerId: string | null; revision: number }, client: ApiClient = getApi()) =>
-    client.post<ShoppingResult>('/api/shopping/offers', input),
+    client.post<ShoppingResult>('/api/shopping/offers', { ...input, light: 'logos' }),
 
   /** `GET /api/shopping/stores/hours?placeId=` (ShoppingStoreHoursView.swift:38-45). 20 a minute; 503 without a Places key. */
   storeHours: (placeId: string, client: ApiClient = getApi()) =>

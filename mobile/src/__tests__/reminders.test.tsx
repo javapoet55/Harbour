@@ -186,7 +186,7 @@ describe('the action screen', () => {
     await open();
 
     await waitFor(() => expect(screen.getByTestId('action-title')).toHaveTextContent('Contact Damien Hall'));
-    expect(screen.getByText('Nexdo Action')).toBeTruthy();
+    expect(screen.getByText('NexDo Execute')).toBeTruthy();
     expect(screen.getByText('Choose how to contact Damien Hall.')).toBeTruthy();
     expect(screen.getByTestId('action-call')).toBeTruthy();
     expect(screen.getByTestId('action-message')).toBeTruthy();
@@ -493,7 +493,7 @@ describe('the action screen', () => {
   it('counts itself open while showing, and puts an early action back on its schedule when it closes', async () => {
     const id = await open();
     await waitFor(() => expect(useCoordinator.getState().openScreens[id]).toBe(1));
-    expect(useCoordinator.getState().actions[0].status).toBe('awaitingApproval');
+    await waitFor(() => expect(useCoordinator.getState().actions[0].status).toBe('awaitingApproval'));
 
     await screen.unmount();
     expect(useCoordinator.getState().openScreens[id]).toBeUndefined();

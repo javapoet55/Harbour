@@ -63,9 +63,12 @@ beforeEach(() => {
 });
 
 it('loads, seeding a new preparation from the action and the chosen contact', async () => {
-  mockLoad.mockResolvedValue({ revision: 0, preparation: null });
+  // Hold the response until the loading state has actually been observed.
+  let finish!: (value: unknown) => void;
+  mockLoad.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
   await show(TASK, ACTION, { name: 'Acme Claims', phone: '9255550100', email: 'claims@acme.example' });
   expect(screen.getByTestId('follow-up-loading')).toHaveTextContent('Loading preparation…');
+  finish({ revision: 0, preparation: null });
   await waitFor(() => expect(screen.queryByTestId('follow-up-loading')).toBeNull());
   expect(screen.getByTestId('follow-up-company').props.value).toBe('Acme Claims');
   expect(screen.getByTestId('follow-up-phone').props.value).toBe('9255550100');

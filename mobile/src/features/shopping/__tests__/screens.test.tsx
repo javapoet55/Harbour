@@ -20,11 +20,13 @@ jest.mock('expo-router', () => ({
 
 const mockPost = jest.fn();
 const mockLists = jest.fn();
+const mockPhotos = jest.fn();
 const mockAlternatives = jest.fn();
 jest.mock('../../../api/shopping', () => ({
   ...jest.requireActual('../../../api/shopping'),
   shoppingApi: {
     lists: (...args: unknown[]) => mockLists(...args),
+    photos: (...args: unknown[]) => mockPhotos(...args),
     post: (...args: unknown[]) => mockPost(...args),
     alternatives: (...args: unknown[]) => mockAlternatives(...args),
     image: jest.fn(),
@@ -232,16 +234,29 @@ describe('List detail', () => {
     expect(mockPost.mock.calls[0][0].input.items.map((value: GroceryItem) => value.id)).toEqual(['milk']);
   });
 
-  it('checking an item saves against the list’s revision and shows the saved list', async () => {
+  it('checking an item saves just that item against the list’s revision, and the next tick uses the new one', async () => {
     load([list()]);
     mockParams = { id: 'l1' };
-    mockPost.mockImplementation(async (envelope) => ({ list: { ...list({ revision: 8 }), items: envelope.input.items } }));
+    mockPost.mockImplementation(async (envelope) => ({ ok: true, revision: envelope.revision + 1 }));
     await render(<DetailWithQueries />);
+    mockLists.mockClear();
     await fireEvent.press(screen.getByTestId('grocery-check-milk'));
     await waitFor(() => expect(screen.getByTestId('list-counts').props.children).toBe('1 added · 2 items'));
-    const envelope = mockPost.mock.calls[0][0];
-    expect(envelope).toMatchObject({ operation: 'save', id: 'l1', revision: 7 });
-    expect(envelope.input.items.find((value: GroceryItem) => value.id === 'milk').checked).toBe(true);
+    expect(mockPost.mock.calls[0][0]).toEqual({ operation: 'check', id: 'l1', revision: 7, input: { itemId: 'milk', checked: true } });
+    await fireEvent.press(screen.getByTestId('grocery-check-milk'));
+    await waitFor(() => expect(screen.getByTestId('list-counts').props.children).toBe('0 added · 2 items'));
+    expect(mockPost.mock.calls[1][0]).toEqual({ operation: 'check', id: 'l1', revision: 8, input: { itemId: 'milk', checked: false } });
+    expect(mockLists).not.toHaveBeenCalled();
+  });
+
+  it('loads the open list’s photos, and saves an unloaded one by name', async () => {
+    load([list({ items: [item({ imageData: undefined, imageRef: 'milk' })] })]);
+    mockParams = { id: 'l1' };
+    mockPhotos.mockResolvedValue(new Map([['milk', '/9j/AA==']]));
+    await render(<DetailWithQueries />);
+    await waitFor(() => expect(shoppingStore.getState().lists[0].items[0].imageData).toBe('/9j/AA=='));
+    expect(mockPhotos).toHaveBeenCalledTimes(1);
+    expect(mockPhotos).toHaveBeenCalledWith('l1');
   });
 
   it('keeps local edits after a 409 and offers Retry Save and Discard', async () => {

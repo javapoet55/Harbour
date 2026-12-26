@@ -42,14 +42,28 @@ export function CalendarScreen() {
   const from = days[0];
   const count = view === 'month' ? days.length || 42 : view === 'week' ? 7 : range;
   const zone = data?.timeZone;
+  // Ranges already loaded while this screen is open. A change made here clears them all.
+  const ranges = useRef({ revision: 0, fresh: '', loaded: new Map<string, AgendaPayload>() });
 
   useEffect(() => {
     const controller = new AbortController();
-    // This effect starts a new asynchronous range request; stale results stay hidden.
+    // This effect starts a new asynchronous range request. A range seen before shows at once and is
+    // checked again; stale results of an unseen one stay hidden.
+    const cache = ranges.current, key = `${from}|${count}`;
+    if (cache.revision !== revision) { cache.revision = revision; cache.loaded.clear(); }
+    const known = from ? cache.loaded.get(key) : undefined;
+    // The first answer decides which day is today, and already covers the range that starts on it.
+    const answered = cache.fresh === key;
+    cache.fresh = '';
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLoading(true); setError('');
+    if (known) setData(known);
+    setLoading(!known); setError('');
+    if (known && answered) return;
     scheduleFetch(`/api/agenda?days=${count}${from ? `&from=${from}` : ''}`, { signal: controller.signal }).then(async (res) => { const payload = await res.json(); if (!res.ok) throw new Error(payload.error || 'Could not load your calendar.'); return payload as AgendaPayload; }).then((payload) => {
       if (controller.signal.aborted) return;
+      const covered = `${from ?? payload.range?.days[0]}|${count}`;
+      cache.loaded.set(covered, payload);
+      if (!from) cache.fresh = covered;
       setData(payload); setLoading(false);
       if (!from) { const day = localDay(new Date().toISOString(), payload.timeZone); setToday(day); setSelected(day); }
     }).catch((err) => { if (!controller.signal.aborted) { setError(err.message); setLoading(false); } });

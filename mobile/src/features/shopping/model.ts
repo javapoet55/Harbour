@@ -78,8 +78,33 @@ export function listInput(
       notes: item.notes,
       checked: item.checked,
       imageData: item.imageData ?? null,
+      ...present('imageRef', item.imageRef),
     })),
   };
+}
+
+/** The list with the photos that are known, by item id. A photo already in place is kept. */
+export function withPhotos(list: GroceryList, photos: ReadonlyMap<string, string>): GroceryList {
+  if (!list.items.some((item) => item.imageRef && !item.imageData && photos.has(item.imageRef))) return list;
+  return { ...list, items: list.items.map((item) => (item.imageRef && !item.imageData && photos.has(item.imageRef) ? { ...item, imageData: photos.get(item.imageRef) } : item)) };
+}
+
+/** The photos a list holds, by the item id the server names them with. */
+export function photosOf(list: GroceryList | null | undefined): Map<string, string> {
+  return new Map((list?.items ?? []).flatMap((item) => (item.imageRef && item.imageData ? [[item.imageRef, item.imageData] as const] : [])));
+}
+
+/** A saved list with the photos that were just sent for it: the server keeps the order but gives new items new ids. */
+export function withSentPhotos(saved: GroceryList, sent: readonly GroceryItem[] | undefined): GroceryList {
+  if (!sent || sent.length !== saved.items.length) return saved;
+  return withPhotos(saved, new Map(saved.items.flatMap((item, index) => (item.imageRef && sent[index].imageData ? [[item.imageRef, sent[index].imageData as string] as const] : []))));
+}
+
+/** A saved list among the others in the server's order: newest date first, a new list first within its date. */
+export function placed(lists: readonly GroceryList[], value: GroceryList): GroceryList[] {
+  const known = lists.some((list) => list.id === value.id);
+  const next = known ? lists.map((list) => (list.id === value.id ? value : list)) : [value, ...lists];
+  return next.sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1));
 }
 
 /** Swift's `localizedCaseInsensitiveContains`. */

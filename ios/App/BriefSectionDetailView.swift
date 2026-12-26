@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 struct BriefSectionDetailView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     let title: String
@@ -31,6 +31,7 @@ struct BriefSectionDetailView: View {
     }
     private var isPriority: Bool { title == "Top Priorities" }
     var body: some View {
+        let _ = model.minute
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button { dismiss() } label: {

@@ -5,7 +5,7 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/server/auth';
 import { prisma } from '@/server/db';
 import { completeTasks, deleteTask } from '@/server/tasks';
-import { generateReplanProposal } from '@/server/replanner';
+import { followUpTaskChange } from '@/server/task-follow-ups';
 import { jsonError } from '@/lib/http';
 
 async function healthHandlerPATCH(req: Request) {
@@ -36,7 +36,7 @@ async function healthHandlerPATCH(req: Request) {
       if (data.projectId && !await prisma.project.count({ where: { id: data.projectId, userId: user.id, deletedAt: null } })) return NextResponse.json({ error: 'Project not found.' }, { status: 404 });
       await prisma.task.updateMany({ where: { userId: user.id, id: { in: ids }, deletedAt: null }, data });
     }
-    await generateReplanProposal(user.id);
+    await followUpTaskChange(user.id, {});
     return NextResponse.json({ updated: ids.length });
   } catch (error) {
     return jsonError(error);

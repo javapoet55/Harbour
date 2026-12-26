@@ -7,8 +7,9 @@ struct TaskActionCard: View {
     let task: NexdoTask
     @State private var showing = false
     @State private var showingHistory = false
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     var body: some View {
+        let _ = model.minute
         if let action = coordinator.action(for: task.id), !task.isDone, task.status != "CANCELLED" {
             let canExecute = action.status != .completed && action.status != .executing
             Button { showing = true } label: {
@@ -52,7 +53,7 @@ struct TaskActionCard: View {
 }
 
 private struct ClarifyTaskActionCard: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
     let task: NexdoTask
     @State private var contact = ""
@@ -111,7 +112,7 @@ private struct ClarifyTaskActionCard: View {
 }
 
 struct TaskActionView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var coordinator = TaskActionCoordinator.shared
     let actionID: String
@@ -565,7 +566,7 @@ private struct ExecuteEmailSend: Encodable {
     }
 }
 private struct ExecuteEmailReview: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @StateObject private var oauth = ExecuteEmailOAuth()
     let target: ExecuteEmailTarget

@@ -3,7 +3,7 @@ import SwiftUI
 /// The dashboard only chooses an entry point; requests retain the assistant's
 /// existing consent, review, and execution flow.
 struct AskAILandingView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .headline) private var voiceTitleSize: CGFloat = 17 * 1.2
     @Binding var prompt: String

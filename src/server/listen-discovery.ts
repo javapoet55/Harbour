@@ -10,19 +10,22 @@ import { prisma } from './db';
 import { observedFetch } from './health/telemetry';
 import { numericUsage, estimateApiCost } from './ai-api-costs';
 import { topics, type DiscoveryFeed, type DiscoveryItem, type DiscoveryData, type InterestSources } from '@/lib/listen-discovery';
-import { risingLinks, curate, dayKey, previousDay, isConflict } from './listen-discovery-policy';
+import { curate, dayKey, previousDay, isConflict } from './listen-discovery-policy';
+import { editionItems, risingNow } from './listen-editions';
 
 // Runs arrive newest first. A sparse edition must not erase still-current coverage.
-export function dailyFeed(category:string,runs:{day:string;category:string;items:string;completedAt?:Date|null;windowHour?:number}[],language:string,
+export function dailyFeed(category:string,runs:{day:string;category:string;items:string|DiscoveryItem[];completedAt?:Date|null;windowHour?:number}[],language:string,
   weights:Ranking,now:number,trending:string[],history?:History):DiscoveryFeed {
   const editions=runs.filter(r=>r.category===category);
   const day=editions[0]?.day??null;
-  const batches=editions.map(r=>JSON.parse(r.items) as DiscoveryItem[]);
+  // Shared editions are read only: ranking, statistics and restrictions are written to these copies.
+  const batches=editions.map(r=>typeof r.items==='string'?JSON.parse(r.items) as DiscoveryItem[]:r.items.map(item=>({...item})));
   const seen=new Set<string>();
   const candidates=batches.flat().filter(item=>{
     if(!eligibleSupplement(item)||seen.has(item.id))return false;
     seen.add(item.id);
-    if (category === 'india' || blockedInput(item.title)) item.aiRestricted = true;
+    if (category === 'india' || (item.aiRestricted ?? blockedInput(item.title))) item.aiRestricted = true;
+    else delete item.aiRestricted;
     return true;
   });
   const ranked=(rows:DiscoveryItem[],order:'daily'|'latest'|'trending'='daily')=>
@@ -60,15 +63,15 @@ export async function discoveryData(userId:string,includeStats=false):Promise<Di
     const first=interests.find(id=>!isCustom(id));
     if(first)await refreshDiscovery(first);
   }
-  const [saved,runs,opens,config,played,personalOpens]=await Promise.all([
+  const [saved,runs,trending,config,played,personalOpens]=await Promise.all([
     prisma.listenDiscoverySaved.findMany({where:{userId},orderBy:{createdAt:'desc'}}),
-    prisma.listenDiscoveryRun.findMany({where:{category:{in:choices.map(t=>t.category)},day:{gte:previousDay(3)},status:'SUCCESS'},orderBy:[{day:'desc'},{windowHour:'desc'}],select:{day:true,windowHour:true,completedAt:true,category:true,items:true}}),
-    prisma.listenDiscoveryLaunch.findMany({where:{createdAt:{gte:new Date(now-12*3600000)}},select:{itemId:true,userId:true,createdAt:true}}),
+    prisma.listenDiscoveryRun.findMany({where:{category:{in:choices.map(t=>t.category)},day:{gte:previousDay(3)},status:'SUCCESS'},orderBy:[{day:'desc'},{windowHour:'desc'}],select:{id:true,day:true,windowHour:true,completedAt:true,category:true}}).then(editionItems),
+    risingNow(now),
     prisma.listenRanking.findUnique({where:{id:'global'}}),
     since?prisma.listenEpisode.findMany({where:{userId,createdAt:{gte:since},position:{gt:0}},select:{position:true,title:true,language:true,minutes:true}}):[],
     since?prisma.listenDiscoveryLaunch.findMany({where:{userId,createdAt:{gte:new Date(Math.max(+since,now-30*86400000))}},select:{itemId:true}}):[]
   ]);
-  const trending=risingLinks(opens,now),weights=settings(config?.config);
+  const weights=settings(config?.config);
   const history=since?{played,opened:new Set(personalOpens.map(o=>o.itemId)),
     saved:saved.filter(s=>s.createdAt>=since).map(s=>JSON.parse(s.item) as DiscoveryItem)}:undefined;
   const feeds=choices.map(({id,category})=>{

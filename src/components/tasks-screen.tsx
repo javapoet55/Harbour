@@ -1,19 +1,22 @@
 'use client';
 import { VoiceAdd } from './voice-add';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
-  BarChart3, Bell, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Circle, CircleCheck, Clock3, FileText, Flag, Folder as FolderIcon,
-  Hourglass, LayoutGrid, List, ListChecks, ListTodo, MoreHorizontal, PlayCircle, Plus, Search, SlidersHorizontal, Sparkles, SquareKanban, Tag, Timer, X, Zap,
+  BarChart3, Bell, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Clock3, FileText, Flag, Folder as FolderIcon,
+  LayoutGrid, List, ListChecks, ListTodo, PlayCircle, Plus, Search, SlidersHorizontal, Sparkles, SquareKanban, X, Zap,
 } from 'lucide-react';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 import type { AgendaTask } from '@/lib/types';
 import { addDays, isDone, parseServerDate } from '@/lib/task-query';
+import { loadTaskList } from '@/lib/task-history';
+import { useStableActions } from '@/lib/use-stable-actions';
 import {
-  DEFAULT_TASK_FILTERS, lifeReminderLabel, orderedTasks, parseTaskDisplayOrders, reorderTasks, taskCreationStart, TASK_CHIPS, TASK_DISPLAY_ORDERS_KEY, TASK_SORTS, taskSections, taskStats, weeklyProgress,
+  DEFAULT_TASK_FILTERS, orderedTasks, parseTaskDisplayOrders, reorderTasks, taskCreationStart, TASK_CHIPS, TASK_DISPLAY_ORDERS_KEY, TASK_SORTS, taskSections, taskStats, weeklyProgress,
   type Folder, type TaskBucket, type TaskDisplayOrders, type TaskFilters, type TaskSort,
 } from '@/lib/task-list';
+import { TaskCard, taskDates, TaskRow } from './task-row';
 import { TaskDetailSheet } from './today-board';
 import { FocusSessionControl } from './focus-session';
 import { TaskCreateSheet } from './task-create-sheet';
@@ -31,31 +34,35 @@ type SortChoice = TaskSort | 'My Order';
 const SORT_CHOICES: SortChoice[] = [...TASK_SORTS, 'My Order'];
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SECTION_TITLES: Record<TaskBucket, string> = { overdue: 'Overdue', today: 'Today', tomorrow: 'Tomorrow', week: 'This Week', later: 'Later', unscheduled: 'Unscheduled', completed: 'Completed' };
-const minutesLabel = (minutes: number) => (!Number.isFinite(minutes) || minutes <= 0 ? '' : minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`);
 
-/** The badge on the right of a row: what state the task is in, or how important it is. */
-function badgeFor(task: Task): { label: string; tone: string; Icon: typeof Flag } {
-  if (isDone(task)) return { label: 'Done', tone: 'done', Icon: Check };
-  if (task.status === 'IN_PROGRESS') return { label: 'In progress', tone: 'progress', Icon: PlayCircle };
-  if (task.status === 'WAITING') return { label: 'Waiting', tone: 'waiting', Icon: Hourglass };
-  if (task.critical || task.priority === 'CRITICAL') return { label: 'Critical', tone: 'high', Icon: Flag };
-  const reminder = lifeReminderLabel(task.lifeReminderType);
-  if (reminder) return { label: reminder, tone: 'reminder', Icon: Bell };
-  if (task.priority === 'HIGH') return { label: 'High', tone: 'high', Icon: Flag };
-  if (task.priority === 'LOW') return { label: 'Low', tone: 'low', Icon: Tag };
-  return task.startAt ? { label: 'Planned', tone: 'planned', Icon: CalendarDays } : { label: 'Normal', tone: 'medium', Icon: BarChart3 };
-}
+/** The box that adds a task. It keeps what is being typed to itself, so the page is not redrawn for each letter. */
+const QuickAdd = memo(function QuickAdd({ adding, ready, actions }: {
+  adding: boolean; ready: boolean;
+  actions: { draft: (text?: string) => string; add: (title: string) => Promise<boolean>; details: (title: string) => void; ask: (text: string) => void };
+}) {
+  const [text, setText] = useState(() => actions.draft());
+  const change = (value: string) => { setText(value); actions.draft(value); };
+  const title = text.trim();
+  return <form className="tk-add" onSubmit={async (event) => { event.preventDefault(); if (await actions.add(title)) change(''); }}>
+    <button type="submit" className="tk-add-plus" aria-label={title ? 'Add this task' : 'Add a task with details'} disabled={adding || !ready}><Plus size={22} aria-hidden="true" /></button>
+    <input value={text} onChange={(event) => change(event.target.value)} placeholder="Add a task…" aria-label="Add a task" maxLength={300} autoComplete="off" disabled={adding} />
+    <button type="button" className="tk-add-more" aria-label="Add with date, folder and estimate" title="Add with details" disabled={!ready} onClick={() => { actions.details(title); change(''); }}><SlidersHorizontal size={19} aria-hidden="true" /></button>
+    <button type="button" className="tk-add-ai" aria-label="Ask Nexdo to add or plan this" title="Ask Nexdo" onClick={() => { actions.ask(title); change(''); }}><Sparkles size={22} aria-hidden="true" /></button>
+  </form>;
+});
 
 /**
  * The signed-in Tasks page. Tasks, Folders and Notes on the left; Task Insights, Quick Add (task,
- * reminder, event, note) and the Pomodoro Focus Timer on the right. Tasks load once and are grouped and
- * filtered in the browser, so the counts always match the lists.
+ * reminder, event, note) and the Pomodoro Focus Timer on the right. Open tasks load first and finished ones
+ * follow; both are grouped and filtered in the browser, so the counts always match the lists.
  */
 export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [timeZone, setTimeZone] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  // Finished tasks arrive after the open ones. Nothing is counted from them until they have.
+  const [history, setHistory] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [folders, setFolders] = useState<Folder[]>([]);
   const [foldersLoaded, setFoldersLoaded] = useState(false);
   const [foldersError, setFoldersError] = useState('');
@@ -82,7 +89,6 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   const [editingId, setEditingId] = useState<string | null>(initialTaskId ?? null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [popover, setPopover] = useState<'filters' | 'sort' | null>(null);
-  const [quickText, setQuickText] = useState('');
   const [adding, setAdding] = useState(false);
   const [completingId, setCompletingId] = useState<string | null>(null);
   const [leavingId, setLeavingId] = useState<string | null>(null);
@@ -94,6 +100,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const searchInput = useRef<HTMLInputElement>(null);
+  const draft = useRef('');
   const focusCard = useRef<HTMLDivElement>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
   const pomodoro = usePomodoro(userId);
@@ -105,15 +112,18 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   }, []);
 
   const loadTasks = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const response = await fetch('/api/tasks', { cache: 'no-store', signal });
-      if (!response.ok) throw new Error('tasks');
-      const data = await response.json();
+    const show = (list: Task[], zone?: string) => {
       if (signal?.aborted) return;
-      setTasks(Array.isArray(data.tasks) ? data.tasks : []);
-      setTimeZone(data.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone);
+      setTasks(list);
+      setTimeZone(zone || Intl.DateTimeFormat().resolvedOptions().timeZone);
       setLoadFailed(false);
       setNow(Date.now());
+      setLoading(false);
+    };
+    try {
+      const list = await loadTaskList({ signal, onActive: show });
+      show(list.tasks, list.timeZone);
+      if (!signal?.aborted) setHistory(list.complete ? 'ready' : 'failed');
     } catch {
       if (!signal?.aborted) setLoadFailed(true);
     } finally {
@@ -221,31 +231,26 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   }, [menuFor, popover]);
 
   const zone = timeZone || 'UTC';
-  const effective = useMemo<TaskFilters>(() => ({ ...filters, sort: sortChoice === 'My Order' ? 'Due Date' : sortChoice }), [filters, sortChoice]);
+  // Typing in the search box stays immediate; the list catches up when the browser has time.
+  const applied = useDeferredValue(filters);
+  const effective = useMemo<TaskFilters>(() => ({ ...applied, sort: sortChoice === 'My Order' ? 'Due Date' : sortChoice }), [applied, sortChoice]);
   const sections = useMemo(() => taskSections(tasks, effective, zone, now), [tasks, effective, zone, now]);
   const stats = useMemo(() => taskStats(tasks, zone, now), [tasks, zone, now]);
   const week = useMemo(() => weeklyProgress(tasks, zone, now), [tasks, zone, now]);
   const folderNames = useMemo(() => new Map(folders.map((folder) => [folder.id, folder.name])), [folders]);
   const editing = editingId ? tasks.find((task) => task.id === editingId) ?? null : null;
   const manual = sortChoice === 'My Order' && Boolean(userId);
-  const filtered = filters.chip !== 'All Tasks' || filters.status !== 'Open' || filters.priority !== 'All' || filters.highPriority || filters.search.trim().length > 0;
+  const filtered = applied.chip !== 'All Tasks' || applied.status !== 'Open' || applied.priority !== 'All' || applied.highPriority || applied.search.trim().length > 0;
+  // These show finished tasks too, so they say when those are still missing.
+  const wantsHistory = history !== 'ready' && (view === 'board' || applied.status !== 'Open' || applied.search.trim().length > 0);
 
   const short = (at: number) => new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric' }).format(new Date(at));
-  const weekdayShort = (at: number) => new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(at));
-  const clockTime = (at: number) => new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(at));
+  const weekdayShort = (at: number) => taskDates(zone).day.format(at);
+  const clockTime = (at: number) => taskDates(zone).time.format(at);
   const sectionSub: Record<TaskBucket, string> = {
     overdue: 'Before today', today: weekdayShort(now), tomorrow: weekdayShort(addDays(now, 1, zone)),
     week: `${short(addDays(now, 2, zone))} – ${short(addDays(now, 6, zone))}`, later: `After ${short(addDays(now, 6, zone))}`, unscheduled: 'No date', completed: 'Done',
   };
-  function subtitle(task: Task, bucket: TaskBucket) {
-    if (isDone(task)) { const at = parseServerDate(task.completedAt ?? null); return at === null ? 'Completed' : `Completed ${weekdayShort(at)}`; }
-    const at = parseServerDate(task.startAt ?? task.dueAt);
-    if (at === null) return minutesLabel(task.durationMin);
-    const day = bucket === 'today' || bucket === 'tomorrow' ? '' : `${weekdayShort(at)} · `;
-    const length = minutesLabel(task.durationMin);
-    return `${day}${clockTime(at)}${length ? ` · ${length}` : ''}`;
-  }
-
   function saveOrders(next: TaskDisplayOrders | null) {
     if (!next) return;
     setOrders(next);
@@ -283,21 +288,22 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
     focusCard.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   const creationDay = tab === 'tasks' && filters.chip === 'Tomorrow' && !filters.highPriority ? 'Tomorrow' : 'Today';
-  async function quickAdd() {
-    const title = quickText.trim();
-    if (!title) { setCreating({ folderId: null, title: '' }); return; }
-    if (adding || !timeZone) return;
+  /** Whether the task was added, so the box can be cleared. */
+  async function quickAdd(title: string) {
+    if (!title) { setCreating({ folderId: null, title: '' }); return false; }
+    if (adding || !timeZone) return false;
     setAdding(true);
     setError('');
     try {
       const startAt = taskCreationStart(creationDay, '', timeZone, 30, tasks);
       const response = await scheduleFetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, durationMin: 30, startAt: new Date(startAt).toISOString(), idempotencyKey: crypto.randomUUID() }) });
       if (!response.ok) throw new Error('Couldn’t add your task. Please try again.');
-      setQuickText('');
       say(`Added “${title}” for ${weekdayShort(startAt)} at ${clockTime(startAt)}.`);
-      await reload();
+      void reload();
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Couldn’t add your task.');
+      return false;
     } finally {
       setAdding(false);
     }
@@ -305,59 +311,30 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   const askNexdo = (prompt?: string) => window.dispatchEvent(prompt ? new CustomEvent('harbor:open-assistant', { detail: { prompt } }) : new Event('harbor:open-assistant'));
   const toggleSection = (bucket: TaskBucket) => setCollapsed((current) => { const next = new Set(current); if (next.has(bucket)) next.delete(bucket); else next.add(bucket); return next; });
 
-  function rowMenu(task: Task) {
-    const done = isDone(task);
-    return <div className="tk-menu">
-      <button type="button" className="tk-more" aria-label={`More actions for ${task.title}`} aria-haspopup="menu" aria-expanded={menuFor === task.id} onClick={() => setMenuFor((current) => (current === task.id ? null : task.id))}><MoreHorizontal size={20} aria-hidden="true" /></button>
-      {menuFor === task.id && <div className="tk-menu-list" role="menu">
-        <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setEditingId(task.id); }}><FileText size={17} aria-hidden="true" />Open details</button>
-        {!done && <button type="button" role="menuitem" disabled={pomodoro.running} onClick={() => { setMenuFor(null); focusOn(task.title); }}><Timer size={17} aria-hidden="true" />Focus on this</button>}
-        {!done && task.status !== 'IN_PROGRESS' && <button type="button" role="menuitem" onClick={() => { setMenuFor(null); void startTask(task); }}><PlayCircle size={17} aria-hidden="true" />Start task</button>}
-        <button type="button" role="menuitem" onClick={() => { setMenuFor(null); void toggleComplete(task); }}>{done ? <Circle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}{done ? 'Mark incomplete' : 'Mark complete'}</button>
-      </div>}
-    </div>;
-  }
-
-  function checkbox(task: Task, completing = false) {
-    const done = isDone(task);
-    return <button type="button" className="tk-check" role="checkbox" aria-checked={done || completing} disabled={busy || completingId !== null} aria-label={`${done ? 'Restore' : 'Complete'} ${task.title}`} onClick={() => void toggleComplete(task)}>{(done || completing) && <Check size={14} strokeWidth={3} aria-hidden="true" />}</button>;
-  }
-
-  function card(task: Task, bucket: TaskBucket) {
-    const badge = badgeFor(task);
-    return <li key={task.id} className={`tk-card-task ${isDone(task) ? 'is-done' : ''}`}>
-      <div>{checkbox(task, completingId === task.id)}{rowMenu(task)}</div>
-      <button type="button" className="tk-row-open" disabled={!timeZone} onClick={() => setEditingId(task.id)}><span className="tk-row-title">{task.title}</span><span className="tk-row-sub">{subtitle(task, bucket)}</span></button>
-      <span className="tk-badge" data-tone={badge.tone}><badge.Icon size={14} aria-hidden="true" />{badge.label}</span>
-    </li>;
-  }
-
-  function taskRow(task: Task, bucket: TaskBucket, group: Task[], index: number) {
-    const done = isDone(task);
-    const completing = completingId === task.id && !done;
-    const badge = badgeFor(task);
-    const folderName = task.projectId ? folderNames.get(task.projectId) : undefined;
-    const movable = manual && view === 'list' && group.length > 1 && bucket !== 'completed';
-    return <li key={task.id} className={`tk-row ${done || completing ? 'is-done' : ''} ${leavingId === task.id ? 'is-leaving' : ''} ${dropTarget === task.id ? 'is-drop-target' : ''}`}
-      draggable={movable}
-      onDragStart={(event) => { event.dataTransfer.setData('text/plain', `nexdo-task:${task.id}`); event.dataTransfer.effectAllowed = 'move'; setDragging({ id: task.id, section: bucket }); }}
-      onDragEnd={() => { setDragging(null); setDropTarget(null); }}
-      onDragOver={(event) => { if (dragging?.section === bucket && dragging.id !== task.id) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropTarget(task.id); } }}
-      onDragLeave={() => setDropTarget((current) => (current === task.id ? null : current))}
-      onDrop={(event) => { event.preventDefault(); if (dragging?.section === bucket) saveOrders(reorderTasks(orders, userId, dragging.id, task.id, group)); setDragging(null); setDropTarget(null); }}>
-      {checkbox(task, completing)}
-      <button type="button" className="tk-row-open" aria-label={`${task.title}, ${subtitle(task, bucket)}. Opens task details`} disabled={!timeZone} onClick={() => setEditingId(task.id)}>
-        <span className="tk-row-title">{task.title}</span>
-        <span className="tk-row-sub">{task.startAt && !done && <CalendarDays size={13} aria-hidden="true" />}{subtitle(task, bucket)}{folderName && <><span aria-hidden="true"> · </span><FolderIcon size={12} aria-hidden="true" />{folderName}</>}</span>
-      </button>
-      <span className="tk-badge" data-tone={badge.tone}><badge.Icon size={14} aria-hidden="true" />{badge.label}</span>
-      {movable && <span className="nx-row-moves">
-        <button type="button" aria-label={`Move ${task.title} up`} disabled={index === 0} onClick={() => saveOrders(reorderTasks(orders, userId, task.id, group[index - 1].id, group))}><ChevronUp size={15} aria-hidden="true" /></button>
-        <button type="button" aria-label={`Move ${task.title} down`} disabled={index === group.length - 1} onClick={() => saveOrders(reorderTasks(orders, userId, task.id, group[index + 1].id, group))}><ChevronDown size={15} aria-hidden="true" /></button>
-      </span>}
-      {rowMenu(task)}
-    </li>;
-  }
+  const rowsOf = (section: { bucket: TaskBucket; tasks: Task[] }) => (manual && section.bucket !== 'completed' ? orderedTasks(section.tasks, orders, userId) : section.tasks);
+  const groupOf = (bucket: TaskBucket) => { const section = sections.find((item) => item.bucket === bucket); return section ? rowsOf(section) : []; };
+  const actions = useStableActions({
+    open: setEditingId,
+    toggle: (task: Task) => { void toggleComplete(task); },
+    start: (task: Task) => { void startTask(task); },
+    focus: focusOn,
+    menu: setMenuFor,
+    dragStart: (id: string, bucket: TaskBucket) => setDragging({ id, section: bucket }),
+    dragEnd: () => { setDragging(null); setDropTarget(null); },
+    dragOver: (id: string, bucket: TaskBucket) => { const allowed = dragging?.section === bucket && dragging.id !== id; if (allowed) setDropTarget(id); return allowed; },
+    dragLeave: (id: string) => setDropTarget((current) => (current === id ? null : current)),
+    drop: (id: string, bucket: TaskBucket) => { if (dragging?.section === bucket) saveOrders(reorderTasks(orders, userId, dragging.id, id, groupOf(bucket))); setDragging(null); setDropTarget(null); },
+    move: (id: string, bucket: TaskBucket, step: 1 | -1) => { const group = groupOf(bucket), other = group[group.findIndex((task) => task.id === id) + step]; if (other) saveOrders(reorderTasks(orders, userId, id, other.id, group)); },
+  });
+  const quickAddActions = useStableActions({
+    draft: (text?: string) => { if (text !== undefined) draft.current = text; return draft.current; },
+    add: quickAdd,
+    details: (title: string) => setCreating({ folderId: null, title }),
+    ask: (text: string) => askNexdo(creationDay === 'Tomorrow' ? `Add a task for tomorrow${text ? `: ${text}` : ''}` : text ? `Add a task: ${text}` : undefined),
+  });
+  const rowProps = (task: Task, bucket: TaskBucket) => ({
+    task, bucket, zone, actions, ready: Boolean(timeZone), disabled: busy || completingId !== null, completing: completingId === task.id, menuOpen: menuFor === task.id, focusRunning: pomodoro.running,
+  });
 
   const board = useMemo(() => {
     if (view !== 'board') return null;
@@ -385,7 +362,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
         <p className="tk-stat" data-tone="overdue"><Clock3 size={26} aria-hidden="true" /><span><strong>{stats.overdue}</strong><small>Overdue</small></span></p>
         <p className="tk-stat" data-tone="todo"><CircleCheck size={26} aria-hidden="true" /><span><strong>{stats.todo}</strong><small>To Do</small></span></p>
         <p className="tk-stat" data-tone="progress"><PlayCircle size={26} aria-hidden="true" /><span><strong>{stats.inProgress}</strong><small>In Progress</small></span></p>
-        <p className="tk-stat" data-tone="done"><CheckCircle2 size={26} aria-hidden="true" /><span><strong>{stats.completed}</strong><small>Completed (7d)</small></span></p>
+        <p className="tk-stat" data-tone="done"><CheckCircle2 size={26} aria-hidden="true" /><span><strong>{history === 'ready' ? stats.completed : '–'}</strong><small>Completed (7d)</small></span></p>
       </div>
     </div>
 
@@ -412,17 +389,12 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
       {notice && <p role="status" className="nx-notice">{notice}</p>}
 
       {tab === 'folders' ? (openFolder === undefined
-        ? <FolderList folders={folders} tasks={tasks} loaded={foldersLoaded} error={foldersError} onRetry={() => void loadFolders()} onOpen={setOpenFolder} onChanged={reload} />
-        : <FolderDetail folderId={openFolder} folders={folders} foldersLoaded={foldersLoaded} tasks={tasks} tasksLoading={loading} timeZone={zone} onBack={() => setOpenFolder(undefined)} onOpenTask={setEditingId} onAddTask={(folderId) => setCreating({ folderId, title: '' })} onChanged={reload} />)
+        ? <FolderList folders={folders} tasks={tasks} historyReady={history === 'ready'} loaded={foldersLoaded} error={foldersError} onRetry={() => void loadFolders()} onOpen={setOpenFolder} onChanged={reload} />
+        : <FolderDetail folderId={openFolder} folders={folders} foldersLoaded={foldersLoaded} tasks={tasks} tasksLoading={loading} historyReady={history === 'ready'} timeZone={zone} onBack={() => setOpenFolder(undefined)} onOpenTask={setEditingId} onAddTask={(folderId) => setCreating({ folderId, title: '' })} onChanged={reload} />)
       : tab === 'reminders' ? <RemindersPanel reminders={reminders} loaded={remindersLoaded} error={remindersError} timeZone={zone} now={now} onRetry={() => void loadReminders()} onEdit={setEditingReminder} onDelete={setDeletingReminder} onNew={() => setQuick('reminder')} />
       : tab === 'notes' ? <NotesPanel notes={notes} loaded={notesLoaded} error={notesError} timeZone={zone} onRetry={() => void loadNotes()} onOpen={(note) => setNoteSheet({ note })} onNew={() => setNoteSheet({ note: null })} />
       : <div role="tabpanel" aria-label="Tasks">
-        <form className="tk-add" onSubmit={(event) => { event.preventDefault(); void quickAdd(); }}>
-          <button type="submit" className="tk-add-plus" aria-label={quickText.trim() ? 'Add this task' : 'Add a task with details'} disabled={adding || !timeZone}><Plus size={22} aria-hidden="true" /></button>
-          <input value={quickText} onChange={(event) => setQuickText(event.target.value)} placeholder="Add a task…" aria-label="Add a task" maxLength={300} autoComplete="off" disabled={adding} />
-          <button type="button" className="tk-add-more" aria-label="Add with date, folder and estimate" title="Add with details" disabled={!timeZone} onClick={() => { setCreating({ folderId: null, title: quickText.trim() }); setQuickText(''); }}><SlidersHorizontal size={19} aria-hidden="true" /></button>
-          <button type="button" className="tk-add-ai" aria-label="Ask Nexdo to add or plan this" title="Ask Nexdo" onClick={() => { const text = quickText.trim(); askNexdo(creationDay === 'Tomorrow' ? `Add a task for tomorrow${text ? `: ${text}` : ''}` : text ? `Add a task: ${text}` : undefined); setQuickText(''); }}><Sparkles size={22} aria-hidden="true" /></button>
-        </form>
+        <QuickAdd adding={adding} ready={Boolean(timeZone)} actions={quickAddActions} />
 
         {searchOpen && <label className="nx-search tk-search">
           <Search size={18} aria-hidden="true" />
@@ -452,12 +424,14 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
 
         {loading && !tasks.length ? <p role="status" className="nx-status">Loading tasks…</p> : <>
           {loadFailed && <p role="alert" className="nx-error">Couldn’t load your tasks.<button type="button" onClick={() => void loadTasks()}>Retry</button></p>}
+          {wantsHistory && (history === 'failed' ? <p role="alert" className="nx-error">Couldn’t load your completed tasks.<button type="button" onClick={() => void loadTasks()}>Retry</button></p> : <p role="status" className="nx-status">Loading completed tasks…</p>)}
           {view === 'board' && board ? <div className="tk-board">{board.map((column) => <section key={column.key} className="tk-column" data-key={column.key} aria-label={column.title}>
             <h2>{column.title}<span>{column.tasks.length}</span></h2>
-            {column.tasks.length ? <ul>{column.tasks.map((task) => card(task, 'later'))}</ul> : <p className="tk-column-empty">Nothing here.</p>}
+            {column.tasks.length ? <ul>{column.tasks.map((task) => <TaskCard key={task.id} {...rowProps(task, 'later')} />)}</ul> : <p className="tk-column-empty">Nothing here.</p>}
           </section>)}</div>
           : sections.length ? sections.map((section) => {
-            const rows = manual && section.bucket !== 'completed' ? orderedTasks(section.tasks, orders, userId) : section.tasks;
+            const rows = rowsOf(section);
+            const movable = manual && view === 'list' && rows.length > 1 && section.bucket !== 'completed';
             const open = !collapsed.has(section.bucket);
             return <section key={section.bucket} className="tk-section" data-bucket={section.bucket} aria-labelledby={`tk-section-${section.bucket}`}>
               <button type="button" className="tk-section-head" aria-expanded={open} aria-controls={`tk-rows-${section.bucket}`} onClick={() => toggleSection(section.bucket)}>
@@ -467,11 +441,12 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
                 <span className="tk-count">{section.tasks.length} {section.tasks.length === 1 ? 'task' : 'tasks'}</span>
                 {open ? <ChevronUp size={20} aria-hidden="true" /> : <ChevronDown size={20} aria-hidden="true" />}
               </button>
-              {open && <ul id={`tk-rows-${section.bucket}`} className={view === 'grid' ? 'tk-grid' : 'tk-rows'}>{rows.map((task, index) => (view === 'grid' ? card(task, section.bucket) : taskRow(task, section.bucket, rows, index)))}</ul>}
+              {open && <ul id={`tk-rows-${section.bucket}`} className={view === 'grid' ? 'tk-grid' : 'tk-rows'}>{rows.map((task, index) => (view === 'grid' ? <TaskCard key={task.id} {...rowProps(task, section.bucket)} />
+                : <TaskRow key={task.id} {...rowProps(task, section.bucket)} folderName={task.projectId ? folderNames.get(task.projectId) : undefined} movable={movable} first={movable && index === 0} last={movable && index === rows.length - 1} leaving={leavingId === task.id} dropTarget={dropTarget === task.id} />))}</ul>}
             </section>;
-          }) : !loadFailed && <div className="nx-status tk-empty">
+          }) : !loadFailed && !wantsHistory && <div className="nx-status tk-empty">
             <Image src="/tasks/checklist.webp" alt="" width={200} height={154} className="tk-empty-art" />
-            <h2>{filters.search.trim() ? 'No matching tasks' : filtered ? 'Nothing here' : 'You’re all caught up'}</h2>
+            <h2>{applied.search.trim() ? 'No matching tasks' : filtered ? 'Nothing here' : 'You’re all caught up'}</h2>
             <p>{filtered ? 'Try another filter, or add a task.' : 'Add a task above, or ask Nexdo to plan your day.'}</p>
             {filtered && <button type="button" className="nx-outline-button" onClick={() => { setFilters(DEFAULT_TASK_FILTERS); setSearchOpen(false); }}>Show all tasks</button>}
           </div>}
@@ -486,15 +461,15 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
           <button type="button" className="tk-head-link" aria-label="Show completed tasks" title="Show completed tasks" onClick={() => { setTab('tasks'); setView('list'); setFilters({ ...DEFAULT_TASK_FILTERS, status: 'Completed' }); }}><ChevronRight size={20} aria-hidden="true" /></button>
         </div>
         <div className="tk-insight">
-          <svg viewBox="0 0 100 100" className="tk-donut" role="img" aria-label={`${week.percent}% of this week’s tasks completed`}>
+          <svg viewBox="0 0 100 100" className="tk-donut" role="img" aria-label={history === 'ready' ? `${week.percent}% of this week’s tasks completed` : 'Weekly progress is loading'}>
             <defs><linearGradient id="tk-donut-gradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b5cf6" /><stop offset="1" stopColor="#0ea5e9" /></linearGradient></defs>
             <circle cx="50" cy="50" r="42" fill="none" stroke="#ece8fb" strokeWidth="10" />
-            {week.completed > 0 && <circle cx="50" cy="50" r="42" fill="none" stroke="url(#tk-donut-gradient)" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(week.percent / 100) * donut} ${donut}`} transform="rotate(-90 50 50)" />}
-            <text x="50" y="57" textAnchor="middle">{week.percent}%</text>
+            {history === 'ready' && week.completed > 0 && <circle cx="50" cy="50" r="42" fill="none" stroke="url(#tk-donut-gradient)" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(week.percent / 100) * donut} ${donut}`} transform="rotate(-90 50 50)" />}
+            <text x="50" y="57" textAnchor="middle">{history === 'ready' ? `${week.percent}%` : '–'}</text>
           </svg>
-          <div><h3>Weekly Progress</h3><p>{week.total ? <><strong>{week.completed}</strong> of <strong>{week.total}</strong> tasks completed</> : 'No tasks this week yet'}</p></div>
+          <div><h3>Weekly Progress</h3><p>{history !== 'ready' ? (history === 'failed' ? 'Couldn’t load your completed tasks' : 'Loading your week…') : week.total ? <><strong>{week.completed}</strong> of <strong>{week.total}</strong> tasks completed</> : 'No tasks this week yet'}</p></div>
         </div>
-        <ol className="tk-bars" aria-label="Tasks completed each day this week">{week.days.map((count, index) => <li key={WEEKDAYS[index]} className={index === week.todayIndex ? 'is-today' : index > week.todayIndex ? 'is-future' : ''} aria-label={`${WEEKDAYS[index]}: ${count} completed`}>
+        <ol className="tk-bars" aria-label="Tasks completed each day this week">{week.days.map((count, index) => <li key={WEEKDAYS[index]} className={index === week.todayIndex ? 'is-today' : index > week.todayIndex ? 'is-future' : ''} aria-label={history === 'ready' ? `${WEEKDAYS[index]}: ${count} completed` : WEEKDAYS[index]}>
           <span style={{ height: `${Math.max(8, Math.round((count / peak) * 100))}%` }} data-zero={count === 0} />
           <small>{WEEKDAYS[index]}</small>
         </li>)}</ol>

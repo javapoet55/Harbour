@@ -346,7 +346,7 @@ export function buildConversationalTurn(plan: AgentPlan, confirmation?: { prompt
 export async function runConversationalAgent(userId: string, transcript: string, confirmActionId?: string, rejectActionId?: string, contextActionId?: string): Promise<AssistantTurn> {
   const moduleTurn = await moduleConversation(userId, transcript, confirmActionId, rejectActionId, contextActionId);
   if (moduleTurn) return moduleTurn;
-  const executive = await handleExecutiveTurn(userId, transcript, { confirmActionId, rejectActionId, contextActionId }, explainExecutiveRecommendation);
+  const executive = await handleExecutiveTurn(userId, transcript, { confirmActionId, rejectActionId, contextActionId });
   if (executive) return executive;
   const deterministic = parseIntent(transcript);
   if (!confirmActionId && ['BRIEF_ME', 'LIST_THIS_WEEK', 'LIST_DEADLINES', 'LIST_TODAY', 'LIST_HIGH_PRIORITY', 'SCHEDULE_INTELLIGENCE'].includes(deterministic.intent)) return runAssistantTurn(userId, transcript);

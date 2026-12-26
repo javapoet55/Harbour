@@ -69,7 +69,12 @@ describe('account-scoped projects and task assignment', () => {
     const reminder = { title: 'Voice-created reminder', scheduledAt };
     const created = await executeVoiceTool(userId, 'folder-voice', 'task', 'create_task', task, folder.id);
     expect(created).toMatchObject({ success: true, task: { projectId: folder.id } });
-    expect(await executeVoiceTool(userId, 'folder-voice', 'task', 'create_task', task, folder.id)).toMatchObject(created);
+    if (!("task" in created)) throw new Error("Expected a saved voice task");
+    // A replay verifies the saved row without repeating reminder or calendar delivery.
+    expect(await executeVoiceTool(userId, 'folder-voice', 'task', 'create_task', task, folder.id)).toMatchObject({
+      success: true, verified: true, task: created.task,
+      warnings: ['Saved in NexDo. Check reminders and connected calendar sync separately.'],
+    });
     expect(await executeVoiceTool(userId, 'folder-voice', 'reminder', 'create_reminder', reminder, folder.id))
       .toMatchObject({ success: true, task: { projectId: folder.id } });
     expect(await executeVoiceTool(userId, 'folder-voice', 'unowned', 'create_task', task, privateFolder.id))

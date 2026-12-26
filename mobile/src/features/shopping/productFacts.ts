@@ -263,6 +263,7 @@ export function swapReplacing(originalId: string, alternative: ShoppingAlternati
     barcode: alternative.facts?.barcode ?? null,
     brand: alternative.facts?.brand ?? null,
     imageData: null,
+    imageRef: undefined,
   };
   return { ...list, items };
 }
