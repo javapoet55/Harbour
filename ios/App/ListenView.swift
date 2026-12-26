@@ -8,6 +8,13 @@ struct ListenView: View {
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
+        Text("Watch, Hear, and Personalize.")
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(Color.listenDetail)
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.horizontal)
+          .padding(.bottom, 4)
         ListenTabs(value: $store.tab)
         ScrollView {
           // Keep the horizontal selectors mounted during vertical scrolling.
@@ -29,7 +36,7 @@ struct ListenView: View {
         }.background(Color.listenPage)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
           .id(store.tab).refreshable { await refreshPage() }
-      }.background(Color.listenPage).navigationTitle("NexDo Listen").navigationBarTitleDisplayMode(.inline)
+      }.background(Color.listenPage).navigationTitle("NexDo Discover").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .topBarLeading) {
             Button("Interests", systemImage: "slider.horizontal.3") { store.showTopics = true }
