@@ -1,0 +1,401 @@
+import SwiftUI
+import AVFoundation
+import LiveKit
+
+private struct BriefConfiguration: Decodable, Sendable {
+    let enabled: Bool
+    let persona, owner: String
+    var name: String { persona.capitalized }
+}
+
+private struct BriefFacts: Codable, Sendable {
+    struct Card: Codable, Sendable { let title, detail: String }
+    let heading, localNow, timeZone: String
+    let cards: [Card]
+    let warnings: [String]
+    let total: Int
+}
+
+private struct BriefSession: Decodable, Sendable {
+    let token, opening: String
+    let facts: BriefFacts
+}
+
+struct LiveBriefEntry: View {
+    @Environment(AppModel.self) private var model
+    @State private var config: BriefConfiguration?
+    @State private var presenting = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let config, config.enabled, config.owner == model.profile?.id {
+                Button { presenting = true } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "waveform.circle.fill").font(.largeTitle)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Talk to \(config.name)").font(.headline)
+                            Text("Hear today’s brief and ask about your schedule").font(.subheadline)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .padding().foregroundStyle(.white)
+                    .background(LinearGradient(colors: [Color(red: 0.1, green: 0.17, blue: 0.34), .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(.plain)
+                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config).environment(model) }
+            }
+        }
+        .task(id: model.profile?.id) {
+            config = try? await model.momentAPI.request("/api/live-brief", timeout: 10)
+        }
+    }
+}
+
+private struct BriefConversation: View {
+    let config: BriefConfiguration
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var call = BriefCall()
+    @State private var question = ""
+    @State private var length = "standard"
+    @State private var selected: Int?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("\(config.name) · AI assistant").font(.headline)
+                Spacer()
+                Button("Close", systemImage: "xmark.circle.fill") { call.stop(); dismiss() }
+                    .labelStyle(.iconOnly).font(.title)
+            }
+            if call.active {
+                ZStack {
+                    if let track = call.video {
+                        SwiftUIVideoView(track).clipShape(RoundedRectangle(cornerRadius: 22))
+                    } else { ProgressView("Preparing your brief…") }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    Text(call.caption.isEmpty ? "Interrupt anytime or type a question." : call.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let facts = call.facts {
+                        Text("\(facts.heading) · \(facts.timeZone)").font(.caption).foregroundStyle(.secondary)
+                        ForEach(facts.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+                        ScrollView(.horizontal) {
+                            HStack {
+                                ForEach(facts.cards.indices, id: \.self) { index in
+                                    let card = facts.cards[index]
+                                    Button {
+                                        selected = selected == index ? nil : index
+                                    } label: {
+                                        VStack(alignment: .leading) {
+                                            Text(card.title).font(.headline)
+                                            Text(card.detail).font(.subheadline).lineLimit(selected == index ? nil : 2)
+                                        }.frame(width: 200, alignment: .leading).padding()
+                                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }.frame(maxHeight: 210)
+                if call.ready {
+                    HStack {
+                        TextField("When am I free?", text: $question).textFieldStyle(.roundedBorder)
+                            .onSubmit { send() }
+                        Button("Send", systemImage: "paperplane.fill") { send() }.labelStyle(.iconOnly)
+                    }
+                }
+                HStack {
+                    if call.ready {
+                        Button(call.muted ? "Unmute" : "Mute", systemImage: call.muted ? "mic.slash" : "mic") { call.toggleMute() }
+                        Button("Interrupt", systemImage: "stop.fill") { call.interrupt() }
+                    }
+                    Button("End", systemImage: "phone.down.fill") { call.stop(); dismiss() }.tint(.red)
+                }.buttonStyle(.borderedProminent).controlSize(.large)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        Image(systemName: "waveform.circle.fill").font(.system(size: 60)).foregroundStyle(.mint)
+                        Text("Your day, in conversation").font(.largeTitle.bold())
+                        Text("Ask about tasks, conflicts or free time. \(config.name) can read your schedule and can’t make changes.")
+                        Picker("Brief length", selection: $length) {
+                            Text("Quick").tag("quick")
+                            Text("Standard").tag("standard")
+                            Text("Detailed").tag("detailed")
+                        }.pickerStyle(.segmented)
+                        Text("Starting shares your first name, microphone audio, typed questions and relevant task and calendar details with Nuance Labs for this call. Your camera stays off. Calls last up to five minutes.").foregroundStyle(.secondary)
+                        Button("Allow and start brief") { call.start(model: model, config: config, length: length) }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                        Button("Return to Today") { dismiss() }
+                    }.padding(.vertical, 24)
+                }
+            }
+            if !call.notice.isEmpty { Text(call.notice).font(.callout).foregroundStyle(.orange) }
+        }
+        .padding().background(Color(red: 0.06, green: 0.09, blue: 0.19).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .onDisappear { call.stop() }
+        .onChange(of: phase) { _, value in if value == .background { call.stop("Call ended in the background.") } }
+        .onChange(of: model.profile?.id) { _, value in if value != config.owner { call.stop(); dismiss() } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in call.stop("Time zone changed. Restart your brief.") }
+    }
+
+    private func send() {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, call.ready else { return }
+        call.ask(String(text.prefix(450)))
+        question = ""
+    }
+}
+
+@MainActor private final class BriefCall: NSObject, ObservableObject, RoomDelegate {
+    @Published var active = false
+    @Published var ready = false
+    @Published var muted = false
+    @Published var video: VideoTrack?
+    @Published var caption = ""
+    @Published var notice = ""
+    @Published var facts: BriefFacts?
+    private var room: Room?
+    private var poll: Task<Void, Never>?
+    private var idle: Task<Void, Never>?
+    private var lastActivity = Date()
+    private var session: BriefSession?
+    private var api: APIClient?
+    private var owner = ""
+    private var conversation = ""
+    private var admitted = false
+    private var toggling = false
+    private var parts: [String] = []
+    private var pending: [String: [[String: Any]]] = [:]
+    private var handled = Set<String>()
+
+    func start(model: AppModel, config: BriefConfiguration, length: String) {
+        guard !active else { return }
+        let room = Room(delegate: self)
+        self.room = room
+        active = true
+        notice = ""
+        owner = config.owner
+        let api = model.momentAPI
+        self.api = api
+        lastActivity = Date()
+        idle = Task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                if Date().timeIntervalSince(lastActivity) > 90 { stop("Call ended after 90 seconds of inactivity."); return }
+            }
+        }
+        poll = Task {
+            do {
+                guard await AVAudioApplication.requestRecordPermission() else {
+                    if self.room === room { stop("Allow microphone access in Settings, or use Ask NexDo.") }
+                    return
+                }
+                try Task.checkCancellation()
+                try await model.synchronizeDeviceTimeZone(checkServer: true)
+                guard model.profile?.id == config.owner, self.room === room else { throw APIError.signedOut }
+                let zone = TimeZone.autoupdatingCurrent.identifier
+                let body: [String: Any] = ["owner": owner, "consent": true, "timeZone": zone, "length": length]
+                let result: BriefSession = try await api.request("/api/live-brief", method: "POST", body: JSONSerialization.data(withJSONObject: body), timeout: 25)
+                try Task.checkCancellation()
+                session = result
+                facts = result.facts
+                let created: Created = try await vendor("/conversation", token: result.token,
+                    body: JSONSerialization.data(withJSONObject: ["timezone": zone, "max_session_seconds": 300]))
+                try Task.checkCancellation()
+                conversation = created.id
+                var after = 0
+                while !Task.isCancelled {
+                    let page: Page = try await vendor("/conversation/\(created.id)/events?after=\(after)", token: result.token)
+                    try Task.checkCancellation()
+                    for event in page.events where event.id > after {
+                        after = event.id
+                        if event.type == "ended" { stop("Call ended."); return }
+                        if event.type == "admitted", !admitted, let url = event.livekit_url, url.hasPrefix("wss://"), let token = event.token {
+                            admitted = true
+                            Task {
+                                do {
+                                    try await room.connect(url: url, token: token)
+                                    guard self.room === room else { await room.disconnect(); return }
+                                    try await room.localParticipant.setMicrophone(enabled: true)
+                                } catch { if self.room === room { stop("Unable to join. Check your microphone or use Ask NexDo.") } }
+                            }
+                        }
+                    }
+                }
+            } catch {
+                if self.room === room { stop("Couldn’t connect to the live brief. Try again or use Ask NexDo.") }
+            }
+        }
+    }
+
+    private struct Created: Decodable { let id: String }
+    private struct Page: Decodable {
+        struct Event: Decodable { let id: Int; let type: String; let livekit_url, token: String? }
+        let events: [Event]
+    }
+
+    private func vendor<T: Decodable>(_ path: String, token: String, body: Data? = nil) async throws -> T {
+        var request = URLRequest(url: URL(string: "https://api.nuancelabs.ai" + path)!)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 35
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw APIError.invalidResponse }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func stop(_ message: String = "") {
+        poll?.cancel(); idle?.cancel()
+        poll = nil; idle = nil
+        let previous = room
+        if !conversation.isEmpty, !admitted, let token = session?.token,
+           let url = URL(string: "https://api.nuancelabs.ai/conversation/\(conversation)/abandon") {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.httpBody = Data()
+            URLSession.shared.dataTask(with: request).resume()
+        }
+        room = nil; api = nil; session = nil; facts = nil; video = nil
+        active = false; ready = false; muted = false; toggling = false; admitted = false
+        caption = ""; notice = message; conversation = ""
+        pending.removeAll(); parts.removeAll(); handled.removeAll()
+        if let previous {
+            Task {
+                _ = try? await previous.localParticipant.setMicrophone(enabled: false)
+                try? await previous.localParticipant.publish(data: Data(#"{"type":"session.close"}"#.utf8), options: DataPublishOptions(topic: "nuance_live", reliable: true))
+                await previous.disconnect()
+            }
+        }
+    }
+
+    func toggleMute() {
+        guard let room, !toggling else { return }
+        toggling = true
+        let next = !muted
+        Task {
+            do {
+                try await room.localParticipant.setMicrophone(enabled: !next)
+                if self.room === room { muted = next; toggling = false }
+            } catch { if self.room === room { stop("Unable to change microphone state. Call ended.") } }
+        }
+    }
+
+    private func publish(_ event: [String: Any], to room: Room) async throws {
+        guard self.room === room else { throw CancellationError() }
+        let data = try JSONSerialization.data(withJSONObject: event)
+        try await room.localParticipant.publish(data: data, options: DataPublishOptions(topic: "nuance_live", reliable: true))
+    }
+
+    func interrupt() {
+        guard let room else { return }
+        Task { try? await publish(["type": "session.output_audio.interrupt"], to: room) }
+    }
+
+    func ask(_ text: String) {
+        guard let room else { return }
+        lastActivity = Date(); caption = ""
+        Task {
+            do {
+                try await publish(["type": "session.output_audio.interrupt"], to: room)
+                try await publish(["type": "response.item.create", "item": ["type":"message", "role":"user", "content":text]], to: room)
+                try await publish(["type":"response.create"], to: room)
+            } catch { if self.room === room { notice = "Could not send your question." } }
+        }
+    }
+
+    nonisolated func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
+        Task { @MainActor in if self.room === room { self.stop("Call ended.") } }
+    }
+
+    nonisolated func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
+        guard let track = publication.track as? VideoTrack else { return }
+        Task { @MainActor in if self.room === room { self.video = track } }
+    }
+
+    nonisolated func room(_ room: Room, participant: RemoteParticipant?, didReceiveData data: Data, forTopic topic: String, encryptionType: EncryptionType) {
+        if topic == "clock-sync" {
+            let now = Date().timeIntervalSince1970
+            guard var ping = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  ping["type"] as? String == "clock_sync_ping" else { return }
+            ping["type"] = "clock_sync_pong"; ping["t1"] = now; ping["t2"] = Date().timeIntervalSince1970
+            guard let bytes = try? JSONSerialization.data(withJSONObject: ping) else { return }
+            Task { try? await room.localParticipant.publish(data: bytes, options: DataPublishOptions(topic: topic, reliable: true)) }
+        } else if topic == "nuance_live" {
+            Task { @MainActor in if self.room === room { self.receive(data, room: room) } }
+        }
+    }
+
+    private func receive(_ data: Data, room: Room) {
+        guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = event["type"] as? String else { return }
+        switch type {
+        case "message.part":
+            guard let index = event["index"] as? Int, let count = event["count"] as? Int,
+                  (1...256).contains(count), let text = event["text"] as? String else { return }
+            if index == 0 { parts.removeAll() }
+            guard index == parts.count else { return }
+            parts.append(text)
+            if parts.count == count {
+                let bytes = Data(parts.joined().utf8); parts.removeAll()
+                receive(bytes, room: room)
+            }
+        case "session.started":
+            guard let session, !ready else { return }
+            ready = true; lastActivity = Date()
+            Task {
+                do { try await publish(["type":"response.create","response":["instructions":session.opening]], to: room) }
+                catch { if self.room === room { stop("Couldn’t start your briefing.") } }
+            }
+        case "session.input_transcript.delta": caption = ""; lastActivity = Date()
+        case "session.output_transcript.delta":
+            lastActivity = Date()
+            caption = String((caption + (event["delta"] as? String ?? "")).suffix(200))
+        case "session.closed": stop("Call ended.")
+        case "error", "response.failed": notice = "I couldn’t check that. Please ask again."
+        case "response.event":
+            guard let id = event["delegation_id"] as? String, let inner = event["event"] as? [String: Any] else { return }
+            if inner["type"] as? String == "response.output_item.done",
+               let item = inner["item"] as? [String: Any], item["type"] as? String == "function_call",
+               let key = item["call_id"] as? String, handled.insert(key).inserted {
+                pending[id, default: []].append(item)
+            }
+            if inner["type"] as? String == "response.completed", let calls = pending.removeValue(forKey: id) {
+                Task { await answer(calls, room: room) }
+            }
+        default: break
+        }
+    }
+
+    private func answer(_ calls: [[String: Any]], room: Room) async {
+        guard let api, let zone = session?.facts.timeZone else { return }
+        do {
+            for item in calls {
+                guard self.room === room, let id = item["call_id"] as? String else { return }
+                var output = #"{"error":{"message":"Schedule unavailable. Do not guess."}}"#
+                if item["name"] as? String == "read_schedule", let raw = item["arguments"] as? String,
+                   let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+                    let body: [String: Any] = ["owner":owner, "consent":true, "timeZone":zone, "tool":["name":"read_schedule","arguments":args]]
+                    do {
+                        let result: BriefFacts = try await api.request("/api/live-brief", method:"POST", body: JSONSerialization.data(withJSONObject:body), timeout:15)
+                        guard self.room === room else { return }
+                        facts = result
+                        output = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+                    } catch APIError.signedOut { stop("Please sign in again."); return }
+                    catch APIError.server(409, _) { stop("Account or time zone changed. Restart the brief."); return }
+                    catch { notice = "Schedule unavailable. Please try again." }
+                }
+                try await publish(["type":"response.item.create","item":["type":"function_call_output","call_id":id,"output":output]], to:room)
+            }
+            try await publish(["type":"response.create"], to:room)
+        } catch { if self.room === room { stop("The live connection was interrupted.") } }
+    }
+}

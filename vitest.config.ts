@@ -28,6 +28,7 @@ export default defineConfig({
     env: {
       HARBOR_DATABASE_URL: process.env.HARBOR_DATABASE_URL,
       BRANDFETCH_API_KEY: '',
+      NUANCE_API_KEY: '', NUANCE_PERSONA_ID: '', NUANCE_LIVE_ENABLED: 'false',
       BRANDFETCH_CLIENT_ID: '',
       VAPID_PUBLIC_KEY: '',
       VAPID_PRIVATE_KEY: '',
