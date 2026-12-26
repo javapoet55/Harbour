@@ -6,7 +6,8 @@ struct RootView: View {
     @StateObject private var model: AppModel
     @StateObject private var moments: ImportantMomentsStore
     init() {
-        let model = AppModel()
+        let origin = AppEnvironment.apiBaseURL
+        let model = AppModel(api: try! APIClient(baseURL: origin, store: KeychainSessionStore(origin: origin)))
         _model = StateObject(wrappedValue: model)
         _moments = StateObject(wrappedValue: ImportantMomentsStore(api: model.momentAPI))
     }
@@ -86,13 +87,9 @@ struct RootView: View {
                 TaskDesignPreview()
             } else if ProcessInfo.processInfo.arguments.contains("-email-verification-preview") {
                 NavigationStack { EmailVerificationView(pending: PendingEmailVerification(email: "preview@example.com", reason: .codeSent), showsCancel: true) }
-            } else if model.profile != nil {
-                authenticatedTabs
-            } else { entryFlow }
+            } else { accountFlow }
             #else
-            if model.profile != nil {
-                authenticatedTabs
-            } else { entryFlow }
+            accountFlow
             #endif
         }
         .environmentObject(model)
@@ -123,7 +120,7 @@ struct RootView: View {
         .sheet(item: $taskActions.route) { route in
             TaskActionView(actionID: route.id, preferred: route.preferred).environmentObject(model)
         }
-        .overlay(alignment: .top) { if model.busy { ProgressView("Updating…").padding(8).background(.regularMaterial, in: Capsule()).accessibilityAddTraits(.updatesFrequently) } }
+        .overlay(alignment: .top) { if model.busy && model.startup == .ready { ProgressView("Updating…").padding(8).background(.regularMaterial, in: Capsule()).accessibilityAddTraits(.updatesFrequently) } }
         .alert("Unable to complete request", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
@@ -131,6 +128,25 @@ struct RootView: View {
             BugReportCoordinator.shared.configure(model: model, active: value == .active)
             if value == .active && model.profile != nil { model.refreshNextAction(); Task { await model.refresh(); await moments.refresh() } }
             else if value != .active { model.invalidateNextAction() }
+        }
+    }
+
+    @ViewBuilder private var accountFlow: some View {
+        switch model.startup {
+        case .checking:
+            ProgressView("Checking your session…")
+                .task { await model.restoreSignIn() }
+        case .retry:
+            ContentUnavailableView {
+                Label("Couldn’t check your session", systemImage: "person.crop.circle")
+            } description: {
+                Text("Unlock your iPhone and check your connection, then try again.")
+            } actions: {
+                Button("Try Again") { Task { await model.restoreSignIn() } }.buttonStyle(.borderedProminent)
+                Button("Sign Out", role: .destructive) { Task { await model.abandonRestore() } }
+            }
+        case .ready:
+            if model.profile != nil { authenticatedTabs } else { entryFlow }
         }
     }
 

@@ -179,7 +179,7 @@ final class AppModel: ObservableObject {
     private var profileRevision = 0
     private var photoSaveInProgress = false
     private var focusCompletion: Task<Void, Never>?
-    // Ephemeral cookie session: credentials are never written to preferences, files, or logs.
+    // Only the live app opts into Keychain persistence. Preview clients stay ephemeral.
     var momentAPI: APIClient { api }
     private let api: APIClient
     private let weatherClient = WeatherClient()
@@ -413,8 +413,42 @@ final class AppModel: ObservableObject {
         return result.results.isEmpty ? "No calendars connected yet." : "Calendars synchronized."
     }
 
-    private func finishAuthentication() async throws {
-        let response: ProfileResponse = try await api.request("/api/me")
+    enum Startup { case checking, retry, ready }
+    @Published private(set) var startup: Startup = .checking
+
+    func restoreSignIn() async {
+        guard startup != .ready, !busy else { return }
+        startup = .checking
+        busy = true
+        defer { busy = false }
+        do {
+            if try await api.restoreSession() {
+                try await finishAuthentication(restoring: true)
+            }
+        } catch APIError.signedOut {
+            await reset()
+        } catch {
+            // Connectivity and locked Keychain errors must not sign the user out.
+            if profile == nil { startup = .retry; return }
+            self.error = error.localizedDescription
+        }
+        startup = .ready
+    }
+
+    func abandonRestore() async {
+        await reset()
+        startup = .ready
+    }
+
+    private func finishAuthentication(restoring: Bool = false) async throws {
+        let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
+        if !restoring {
+            do { try await api.saveSession() }
+            catch {
+                await api.forgetSavedSession()
+                self.error = "Signed in for now. NexDo couldn’t save your session in Keychain. You may need to sign in again after restarting."
+            }
+        }
         seenWellnessGuides.removeAll()
         profile = response.user
         try await synchronizeDeviceTimeZone()
@@ -1141,7 +1175,8 @@ final class AppModel: ObservableObject {
     func logout() async {
         guard !busy else { return }
         busy = true
-        // Local logout succeeds even without connectivity. The server session expires independently.
+        // Remove persisted access before a possibly slow or offline logout request.
+        await api.forgetSavedSession()
         let _: Ignore? = try? await api.request("/api/auth/logout", method: "POST")
         await reset(); busy = false
     }
