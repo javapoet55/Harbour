@@ -126,11 +126,11 @@ struct RootView: View {
         } message: { Text(model.error ?? "") }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
             guard phase == .active, model.profile != nil else { return }
-            Task { await model.refresh(); model.refreshNextAction(); await moments.refresh() }
+            Task { await model.refresh(waitForTimeZone: true); model.refreshNextAction(); await moments.refresh() }
         }
         .onChange(of: phase) { _, value in
             BugReportCoordinator.shared.configure(model: model, active: value == .active)
-            if value == .active && model.profile != nil { Task { await model.refresh(); model.refreshNextAction(); await moments.refresh() } }
+            if value == .active && model.profile != nil { Task { await model.refresh(waitForTimeZone: true); model.refreshNextAction(); await moments.refresh() } }
             else if value != .active { model.invalidateNextAction() }
         }
     }
@@ -1549,7 +1549,7 @@ private struct TodayView: View {
             .navigationTitle("Needs your attention")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
-            .refreshable { await model.refresh(); await model.refreshScheduleIntelligence() }
+            .refreshable { await model.refresh(waitForTimeZone: true); await model.refreshScheduleIntelligence() }
         }
     }
 
