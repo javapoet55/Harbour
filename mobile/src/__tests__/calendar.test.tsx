@@ -1043,7 +1043,7 @@ describe('Calendar keeps its views', () => {
   it('leaves the search field, filter button and creation cards mounted while the screen redraws', async () => {
     mockIntelligence.mockResolvedValue(intelligenceToday([CONFLICT]));
     await renderCalendar();
-    await waitFor(() => expect(screen.getByTestId('calendar-intelligence')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('calendar-intelligence-heading')).toHaveTextContent('Review schedule conflicts'));
     const filters = screen.getByTestId('calendar-filters');
     const card = screen.getByTestId('calendar-intelligence');
 
