@@ -1410,6 +1410,8 @@ private struct TodayView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.nexdoIndigo.opacity(0.12)))
 
+                        LiveBriefEntry()
+
                         TodayQuickAccess(onPlanWeek: onPlanWeek) { showingWeeklySummary = true }
 
                         TodayIntelligenceCard(

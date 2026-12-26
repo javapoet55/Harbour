@@ -4,7 +4,7 @@ import { contentSecurityPolicy, createNonce, cspHeaderName } from './csp';
 const directive = (policy: string, name: string) => policy.split('; ').find((part) => part.startsWith(`${name} `) || part === name);
 
 describe('content security policy', () => {
-  const policy = contentSecurityPolicy('abc123', { development: false });
+  const policy = contentSecurityPolicy('abc123', { development: false, liveBrief:false });
 
   it('runs only scripts that carry the nonce or are loaded by one that does', () => {
     const scripts = directive(policy, 'script-src')!;
@@ -28,6 +28,12 @@ describe('content security policy', () => {
   it('allows only the sign-up bot check as a third party', () => {
     const hosts = policy.match(/https:\/\/[^\s;]+/g) ?? [];
     expect([...new Set(hosts)]).toEqual(['https://challenges.cloudflare.com']);
+  });
+
+  it('limits live media signaling to approved hosts when configured', () => {
+    const live = contentSecurityPolicy('abc123', { development:false, liveBrief:true });
+    expect(directive(live,'connect-src')).toBe("connect-src 'self' https://*.nuancelabs.ai wss://*.nuancelabs.ai https://*.livekit.cloud wss://*.livekit.cloud");
+    expect(directive(live,'script-src')).toBe(directive(policy,'script-src'));
   });
 
   it('relaxes only what the development server needs', () => {

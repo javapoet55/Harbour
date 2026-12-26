@@ -1,0 +1,141 @@
+.lb-launch,
+.lb-head,
+.lb-actions,
+.lb-dialog form,
+.lb-dialog button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lb-launch {
+  width: 100%;
+  padding: 16px 20px;
+  margin: 12px 0;
+  border-radius: 20px;
+  background: linear-gradient(115deg, #182b55, #46378a);
+  color: white;
+  text-align: left;
+  box-shadow: 0 6px 18px #15265418;
+}
+.lb-launch span:first-of-type {
+  flex: 1;
+}
+.lb-launch small {
+  display: block;
+  color: #dddffa;
+}
+.lb-launch span:last-child {
+  font-size: 0.9rem;
+}
+.lb-dialog {
+  margin: auto;
+  width: min(520px, 100vw);
+  max-height: 96dvh;
+  overflow: auto;
+  border-radius: 26px;
+  background: #101832;
+  color: white;
+  padding: 18px;
+  color-scheme: dark;
+}
+.lb-dialog::backdrop {
+  background: #050d22b8;
+  backdrop-filter: blur(8px);
+}
+.lb-head {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.lb-dialog video {
+  width: 100%;
+  height: clamp(180px, 38dvh, 420px);
+  object-fit: cover;
+  border-radius: 18px;
+  background: #1f2847;
+}
+.lb-ready {
+  display: grid;
+  gap: 18px;
+  padding: 22px 10px;
+}
+.lb-ready h2 {
+  font-size: 1.6rem;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.lb-ready p,
+.lb-dialog small {
+  color: #ccd6f6;
+}
+.lb-dialog select,
+.lb-dialog input,
+.lb-dialog button {
+  padding: 11px;
+  border-radius: 16px;
+  background: #293655;
+  min-height: 44px;
+}
+.lb-dialog button {
+  justify-content: center;
+}
+.lb-dialog button:hover {
+  filter: brightness(1.2);
+}
+.lb-ready .lb-start {
+  background: #b5e9dd;
+  color: #112b39;
+  font-weight: 700;
+}
+.lb-ready a {
+  text-align: center;
+  text-decoration: underline;
+}
+.lb-actions {
+  justify-content: center;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.lb-actions .lb-end {
+  background: #bc3048;
+}
+.lb-dialog input {
+  min-width: 0;
+  flex: 1;
+}
+.lb-caption {
+  min-height: 3em;
+  max-height: 5em;
+  overflow: auto;
+  font-size: 1.05rem;
+  margin-block: 10px;
+}
+.lb-facts > div {
+  display: flex;
+  gap: 10px;
+  overflow: auto;
+  padding: 8px 0 14px;
+}
+.lb-facts details {
+  background: #253354;
+  padding: 12px 14px;
+  border-radius: 15px;
+  min-width: 190px;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+}
+.lb-facts summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.lb-dialog [role='status'] {
+  margin: 10px;
+  color: #ffddae;
+}
+.lb-facts summary small {
+  display: block;
+  font-weight: 400;
+  margin-top: 5px;
+}
+.lb-facts .lb-current {
+  box-shadow: inset 0 0 0 2px #b5e9dd;
+}

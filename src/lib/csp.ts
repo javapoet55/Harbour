@@ -9,9 +9,11 @@ export function createNonce() {
   return btoa(String.fromCharCode(...bytes));
 }
 
-export function contentSecurityPolicy(nonce: string, options: { development?: boolean } = {}) {
+export function contentSecurityPolicy(nonce: string, options: { development?: boolean; liveBrief?: boolean } = {}) {
   const development = options.development ?? process.env.NODE_ENV !== 'production';
-  // Cloudflare Turnstile (the sign-up bot check) is the only third party the pages load.
+  // Nuance serves the control API and assigns the media region when the call starts.
+  const live = (options.liveBrief ?? process.env.NUANCE_LIVE_ENABLED === 'true')
+    ? ' https://*.nuancelabs.ai wss://*.nuancelabs.ai https://*.livekit.cloud wss://*.livekit.cloud' : '';
   const turnstile = 'https://challenges.cloudflare.com';
   const directives = [
     "default-src 'self'",
@@ -23,7 +25,7 @@ export function contentSecurityPolicy(nonce: string, options: { development?: bo
     // Profile photos are data: URLs, voice recordings blob: URLs, store logos come from https hosts.
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    `connect-src 'self'${development ? ' ws: wss:' : ''}`,
+    `connect-src 'self'${live}${development ? ' ws: wss:' : ''}`,
     "media-src 'self' blob: data:",
     "worker-src 'self' blob:",
     "manifest-src 'self'",

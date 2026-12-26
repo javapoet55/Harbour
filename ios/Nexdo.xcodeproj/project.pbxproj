@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		10F35F4F304E3F3500D2D029 /* Media.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10F35F4E304E3F3500D2D029 /* Media.xcassets */; };
 		B00000000000000000000001 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = B00000000000000000000002 /* WebRTC */; };
+		A90000000000000000000001 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000002 /* LiveKit */; };
 		F10000000000000000000001 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = F10000000000000000000002 /* FirebaseAnalytics */; };
 		F20000000000000000000001 /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = F20000000000000000000002 /* FirebaseCrashlytics */; };
 /* End PBXBuildFile section */
@@ -42,6 +43,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B00000000000000000000001 /* WebRTC in Frameworks */,
+				A90000000000000000000001 /* LiveKit in Frameworks */,
 				F10000000000000000000001 /* FirebaseAnalytics in Frameworks */,
 				F20000000000000000000001 /* FirebaseCrashlytics in Frameworks */,
 			);
@@ -101,6 +103,7 @@
 			name = Nexdo;
 			packageProductDependencies = (
 				B00000000000000000000002 /* WebRTC */,
+				A90000000000000000000002 /* LiveKit */,
 				F10000000000000000000002 /* FirebaseAnalytics */,
 				F20000000000000000000002 /* FirebaseCrashlytics */,
 			);
@@ -160,6 +163,7 @@
 			mainGroup = A00000000000000000000004;
 			packageReferences = (
 				B00000000000000000000003 /* XCRemoteSwiftPackageReference "WebRTC" */,
+				A90000000000000000000003 /* XCRemoteSwiftPackageReference "LiveKit" */,
 				F10000000000000000000003 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 			);
 			productRefGroup = A00000000000000000000005 /* Products */;
@@ -497,6 +501,11 @@
 				version = 12.19.2;
 			};
 		};
+		A90000000000000000000003 = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/livekit/client-sdk-swift.git";
+			requirement = { kind = exactVersion; version = 2.21.0; };
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -514,6 +523,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = F10000000000000000000003 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseCrashlytics;
+		};
+		A90000000000000000000002 = {
+			isa = XCSwiftPackageProductDependency;
+			package = A90000000000000000000003;
+			productName = LiveKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
