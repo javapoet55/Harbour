@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ProductLabel } from './product-label';
 import { Check, Copy, Link2, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   CATEGORIES, copiedItems, isOriginalItem, itemCount, listInput, previousList, shareText, shareUrl,
@@ -141,19 +142,30 @@ export function ItemEditorSheet({ item, onSave, onDelete, onClose }: {
   const [quantity, setQuantity] = useState(item.quantity);
   const [size, setSize] = useState(item.size);
   const [notes, setNotes] = useState(item.notes);
+  const [brand,setBrand]=useState(item.brand??'');
   const canSave = name.trim() !== '';
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSave) return;
-    onSave({ ...item, name: name.trim(), category, quantity: quantity.trim() || '1', size: size.trim(), notes: notes.trim() });
+    onSave({ ...item, brand:brand.trim()||null, name: name.trim(), category, quantity: quantity.trim() || '1', size: size.trim(), notes: notes.trim() });
   }
 
-  return <Sheet title="Edit Item" onClose={onClose} onSubmit={submit} footer={<>
-    <button type="button" className="nx-secondary" onClick={onDelete}><Trash2 size={18} aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 6 }} />Delete</button>
+  return <Sheet title={item.name?"Edit Item":"Add item"} onClose={onClose} onSubmit={submit} footer={<>
+    <button type="button" className="nx-secondary" hidden={!item.name} onClick={onDelete}><Trash2 size={18} aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 6 }} />Delete</button>
     <button type="submit" className="nx-primary" disabled={!canSave}>Save</button>
   </>}>
     <div className="nx-form-card">
+      <details className="web-section" open={!item.name}><summary>Product label</summary>
+        <ProductLabel apply={fields=>{
+          if(fields.name)setName(fields.name);
+          if(fields.category)setCategory(fields.category);
+          if(fields.brand)setBrand(fields.brand);
+          if(fields.size)setSize(fields.size);
+          if(fields.notes)setNotes(fields.notes);
+        }}/>
+      </details>
+      <label className="nx-label">Brand<input className="nx-field" maxLength={120} value={brand} onChange={e=>setBrand(e.target.value)}/></label>
       <div>
         <label className="nx-label" htmlFor="sp-item-name">ITEM</label>
         <input id="sp-item-name" className="nx-field" required maxLength={120} autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />

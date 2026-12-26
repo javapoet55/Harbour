@@ -1,4 +1,5 @@
 'use client';
+import { VoiceAdd } from './voice-add';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
@@ -397,6 +398,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
           <button type="button" role="tab" aria-selected={tab === 'notes'} onClick={() => setTab('notes')}><FileText size={20} aria-hidden="true" />Notes</button>
         </div>
         {tab === 'tasks' && <div className="tk-tools">
+          {timeZone && <VoiceAdd zone={timeZone} onSaved={()=>void reload()}/>}
           <div className="tk-views" role="group" aria-label="View">
             <button type="button" aria-pressed={view === 'list'} aria-label="List view" title="List" onClick={() => setView('list')}><List size={20} aria-hidden="true" /></button>
             <button type="button" aria-pressed={view === 'grid'} aria-label="Card view" title="Cards" onClick={() => setView('grid')}><LayoutGrid size={20} aria-hidden="true" /></button>
@@ -526,7 +528,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
       onDeleted={(id) => { setNoteSheet(null); setNotes((current) => current.filter((item) => item.id !== id)); say('Note deleted.'); }} />}
 
     {editing && timeZone && <TaskDetailSheet key={editing.id} task={editing} timeZone={timeZone} folders={folders}
-      focusControl={<WorkControls task={editing} onStart={() => startTask(editing)} />}
+      focusControl={minutes => <WorkControls minutes={minutes} task={editing} onStart={() => startTask(editing)} />}
       onClose={() => setEditingId(null)}
       onSaved={async () => { setEditingId(null); await reload(); }}
       onComplete={async () => { await patch(editing.id, { status: 'COMPLETED' }, 'Could not complete your task. Please try again.'); setEditingId(null); await reload(); }}
@@ -535,12 +537,12 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
 }
 
 /** A 25-minute focus session and Start task, as at the top of Task Details on the phone. */
-function WorkControls({ task, onStart }: { task: Task; onStart: () => Promise<boolean> }) {
+function WorkControls({ task, onStart, minutes }: { minutes: number; task: Task; onStart: () => Promise<boolean> }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   if (isDone(task)) return <p className="text-sm text-[var(--muted)]">Done</p>;
   return <div className="space-y-2">
-    {['INBOX', 'PLANNED', 'IN_PROGRESS'].includes(task.status) && <FocusSessionControl taskId={task.id} title={task.title} />}
+    {['INBOX', 'PLANNED', 'IN_PROGRESS'].includes(task.status) && <FocusSessionControl minutes={minutes} taskId={task.id} title={task.title} />}
     <button type="button" className="harbor-btn w-full" disabled={starting || task.status === 'IN_PROGRESS'} onClick={async () => { setStarting(true); setError(''); try { if (!await onStart()) setError('Could not start your task. Please try again.'); } finally { setStarting(false); } }}>{task.status === 'IN_PROGRESS' ? 'Task in progress' : starting ? 'Starting…' : 'Start task'}</button>
     {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
   </div>;

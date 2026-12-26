@@ -1,4 +1,5 @@
 'use client';
+import { VoiceBalance } from '@/components/voice-balance';
 
 import { useEffect, useState } from 'react';
 import { Activity, ArrowUpRight, Headphones, Mail, RefreshCw, Search, ShoppingCart, Sparkles } from 'lucide-react';
@@ -94,6 +95,7 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
       </div>
       <button aria-label="Refresh activity" onClick={refresh}><RefreshCw size={19}/></button>
     </header>
+    <VoiceBalance/>
     {emailEnabled && <a className="harbor-btn" href="/execution-center/email">Compose email</a>}
     <div className={styles.tools}>
       <form onSubmit={e=>{e.preventDefault();setPages([]);setSearch(query.trim());}}>

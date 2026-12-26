@@ -10,6 +10,8 @@ import { detectPolicyViolation, blockedAssistantTurn, sanitizeAssistantOutput } 
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
+    const expectedOwner = req.headers?.get('x-nexdo-owner');
+    if (expectedOwner && expectedOwner !== user.id) return Response.json({ error: 'Account changed. Refresh and try again.' }, { status: 409 });
     const parsed = assistantRequestSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
     const { transcript, confirmActionId, rejectActionId, contextActionId } = parsed.data;

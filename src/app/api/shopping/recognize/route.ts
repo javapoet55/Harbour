@@ -63,6 +63,8 @@ function printed(value: string, lines: string[]) {
 async function recognize(req: Request) {
   try {
     const user = await requireUser();
+    const expectedOwner = req.headers?.get('x-nexdo-owner');
+    if (expectedOwner && expectedOwner !== user.id) return Response.json({error:'Account changed. Refresh and retry.'},{status:409});
     const raw = await req.text();
     if (raw.length > 92000) return Response.json({ error: 'Photo request is too large.' }, { status: 413, headers });
     let body: unknown;

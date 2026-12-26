@@ -12,8 +12,7 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
   useEffect(()=>{
     const read=++revision.current;
     let active=true;
-    setError('');
-    load().then(value=>{if(active&&read===revision.current){setData(value);setInterests(value.interests);setLanguage(value.language);}})
+    load().then(value=>{if(active&&read===revision.current){setError('');setData(value);setInterests(value.interests);setLanguage(value.language);}})
       .catch(()=>{if(active&&read===revision.current)setError('Could not load daily picks. Your podcast library is still available.');});
     return ()=>{active=false;};
   },[version,load]);
@@ -114,8 +113,8 @@ export function useDiscovery(load:()=>Promise<DiscoveryData>,post:(action:object
   return {searching,filter,setFilter,labels,empty,data,error,busy:busy||checking,editing,edit,select,followed,current,feed,items,language,setLanguage,interests,saved,
     reload,status,fallbackNote,edition,
     toggle:(id:string)=>setInterests(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]),
-    apply:()=>change({action:'preferences',interests,language,customEditor:true},s=>{
-      return {...s,interests,language,feeds:s.feeds.map(f=>({...f,views:undefined}))};
+    apply:(interestSources?:DiscoveryData['interestSources'])=>change({action:'preferences',interests,language,interestSources,customEditor:true},s=>{
+      return {...s,interests,language,interestSources,feeds:s.feeds.map(f=>({...f,views:undefined}))};
     },true),
     save:(item:DiscoveryItem)=>change({action:saved(item)?'remove':'save',id:item.id},s=>({...s,saved:saved(item)?s.saved.filter(i=>i.id!==item.id):[item,...s.saved]})),
     track:(id:string)=>{void post({action:'launch',id}).catch(()=>{});}

@@ -156,7 +156,7 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
       <button type="button" className="md-quick" onClick={() => router.push('/calendar?add=1')}><CalendarPlus size={24} aria-hidden="true" /><strong>Schedule</strong><span>an event</span></button>
       <button type="button" className="md-quick" onClick={() => setCreating(true)}><CheckCircle2 size={24} aria-hidden="true" /><strong>Add</strong><span>a task</span></button>
       <button type="button" className="md-quick" onClick={() => askNexdo('Plan my day')}><Sparkles size={24} aria-hidden="true" /><strong>Plan</strong><span>my day</span></button>
-      <button type="button" className="md-quick" disabled={!focusTask} title={focusTask ? `Start a 25-minute focus session on “${focusTask.title}”` : 'Add a task for today to focus on'} onClick={() => focusTask && onStartFocus(focusTask.id, focusTask.title)}><Target size={24} aria-hidden="true" /><strong>Focus</strong><span>time</span></button>
+      <button type="button" className="md-quick" disabled={!focusTask} title={focusTask ? `Start a ${focusTask.durationMin}-minute focus session on “${focusTask.title}”` : 'Add a task for today to focus on'} onClick={() => focusTask && onStartFocus(focusTask.id, focusTask.title)}><Target size={24} aria-hidden="true" /><strong>Focus</strong><span>time</span></button>
     </div>
     {notice && <p role="status" className="md-notice">{notice}</p>}
 
@@ -170,8 +170,8 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
         </svg>
         <div>
           <p className="md-eyebrow">Today’s Focus</p>
-          <h2>{plural(commitments, 'commitment')}</h2>
-          <p className="md-focus-meta">{overdue.length} overdue <span aria-hidden="true">·</span> {plural(appointments, 'calendar event')}</p>
+          <h2><Link href="/calendar">{plural(commitments, 'commitment')}</Link></h2>
+          <p className="md-focus-meta"><Link href="/tasks">{overdue.length} overdue</Link> <span aria-hidden="true">·</span> <Link href="/calendar">{plural(appointments, 'calendar event')}</Link></p>
         </div>
       </section>
       <StatTile href="/tasks" icon={<AlarmClock size={26} aria-hidden="true" />} tone="red" value={overdue.length} label="Overdue" />

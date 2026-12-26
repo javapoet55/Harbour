@@ -1,4 +1,5 @@
 'use client';
+import { VoiceBalance } from '@/components/voice-balance';
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -117,6 +118,7 @@ export default function SettingsPage() {
         </section>
         <section className="harbor-card p-4">
           <h2 className="font-semibold">Voice and confirmation</h2>
+    <VoiceBalance/>
           <label className="mt-3 block text-sm">AI confirmation
             <select className="harbor-input mt-1" value={pref.confirmationLevel} onChange={(e) => setPref({ ...pref, confirmationLevel: e.target.value })}>
               <option value="ALWAYS">Always confirm</option>
