@@ -22,7 +22,7 @@ private struct BriefSession: Decodable, Sendable {
 }
 
 struct LiveBriefEntry: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var config: BriefConfiguration?
     @State private var presenting = false
 
@@ -54,7 +54,7 @@ struct LiveBriefEntry: View {
 
 private struct BriefConversation: View {
     let config: BriefConfiguration
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @StateObject private var call = BriefCall()
