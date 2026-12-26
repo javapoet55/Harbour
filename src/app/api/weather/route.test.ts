@@ -19,3 +19,17 @@ it('returns a retryable error when the provider fails', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unavailable')));
   expect((await GET(new Request('https://nexdo.test/api/weather?lat=37&lon=-121'))).status).toBe(502);
 });
+
+it('shares the ten-minute forecast within a grid cell and rejects missing coordinates', async () => {
+  const fetchMock = vi.fn().mockImplementation(async () => Response.json({}));
+  vi.stubGlobal('fetch', fetchMock);
+  for (const lat of ['37.751', '37.754', '37.759']) {
+    await GET(new Request(`https://nexdo.test/api/weather?lat=${lat}&lon=-121.899`));
+  }
+  const urls = fetchMock.mock.calls.map(([url]) => String(url));
+  expect(urls[0]).toEqual(urls[1]);
+  expect(urls[2]).not.toEqual(urls[0]);
+  expect(fetchMock.mock.calls[0][1].next.revalidate).toBe(600);
+  expect((await GET(new Request('https://nexdo.test/api/weather?lon=1'))).status).toBe(400);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});

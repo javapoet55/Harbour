@@ -111,7 +111,10 @@ export function useUploadPhoto() {
       const owner = profile?.id;
       if (!owner) throw new Error('Your session has expired. Please sign in again.');
 
-      const previous = profile.photo ?? null;
+      await queryClient.cancelQueries({queryKey:['avatar',owner]});
+      if (queryClient.getQueryData<Profile | null>(queryKeys.me())?.id !== owner) throw new Error('Account changed.');
+      const cached = queryClient.getQueryData<string|null>(['avatar',owner]);
+      const previous = cached === undefined ? profile.photo ?? null : cached;
       writePhoto(queryClient, owner, photo);
       try {
         const receipt = await endpoints.updatePhoto(photo);
@@ -137,6 +140,8 @@ export function useUploadPhoto() {
 
 /** Keeps the `me` cache and the session store — both of which render avatars — in step. */
 function writePhoto(queryClient: QueryClient, owner: string, photo: string | null): void {
+  if (queryClient.getQueryData<Profile | null>(queryKeys.me())?.id !== owner) return;
+  queryClient.setQueryData(['avatar',owner],photo);
   queryClient.setQueryData<Profile | null>(queryKeys.me(), (current) =>
     current && current.id === owner ? { ...current, photo } : current,
   );

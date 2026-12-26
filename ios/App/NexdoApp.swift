@@ -286,7 +286,10 @@ final class AppModel: ObservableObject {
         let userID = profile?.id
         let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
         guard profileRevision == revision, profile?.id == userID, !photoSaveInProgress else { return }
-        profile = response.user
+        guard response.user.id == userID else { throw APIError.signedOut }
+        var refreshed = response.user
+        refreshed.photo = profile?.photo
+        profile = refreshed
         rememberProfileName()
     }
     // Follow the device's location-based system zone, including daylight saving time.
@@ -338,6 +341,21 @@ final class AppModel: ObservableObject {
             if profile?.id == userID, profileRevision == revision { profile?.photo = previous }
             throw error
         }
+    }
+    // Avatar reads are independent of startup and schedule refreshes.
+    private var photoReadAt: Date?
+    private var readingPhoto = false
+    func loadAvatar() async {
+        guard let owner = profile?.id, !readingPhoto, !photoSaveInProgress,
+              photoReadAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        readingPhoto = true
+        defer { readingPhoto = false }
+        let revision = profileRevision
+        guard let receipt: ProfilePhotoReceipt = try? await api.request("/api/me/photo", timeout: 15),
+              let saved = receipt.profile, saved.id == owner, profile?.id == owner,
+              revision == profileRevision, !Task.isCancelled else { return }
+        photoReadAt = Date()
+        if profile?.photo != saved.photo { profile?.photo = saved.photo }
     }
     private struct ProfilePhotoReceipt: Decodable, Sendable {
         struct Saved: Decodable, Sendable { let id: String; let photo: String? }
@@ -453,6 +471,7 @@ final class AppModel: ObservableObject {
             }
         }
         seenWellnessGuides.removeAll()
+        photoReadAt = nil
         profile = response.user
         try await synchronizeDeviceTimeZone()
         rememberProfileName()

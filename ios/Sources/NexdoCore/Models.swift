@@ -279,11 +279,10 @@ public enum ServerDate {
     public static func occurs(_ event: CalendarEvent, on day: String, timeZone: String) -> Bool {
         // Device all-day events retain their calendar dates even when the profile uses another zone.
         let timeZone = event.isDeviceCalendarEvent && event.allDay == true ? (event.timeZone ?? timeZone) : timeZone
-        guard let start = self.day(event.startAt, timeZone: timeZone),
+        guard TimeZone(identifier: timeZone) != nil,
               let end = parse(event.endAt), let beginning = parse(event.startAt), end > beginning else { return false }
-        let inclusiveEnd = ISO8601DateFormatter().string(from: end.addingTimeInterval(-0.001))
-        guard let last = self.day(inclusiveEnd, timeZone: timeZone) else { return false }
-        return start <= day && last >= day
+        let dates = CalendarDates(timeZone: timeZone)
+        return dates.key(beginning) <= day && dates.key(end.addingTimeInterval(-0.001)) >= day
     }
     public static func parse(_ value: String) -> Date? {
         // Value-style parsing avoids allocating two formatters per comparison in large agendas.

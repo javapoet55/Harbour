@@ -1,3 +1,4 @@
+import { dateFormatter } from './date-formatter';
 import type { AgendaPayload, AgendaTask } from './types';
 import { addDays, parseYmd, ymd, startOfLocalDay } from './time';
 
@@ -12,7 +13,7 @@ export function monthDays(day: string) {
   return Array.from({ length }, (_, i) => shiftDay(start, i));
 }
 export function shiftMonth(day: string, amount: number) { const d = parseYmd(day); return ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + amount, 1))); }
-export const localDay = (iso: string, zone: string) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+export const localDay = (iso: string, zone: string) => dateFormatter('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 export type CalendarItem = { id: string; title: string; at: string; duration: number; kind: 'task' | 'event'; critical: boolean; overdue: boolean; deadline: boolean; deadlineOnly?: boolean; allDay?: boolean; task?: AgendaTask; endAt?: string; originalStart?: string; location?: string | null; notes?: string | null };
 export function itemsOnDay(data: AgendaPayload, day: string, today: string): CalendarItem[] {
   const start = startOfLocalDay(day, data.timeZone).getTime();

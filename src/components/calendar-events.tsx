@@ -1,4 +1,5 @@
 'use client';
+import { dateFormatter } from '@/lib/date-formatter';
 import { shoppingTripLink } from '@/lib/shopping-trip-link';
 
 import { useEffect, useId, useRef, useState } from 'react';
@@ -16,7 +17,7 @@ async function problem(response: Response, fallback: string): Promise<string> {
   return typeof body?.error === 'string' && body.error ? body.error : fallback;
 }
 
-const describe = (ms: number, timeZone: string) => new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+const describe = (ms: number, timeZone: string) => dateFormatter('en-US', { timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 
 /** Edit an event made in Nexdo: title, start, end (which may be another day), location and notes. */
 function EventEditSheet({ event, timeZone, onClose, onSaved }: { event: CalendarEventRecord; timeZone: string; onClose: () => void; onSaved: (message: string) => void }) {
@@ -157,7 +158,7 @@ export function EventDetailSheet({ eventId, fallback, timeZone, onClose, onChang
       </header>
       <div className="nx-sheet-body">
         <div className="nx-form-card">
-          <div className="web-day-card"><strong>{new Intl.DateTimeFormat('en-US',{timeZone,weekday:'long',month:'long',day:'numeric'}).format(startMs)}</strong>
+          <div className="web-day-card"><strong>{dateFormatter('en-US',{timeZone,weekday:'long',month:'long',day:'numeric'}).format(startMs)}</strong>
             <span>{event?.completedAt?'Completed':fallback.allDay?'All day':Math.round((endMs-startMs)/60000)+' min'}</span></div>
           <h3 style={{ fontSize: 20, fontWeight: 700, overflowWrap: 'anywhere' }}>{shown.title}</h3>
           <p><Clock size={15} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />{describe(startMs, timeZone)} – {describe(endMs, timeZone)}</p>

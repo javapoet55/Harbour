@@ -3,9 +3,11 @@ import { act, render, waitFor } from '@testing-library/react-native';
 
 import type { Profile } from '../api';
 import { useSession } from '../store/session';
+import { useAvatar } from './useAvatar';
 import { queryKeys } from './keys';
 
 const mockUpdateSettings = jest.fn();
+const mockProfilePhoto = jest.fn();
 const mockUpdatePhoto = jest.fn();
 const mockMe = jest.fn();
 const mockSync = jest.fn();
@@ -14,6 +16,7 @@ jest.mock('../api', () => ({
   ...jest.requireActual('../api'),
   endpoints: {
     updateSettings: (...args: unknown[]) => mockUpdateSettings(...args),
+    profilePhoto: () => mockProfilePhoto(),
     updatePhoto: (...args: unknown[]) => mockUpdatePhoto(...args),
     me: (...args: unknown[]) => mockMe(...args),
     syncCalendars: (...args: unknown[]) => mockSync(...args),
@@ -80,7 +83,7 @@ async function harness<T>(queryClient: QueryClient, use: () => T) {
 }
 
 beforeEach(() => {
-  for (const mock of [mockUpdateSettings, mockUpdatePhoto, mockMe, mockSync, mockDelete]) mock.mockReset();
+  for (const mock of [mockProfilePhoto, mockUpdateSettings, mockUpdatePhoto, mockMe, mockSync, mockDelete]) mock.mockReset();
   mockDeviceZone.mockReturnValue('Asia/Kolkata');
   useSession.setState({ status: 'signedIn', profile: profile() });
 });
@@ -179,6 +182,20 @@ it('saves the settings form, reloads the profile and refreshes derived data', as
 /** `saveProfilePhoto(_:)` (NexdoApp.swift:241-272). */
 describe('the profile photo', () => {
   const PHOTO = 'data:image/jpeg;base64,YWJj';
+
+  it('shares one photo read between avatar views and keeps other accounts separate', async () => {
+    const client = makeClient();
+    mockProfilePhoto.mockResolvedValueOnce({ profile: { id: 'u1', photo: PHOTO } })
+      .mockResolvedValueOnce({ profile: { id: 'u2', photo: null } });
+    const first = await harness(client, () => ({ photo: useAvatar(profile()) }));
+    await waitFor(() => expect(first.current.photo).toBe(PHOTO));
+    const second = await harness(client, () => ({ photo: useAvatar(profile()) }));
+    expect(second.current.photo).toBe(PHOTO);
+    expect(mockProfilePhoto).toHaveBeenCalledTimes(1);
+    const other = await harness(client, () => ({ photo: useAvatar(profile({ id: 'u2' })) }));
+    await waitFor(() => expect(mockProfilePhoto).toHaveBeenCalledTimes(2));
+    expect(other.current.photo).toBeNull();
+  });
 
   it('publishes the photo once the PATCH response confirms it', async () => {
     const queryClient = makeClient();

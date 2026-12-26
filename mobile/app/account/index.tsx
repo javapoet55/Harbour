@@ -1,3 +1,4 @@
+import { useAvatar } from '../../src/query/useAvatar';
 import { router } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -49,6 +50,7 @@ function AccountSheet() {
   // the system backgrounds one level up inside a sheet (style map section 3).
   const theme = useTheme({ elevated: true });
   const { data: profile } = useMe();
+  const avatar = useAvatar(profile);
   // `.task { await model.refreshVoiceUsage() }` (ProfileView.swift:97): asked every time Account opens.
   const { data: voiceUsage } = useVoiceUsage();
   const queryClient = useQueryClient();
@@ -118,7 +120,7 @@ function AccountSheet() {
       <ScrollView contentContainerStyle={styles.scroll}>
         {/* 1. The profile header (ProfileView.swift:68-74). */}
         <View style={styles.header}>
-          <AccountAvatar name={profile?.name ?? ''} photo={profile?.photo} size={76} />
+          <AccountAvatar name={profile?.name ?? ''} photo={avatar} size={76} />
           <View style={styles.headerText}>
             <Text style={[styles.title3, { color: theme.colors.ink }]} testID="account-name">
               {profile?.name ?? 'Your profile'}

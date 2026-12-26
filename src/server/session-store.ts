@@ -45,7 +45,7 @@ export async function createSession(userId: string, options: { remember?: boolea
 
 /** The signed-in user behind a session id, or null when the session is unknown, expired, idle or not this user's. */
 export async function userForSession(id: string, userId: string, now = new Date()) {
-  const session = await prisma.userSession.findUnique({ where: { id }, include: { user: { include: { preference: true } } } });
+  const session = await prisma.userSession.findUnique({ where: { id }, include: { user: { omit: { photo: true }, include: { preference: true } } } });
   if (!session || session.userId !== userId || !sessionActive(session, now)) return null;
   if (session.user.deletedAt || !session.user.emailVerifiedAt) return null;
   if (now.getTime() - session.lastSeenAt.getTime() >= SESSION_TOUCH_INTERVAL_MS) {

@@ -122,8 +122,7 @@ struct CalendarView: View {
     }
     private var backlog: [NexdoTask] { openTasks.filter { matches($0) && ($0.startAt == nil || overdue($0)) } }
     private func label(_ date: Date, _ format: String) -> String {
-        let f = DateFormatter(); f.calendar = dates.calendar; f.timeZone = dates.calendar.timeZone; f.dateFormat = format
-        return f.string(from: date)
+        CalendarText.string(date, calendar: dates.calendar, pattern: format)
     }
     private func count(_ day: Date) -> Int { tasks(day).count + events(day).count }
     private func itemCount(_ count: Int) -> String { "\(count) \(count == 1 ? "item" : "items")" }
@@ -759,7 +758,7 @@ struct CalendarView: View {
             let start = max(ServerDate.parse(event.startAt) ?? day, dates.calendar.startOfDay(for: day))
             let end = min(ServerDate.parse(event.endAt) ?? start, dates.addingDays(1, to: dates.calendar.startOfDay(for: day)))
             return Row(id: "event:\(event.id)", title: event.title, at: event.allDay == true ? dates.calendar.startOfDay(for: day) : start,
-                       time: event.allDay == true ? "All day" : ServerDate.time(ISO8601DateFormatter().string(from: start), timeZone: zone),
+                       time: event.allDay == true ? "All day" : start.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: dates.calendar.timeZone)),
                        detail: event.source == "moment" ? (event.notes ?? "Moment") : event.allDay == true ? "Calendar event" : "\(max(0, Int(end.timeIntervalSince(start) / 60))) min · Event", task: nil, event: event, deadline: false)
         }
         return (taskRows + eventRows).sorted { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }
@@ -938,10 +937,9 @@ struct CalendarEventEditor: View {
         })
     }
     private func formatted(_ value: Date, _ template: String) -> String {
-        let format = DateFormatter()
-        format.timeZone = zone
-        format.setLocalizedDateFormatFromTemplate(template)
-        return format.string(from: value)
+        var calendar = Calendar.current
+        calendar.timeZone = zone
+        return CalendarText.string(value, calendar: calendar, pattern: template, localized: true)
     }
     private var canSave: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 200 &&

@@ -1,3 +1,4 @@
+import { useAvatar } from '../../../../src/query/useAvatar';
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -67,6 +68,7 @@ import { brand, useTheme } from '../../../../src/theme';
 export default function Today() {
   const theme = useTheme();
   const profile = useSession((state) => state.profile);
+  const avatar = useAvatar(profile);
 
   const [range, setRange] = useState<TodayRange>(1);
 
@@ -142,7 +144,7 @@ export default function Today() {
           name={profile?.name ?? ''}
           // `.sheet(isPresented: $showingAccount) { AccountView() }` (RootView.swift:1181).
           onAccount={() => router.push('/account')}
-          photo={profile?.photo}
+          photo={avatar}
         />
 
         {/* The greeting block (RootView.swift:1034-1045) */}
