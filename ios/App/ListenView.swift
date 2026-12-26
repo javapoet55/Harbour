@@ -413,6 +413,7 @@ private struct DailyVideos: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
+      if topic == "markets" { BloombergLiveView(player: store.player) }
       Label("YouTube · English", systemImage: "play.rectangle.fill").font(.headline)
       if let page = response {
         switch page.status {
