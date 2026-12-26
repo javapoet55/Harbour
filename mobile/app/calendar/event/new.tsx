@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingView, KeyboardAwareScrollView, NexdoTaskBackdrop, StickyFooter, TaskSymbol, Text } from '../../../src/components';
 import { MonthCalendar } from '../../../src/components/MonthCalendar';
@@ -24,6 +25,7 @@ import {
 
 export default function NewCalendarEvent() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   // `TaskCreationStyle` (RootView.swift:2190-2204). Its accent and input fill are NOT the app tint
   // and the grouped background: the accent is its own pair of literals, and the input fill is
@@ -149,7 +151,7 @@ export default function NewCalendarEvent() {
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
           <View pointerEvents="none" style={styles.wave} />
           <View pointerEvents="none" style={[styles.wave, styles.violet]} />
-          <TextInput accessibilityLabel="Event title" placeholder="Event title" placeholderTextColor={theme.colors.secondary}
+          <TextInput accessibilityLabel="Event title" placeholder="Type Event Title here" placeholderTextColor={theme.colors.secondary}
             value={title} onChangeText={setTitle} multiline maxLength={200}
             style={[styles.titleInput, { color: theme.colors.ink }]} testID="event-title" />
           <Pressable accessibilityRole="button" accessibilityLabel="Event date" accessibilityValue={{ text: dateLabel(start) }}
@@ -308,7 +310,7 @@ export default function NewCalendarEvent() {
 
       <Modal visible={picking !== null} animationType="slide" transparent onRequestClose={() => setPicking(null)}>
         <View style={styles.sheetBackdrop}>
-          <View style={[styles.sheet, { backgroundColor: theme.colors.surface }]}>
+          <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 32 + insets.bottom }]}>
             <View style={styles.sheetBar}>
               <Text accessibilityRole="header" style={[styles.heading, { color: theme.colors.ink }]}>
                 {picking === 'date' ? 'Event date' : picking === 'start' ? 'Starts' : picking === 'end' ? 'Ends' : 'Repeat until'}
@@ -318,7 +320,14 @@ export default function NewCalendarEvent() {
               </Pressable>
             </View>
             {picking !== null ? (
-              <ScrollView keyboardShouldPersistTaps="handled">
+              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pickerContent}>
+                {picking === 'start' || picking === 'end' ? (
+                  <TimeRow
+                    selected={picking === 'start' ? start : end}
+                    timeZone={zone}
+                    onSelect={(next) => (picking === 'start' ? moveStart(next) : setEnd(next))}
+                  />
+                ) : null}
                 <MonthCalendar
                   selected={picking === 'date' || picking === 'start' ? start : picking === 'end' ? end : repeatUntil}
                   onSelect={(next) => {
@@ -328,13 +337,6 @@ export default function NewCalendarEvent() {
                   }}
                   timeZone={zone}
                 />
-                {picking !== 'until' && picking !== 'date' ? (
-                  <TimeRow
-                    selected={picking === 'start' ? start : end}
-                    timeZone={zone}
-                    onSelect={(next) => (picking === 'start' ? moveStart(next) : setEnd(next))}
-                  />
-                ) : null}
               </ScrollView>
             ) : null}
           </View>
@@ -560,6 +562,7 @@ const styles = StyleSheet.create({
   saveLabel: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.35)' },
   sheet: { padding: 20, gap: 14, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '85%' },
+  pickerContent: { gap: 12 },
   sheetBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sheetDone: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   timeRow: { gap: 8, paddingVertical: 4 },
