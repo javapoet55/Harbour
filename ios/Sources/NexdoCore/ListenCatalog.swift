@@ -101,7 +101,7 @@ struct ListenCatalog: Decodable, Sendable {
   ]
   static let labels = [
     "Artificial intelligence", "Business", "Technology", "World news",
-    "Health & wellness", "Sports", "Education", "Science", "Leadership", "Markets & finance",
+    "Health & wellness", "Sports", "Education", "Science", "Leadership", "Stock Market",
     "Entrepreneurship",
   ]
   static let languages = ["Any language", "English", "Spanish", "Tamil", "Hindi"]

@@ -232,6 +232,7 @@ private actor Attempts {
     ],interests:interests,language:"Any language",saved:[story("bookmark")],dailyMix:nil,radioProfile:nil,votes:nil,trending:nil)
     #expect(c.dailyTopics == ["ai","money","startups","markets","custom:Pro basketball"])
     #expect(ListenCatalog.dailyLabel(c.dailyTopics[1]) == "Money & Finance")
+    #expect(ListenCatalog.dailyLabel("markets") == "Stock Market")
     #expect(c.dailyPicks("money","For You").map(\.id) == ["finance"])
     #expect(c.dailyPicks("money","Saved").map(\.id) == ["bookmark"])
     #expect(c.interests == interests)
