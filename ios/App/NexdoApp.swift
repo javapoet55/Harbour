@@ -1322,6 +1322,8 @@ final class AppModel {
         contextID = nil
     }
     func reset() async {
+        if let owner = profile?.id { BriefAlert.clear(owner) }
+        BriefAlertRoute.shared.destination = nil
         timeZoneRefresh?.cancel(); timeZoneRefresh = nil
         withdrawConsent()
         seenWellnessGuides.removeAll()

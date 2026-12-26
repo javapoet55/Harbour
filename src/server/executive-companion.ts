@@ -32,7 +32,7 @@ function simpleTurn(transcript: string, spoken: string): AssistantTurn {
 }
 
 async function lastExecutiveTurn(userId: string, contextActionId?: string) {
-  const last = await prisma.assistantAction.findFirst({ where: { userId, ...(contextActionId ? { id: contextActionId } : {}), intent: { not: 'CONTINUOUS_REPLAN' }, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  const last = await prisma.assistantAction.findFirst({ where: { userId, ...(contextActionId ? { id: contextActionId } : {}), intent: { notIn: ['CONTINUOUS_REPLAN', 'LIVE_CHANGE'] }, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
   if (!last || last.intent !== 'EXECUTIVE_READ') return null;
   try {
     const parsed = executiveRecommendationSchema.safeParse(JSON.parse(last.resultJson));

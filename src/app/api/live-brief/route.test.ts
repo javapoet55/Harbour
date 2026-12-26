@@ -3,7 +3,8 @@ import { prisma } from '@/server/db';
 import { liveFacts } from '@/server/live-brief';
 const session = vi.hoisted(() => ({ id: '' }));
 vi.mock('@/server/session', () => ({
-  readSession: async () => (session.id ? { userId: session.id, sessionId: null, issuedAt: new Date() } : null),
+  readSession: async () =>
+    session.id ? { userId: session.id, sessionId: null, issuedAt: new Date() } : null,
 }));
 import { GET, POST } from './route';
 
@@ -214,5 +215,186 @@ describe('live brief', () => {
     expect(response.status).toBe(503);
     expect(await response.text()).not.toContain('sensitive');
     expect(await count()).toBe(before);
+  });
+
+  const propose = (args: Record<string, unknown>) =>
+    post({ supportsChanges: true, tool: { name: 'propose_change', arguments: args } }).then((r) => r.json());
+  const decide = (id: string, confirm = true) =>
+    post({ supportsChanges: true, decision: { id, confirm } }).then((r) => r.json());
+  const create = { kind: 'task', action: 'create', title: 'Review budget' };
+  it('offers only proposal and read tools on iPhone, never a confirmation tool', async () => {
+    await post({ supportsChanges: true });
+    const tools = JSON.parse(remote.mock.calls[0][1].body).interface_setup.delegation.responses.tools;
+    expect(tools.map((t: { name: string }) => t.name)).toEqual(['read_schedule', 'propose_change']);
+    const tool = { name: 'propose_change', arguments: create };
+    expect((await post({ tool })).status).toBe(400);
+    expect(
+      (await post({ supportsChanges: true, tool: { ...tool, arguments: { ...create, confirm: true } } }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await post({ supportsChanges: true, tool, decision: { id: crypto.randomUUID(), confirm: true } }))
+        .status,
+    ).toBe(400);
+    const browser = new Request('https://nexdo.test/api/live-brief', {
+      method: 'POST',
+      headers: { origin: 'https://nexdo.test' },
+      body: JSON.stringify({ owner, timeZone: zone, consent: true, supportsChanges: true, tool }),
+    });
+    expect((await POST(browser)).status).toBe(400);
+  });
+  it('requires the correct account and an unexpired, unused review', async () => {
+    const { proposal } = await propose(create);
+    const id = proposal.id;
+    expect((await post({ decision: { id, confirm: true } })).status).toBe(400);
+    session.id = other;
+    const wrong = await post({ owner: other, supportsChanges: true, decision: { id, confirm: true } });
+    expect((await wrong.json()).saved).toBe(false);
+    session.id = owner;
+    expect((await decide(id, false)).saved).toBe(false);
+    expect((await decide(id)).saved).toBe(false);
+    const expired = (await propose(create)).proposal.id;
+    await prisma.assistantAction.update({ where: { id: expired }, data: { createdAt: new Date(0) } });
+    expect((await decide(expired)).saved).toBe(false);
+    expect(await prisma.task.count({ where: { userId: owner, title: create.title } })).toBe(0);
+  });
+  it('confirms task create, edit, reschedule and completion once in local time', async () => {
+    const { proposal } = await propose({ ...create, start: '2034-06-12T15:00', durationMin: 45 });
+    expect(proposal.summary).toContain(zone);
+    const results = await Promise.all([decide(proposal.id), decide(proposal.id)]);
+    expect(results.filter((r) => r.saved)).toHaveLength(1);
+    const task = await prisma.task.findFirstOrThrow({ where: { userId: owner, title: create.title } });
+    expect(task.startAt?.toISOString()).toBe('2034-06-12T22:00:00.000Z');
+    const title = 'Review Q3 budget';
+    for (const args of [
+      { ...create, action: 'edit', newTitle: title, priority: 'HIGH' },
+      { ...create, title, action: 'reschedule', start: '2034-06-13T23:30' },
+      { ...create, title, action: 'complete' },
+    ]) {
+      const review = await propose(args);
+      expect(review.proposal, review.message).toBeDefined();
+      expect((await decide(review.proposal.id)).saved).toBe(true);
+    }
+    expect(await prisma.task.findUnique({ where: { id: task.id } })).toMatchObject({
+      title,
+      priority: 'HIGH',
+      status: 'COMPLETED',
+      durationMin: 45,
+      startAt: new Date('2034-06-14T06:30:00Z'),
+    });
+  });
+  it('rejects ambiguous and stale targets, and deletes only the confirmed task', async () => {
+    const title = 'Select original';
+    const a = await prisma.task.create({
+      data: { userId: owner, title, startAt: new Date('2034-01-07T18:00:00Z') },
+    });
+    const b = await prisma.task.create({ data: { userId: owner, title } });
+    const args = { kind: 'task', action: 'delete', title };
+    expect((await propose(args)).proposal).toBeUndefined();
+    const exact = { ...args, existingStart: '2034-01-07T10:00' };
+    const first = await propose(exact);
+    expect(first.proposal.destructive).toBe(true);
+    await prisma.task.update({ where: { id: a.id }, data: { notes: 'changed', updatedAt: new Date(1) } });
+    expect((await decide(first.proposal.id)).saved).toBe(false);
+    expect((await decide((await propose(exact)).proposal.id)).saved).toBe(true);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: a.id } })).deletedAt).toBeTruthy();
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: b.id } })).deletedAt).toBeNull();
+  });
+  it('checks appointment creation, editing, moving and cancellation before deletion', async () => {
+    const kind = 'appointment',
+      title = 'Studio meeting';
+    const request = { kind, title, action: 'create', start: '2034-06-14T13:00', durationMin: 50 };
+    const review = await propose(request);
+    expect(await prisma.calendarEvent.count({ where: { userId: owner, title } })).toBe(0);
+    expect((await decide(review.proposal.id)).saved).toBe(true);
+    const event = await prisma.calendarEvent.findFirstOrThrow({ where: { userId: owner, title } });
+    for (const args of [
+      { action: 'edit', location: 'Studio A' },
+      { action: 'reschedule', start: '2034-06-14T13:20' },
+    ]) {
+      const change = await propose({ kind, title, ...args });
+      expect((await decide(change.proposal.id)).saved).toBe(true);
+    }
+    const remove = { kind, title, action: 'delete' };
+    await decide((await propose(remove)).proposal.id, false);
+    const where = { id: event.id };
+    expect(await prisma.calendarEvent.findUnique({ where })).toMatchObject({
+      deletedAt: null,
+      location: 'Studio A',
+      startAt: new Date('2034-06-14T20:20Z'),
+      endAt: new Date('2034-06-14T21:10Z'),
+    });
+    expect((await decide((await propose(remove)).proposal.id)).saved).toBe(true);
+    expect((await prisma.calendarEvent.findUniqueOrThrow({ where })).deletedAt).toBeTruthy();
+  });
+  it('rejects nonexistent or ambiguous times, read-only calendars and incomplete appointments', async () => {
+    for (const start of ['2034-03-12T02:30', '2034-11-05T01:30'])
+      expect((await propose({ ...create, start })).proposal).toBeUndefined();
+    const kind = 'appointment',
+      title = 'Private import';
+    await prisma.calendarEvent.create({
+      data: {
+        userId: owner,
+        title,
+        source: 'google',
+        startAt: new Date('2034-01-07T19:00Z'),
+        endAt: new Date('2034-01-07T20:00Z'),
+      },
+    });
+    expect((await propose({ kind, title, action: 'delete' })).proposal).toBeUndefined();
+    expect((await propose({ kind, title, action: 'create' })).proposal).toBeUndefined();
+    expect((await propose({ ...create, start: '2034-01-07T11:15' })).proposal).toBeUndefined();
+  });
+
+  it('rechecks conflicts after review and keeps task alerts aligned with an explicit deadline', async () => {
+    const title = 'Budget for May';
+    const request = { ...create, title, start: '2034-05-01T09:30' };
+    const review = await propose(request);
+    await prisma.calendarEvent.create({
+      data: {
+        userId: owner,
+        title: 'Late arrival',
+        startAt: new Date('2034-05-01T16:15Z'),
+        endAt: new Date('2034-05-01T16:45Z'),
+      },
+    });
+    expect((await decide(review.proposal.id)).saved).toBe(false);
+    expect(await prisma.task.count({ where: { userId: owner, title } })).toBe(0);
+    const fresh = await propose({ ...request, start: '2034-05-01T11:00' });
+    expect((await decide(fresh.proposal.id)).saved).toBe(true);
+    const edit = await propose({
+      kind: 'task',
+      title: title.toLowerCase(),
+      action: 'reschedule',
+      start: '2034-05-01T12:00',
+      due: '2034-05-01T13:30',
+    });
+    expect(edit.proposal.summary).toContain(title);
+    expect((await decide(edit.proposal.id)).saved).toBe(true);
+    const task = await prisma.task.findFirstOrThrow({
+      where: { userId: owner, title },
+      include: { reminders: true },
+    });
+    expect(task.dueAt).toEqual(new Date('2034-05-01T20:30Z'));
+    expect(task.reminders.some((r) => +r.fireAt === +task.dueAt!)).toBe(true);
+  });
+
+  it('personalizes only opt-in native sessions and keeps private facts outside the reusable prompt', async () => {
+    const personal = { mode: 'weekly', style: 'coach', learnHours: false };
+    expect((await post({ personal })).status).toBe(400);
+    expect(
+      (await post({ supportsChanges: true, personal: { ...personal, style: 'custom text' } })).status,
+    ).toBe(400);
+    const result = await (await post({ supportsChanges: true, personal, length: 'quick' })).json();
+    expect(result.opening).toContain('25 seconds');
+    expect(result.opening).toContain('next seven days');
+    expect(result.opening.length).toBeLessThanOrEqual(2000);
+    expect(result.facts.heading).toBe('Weekly planning');
+    expect(Date.parse(result.asOf)).toBeGreaterThan(0);
+    const payload = JSON.parse(remote.mock.calls[0][1].body);
+    expect(payload.personality.system_prompt).toContain('encouraging coach');
+    expect(JSON.stringify(payload)).not.toMatch(
+      /private address|Late meeting|private notes|Date boundary check/,
+    );
   });
 });

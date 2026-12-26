@@ -46,7 +46,7 @@ export type BriefFacts = {
   warnings: string[];
   total: number;
 };
-const clean = (s: string) =>
+export const clean = (s: string) =>
   blockedInput(s)
     ? 'Private item'
     : s

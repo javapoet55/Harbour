@@ -129,7 +129,7 @@ async function contextFor(userId: string) {
     prisma.project.findMany({ where: { userId, deletedAt: null }, select: { id: true, name: true } }),
     prisma.userMemory.findMany({ where: { userId, kind: { notIn: ['runtime', 'voice_tokens', 'follow-up'] } }, select: { key: true, value: true, kind: true }, orderBy: { updatedAt: 'desc' }, take: 50 }),
     prisma.voiceTranscript.findMany({ where: { session: { userId } }, select: { text: true, corrected: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 8 }),
-    prisma.assistantAction.findMany({ where: { userId }, select: { intent: true, payloadJson: true, confirmation: true, executed: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 8 }),
+    prisma.assistantAction.findMany({ where: { userId, intent: { not: 'LIVE_CHANGE' } }, select: { intent: true, payloadJson: true, confirmation: true, executed: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 8 }),
   ]);
   return { user, tasks, projects, memories, recentTurns: transcripts.reverse(), recentAssistantTurns: priorActions.reverse().map((item) => ({ ...item, payload: JSON.parse(item.payloadJson) })), now: new Date().toISOString() };
 }

@@ -76,7 +76,7 @@ export async function runAssistantTurn(userId: string, transcript: string, confi
   try {
   if (confirmActionId) {
     const pending = await prisma.assistantAction.findFirst({
-      where: { id: confirmActionId, userId, executed: false },
+      where: { id: confirmActionId, userId, executed: false, intent: { not: 'LIVE_CHANGE' } },
     });
     if (pending) {
       const payload = JSON.parse(pending.payloadJson) as ParsedIntent & { scheduleWarnings?: string[] };
