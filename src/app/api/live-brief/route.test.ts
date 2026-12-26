@@ -141,6 +141,32 @@ describe('live brief', () => {
     expect(text).not.toMatch(/another user|private notes|private address|never share this/);
     expect(remote).not.toHaveBeenCalled();
   });
+  it('combines schedule and deadline by task identity, retaining namesakes and due-only tasks', async () => {
+    const title = 'Shared title';
+    const startAt = new Date('2026-12-28T07:00:00Z');
+    const later = new Date('2026-12-28T07:45:00Z');
+    const task = { userId: owner, title, status: 'PLANNED' };
+    await prisma.task.createMany({
+      data: [
+        { ...task, startAt, dueAt: startAt },
+        { ...task, startAt, dueAt: later },
+        { ...task, startAt: boundary, dueAt: later },
+        { ...task, dueAt: later },
+      ],
+    });
+    try {
+      for (const kind of ['schedule', 'search'] as const) {
+        const facts = await liveFacts(owner, zone, { kind, date: '2026-12-27', days: 1, query: title }, time);
+        expect(facts.total).toBe(4);
+        expect(facts.cards).toHaveLength(4);
+        expect(facts.cards.filter((c) => c.detail.startsWith('Due '))).toHaveLength(2);
+        expect(facts.cards.some((c) => /11:00 PM.*Due .*11:00 PM/.test(c.detail))).toBe(true);
+        expect(facts.cards.some((c) => /11:00 PM.*Due .*11:45 PM/.test(c.detail))).toBe(true);
+      }
+    } finally {
+      await prisma.task.deleteMany({ where: { userId: owner, title } });
+    }
+  });
   it('places the UTC boundary in the correct day and detects conflicts', async () => {
     const facts = (kind: 'schedule' | 'conflicts' | 'free_time' | 'brief', date: string) =>
       liveFacts(owner, zone, { kind, date }, time);

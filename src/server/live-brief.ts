@@ -76,10 +76,10 @@ export async function liveFacts(
   const spans = [
     ...events
       .filter((e) => e.endAt > from && e.startAt < until)
-      .map((e) => ({ title: e.title, start: e.startAt, end: e.endAt, allDay: e.allDay })),
+      .map((e) => ({ task: null, title: e.title, start: e.startAt, end: e.endAt, allDay: e.allDay })),
     ...open.flatMap((t) =>
       t.startAt
-        ? [{ title: t.title, start: t.startAt, end: new Date(+t.startAt + t.durationMin * 60000), allDay: false }]
+        ? [{ task: t, title: t.title, start: t.startAt, end: new Date(+t.startAt + t.durationMin * 60000), allDay: false }]
         : [],
     ),
   ]
@@ -129,18 +129,23 @@ export async function liveFacts(
       }
       break;
     case 'search':
-    case 'schedule':
-      for (const s of spans.filter((s) => match(s.title)))
-        add(
-          s.title,
-          s.allDay ? ymd(tzToday(zone, s.start)) + ' · All day' : local(s.start) + ' – ' + local(s.end),
-        );
-      for (const t of open.filter((t) => match(t.title) && inRange(t.dueAt)))
+    case 'schedule': {
+      // A scheduled task can also have a deadline in this window. Keep both
+      // times on its card, without collapsing different tasks with the same title.
+      const scheduled = new Set<string>();
+      for (const s of spans.filter((s) => match(s.title))) {
+        const interval = s.allDay ? ymd(tzToday(zone, s.start)) + ' · All day' : local(s.start) + ' – ' + local(s.end);
+        const due = s.task?.dueAt;
+        if (s.task) scheduled.add(s.task.id);
+        add(s.title, due && inRange(due) ? interval + ' · Due ' + local(due) : interval);
+      }
+      for (const t of open.filter((t) => !scheduled.has(t.id) && match(t.title) && inRange(t.dueAt)))
         add(t.title, 'Due ' + local(t.dueAt!));
       if (args.kind === 'search')
         for (const t of open.filter((t) => !t.startAt && !t.dueAt && match(t.title)))
           add(t.title, 'Unscheduled task');
       break;
+    }
     default:
       for (const t of open
         .filter(
