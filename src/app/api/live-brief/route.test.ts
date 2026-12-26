@@ -116,6 +116,8 @@ describe('live brief', () => {
     expect(options.headers.Authorization).toBe('Bearer fake-key');
     const payload = JSON.parse(options.body);
     expect(payload.personality.persona_id).toBe('mira');
+    expect(payload.personality.system_prompt).toContain('say the number once and stop');
+    expect(payload.interface_setup.delegation.responses.instructions).toContain('without a recap');
     expect(payload.interface_setup.video.input.camera).toBe(false);
     expect(payload.interface_setup.delegation.responses.tools.map((t: { name: string }) => t.name)).toEqual([
       'read_schedule',
