@@ -186,6 +186,7 @@ final class AppModel: ObservableObject {
     private let weatherLocation = WeatherLocationProvider()
     private var taskLoadID: UUID?
     @Published private(set) var taskRevision = 0
+    private var timeZoneRefresh: Task<Void, Never>?
     private var supplementaryRefresh: Task<Void, Never>?
     private var supplementaryID: UUID?
     private var intelligenceRefresh: Task<Void, Never>?
@@ -285,7 +286,7 @@ final class AppModel: ObservableObject {
         let revision = profileRevision
         let userID = profile?.id
         let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
-        guard profileRevision == revision, profile?.id == userID, !photoSaveInProgress else { return }
+        guard !Task.isCancelled, profileRevision == revision, profile?.id == userID, !photoSaveInProgress else { return }
         profile = response.user
         rememberProfileName()
     }
@@ -295,6 +296,7 @@ final class AppModel: ObservableObject {
         let deviceZone = TimeZone.autoupdatingCurrent.identifier
         // A different signed-in device may have changed the account while suspended.
         if checkServer { try await reloadProfile() }
+        try Task.checkCancellation()
         guard profile?.id == owner, let previous = profile?.timeZone else { throw APIError.signedOut }
         guard previous != deviceZone else { return }
         let _: Ignore = try await api.request("/api/settings", method: "PATCH", body: JSONEncoder().encode(["timeZone": deviceZone, "expectedOwner": owner, "previousZone": previous]), timeout: 15)
@@ -454,9 +456,9 @@ final class AppModel: ObservableObject {
         }
         seenWellnessGuides.removeAll()
         profile = response.user
-        try await synchronizeDeviceTimeZone()
         rememberProfileName()
-        try await load()
+        refreshScheduleAfterTimeZoneSync(checkServer: false)
+        try await loadTasks()
     }
     private func rememberProfileName() {
         #if DEBUG
@@ -537,16 +539,34 @@ final class AppModel: ObservableObject {
         cancelIntelligenceRead()
     }
 
+    // Only schedule reads depend on the account zone. Tasks can load immediately.
+    private func refreshScheduleAfterTimeZoneSync(checkServer: Bool) {
+        guard let owner = profile?.id else { return }
+        timeZoneRefresh?.cancel()
+        timeZoneRefresh = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.profile?.id == owner else { return }
+            do {
+                try await self.synchronizeDeviceTimeZone(checkServer: checkServer)
+            } catch APIError.signedOut {
+                guard !Task.isCancelled, self.profile?.id == owner else { return }
+                self.timeZoneRefresh = nil
+                await self.reset()
+                self.error = "Your session expired. Please sign in again."
+                return
+            } catch {
+                // Keep the last known zone and retry on the next refresh.
+            }
+            guard !Task.isCancelled, self.profile?.id == owner else { return }
+            self.cancelScheduleReads()
+            self.refreshSupplementaryData()
+        }
+    }
+
     func refreshToday() async {
         guard !busy, let owner = profile?.id else { return }
-        do { try await synchronizeDeviceTimeZone(checkServer: true) }
-        catch { self.error = "Couldn’t synchronize your device time zone. Please reconnect and try again."; return }
+        await refresh(waitForTimeZone: true)
         guard profile?.id == owner else { return }
-        cancelScheduleReads()
-        refreshSupplementaryData()
-        let pending = supplementaryRefresh
-        await refreshTasks()
-        await pending?.value
+        await supplementaryRefresh?.value
     }
 
     private func refreshSupplementaryData() {
@@ -642,12 +662,12 @@ final class AppModel: ObservableObject {
         do { return try await api.request("/api/agenda?from=\(from)&days=\(days)") }
         catch APIError.signedOut { await reset(); throw APIError.signedOut }
     }
-    func refresh() async {
-        guard !busy else { return }
-        do { try await synchronizeDeviceTimeZone(checkServer: true) }
-        catch { self.error = "Couldn’t synchronize your device time zone. Please reconnect and try again."; return }
-        refreshSupplementaryData()
+    func refresh(waitForTimeZone: Bool = false) async {
+        guard !busy, profile != nil else { return }
+        refreshScheduleAfterTimeZoneSync(checkServer: true)
+        let pending = timeZoneRefresh
         await refreshTasks()
+        if waitForTimeZone { await pending?.value }
     }
     func schedulingWarnings(start: Date, end: Date, kind: String, repeatFrequency: String = "none", repeatUntil: Date = Date(), weekdays: [Int] = []) async throws -> [String] {
         struct Result: Decodable, Sendable { let warnings: [String] }
@@ -1136,6 +1156,7 @@ final class AppModel: ObservableObject {
         contextID = nil
     }
     func reset() async {
+        timeZoneRefresh?.cancel(); timeZoneRefresh = nil
         withdrawConsent()
         seenWellnessGuides.removeAll()
         calendarConnectionGeneration = UUID()
