@@ -24,8 +24,27 @@ p{padding:16px;line-height:1.5}
 ${id ? `<script nonce="${nonce}">
 const statusText = document.getElementById('status');
 let failed = false;
+let progress;
+function playback(event) {
+  clearInterval(progress);
+  if (event.data === YT.PlayerState.ENDED) return unavailable();
+  if (event.data !== YT.PlayerState.PLAYING) {
+    document.title = 'Bloomberg Television on YouTube';
+    return;
+  }
+  // Announce playback only after the official player clock advances.
+  const start = event.target.getCurrentTime();
+  progress = setInterval(() => {
+    if (event.target.getCurrentTime() >= start + 2) {
+      clearInterval(progress);
+      document.title = 'Bloomberg Live playing';
+    }
+  }, 1000);
+}
 function unavailable() {
   failed = true;
+  clearInterval(progress);
+  document.title = 'Bloomberg Live unavailable';
   clearTimeout(timer);
   document.getElementById('player')?.remove();
   statusText.hidden = false;
@@ -44,7 +63,7 @@ window.onYouTubeIframeAPIReady = function () {
     events: {
       onReady: () => clearTimeout(timer),
       onError: unavailable,
-      onStateChange: event => { if (event.data === YT.PlayerState.ENDED) unavailable(); }
+      onStateChange: playback
     }
   });
 };

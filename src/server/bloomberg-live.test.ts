@@ -71,20 +71,29 @@ it('mounts the official player with app identity and recovers from embedding err
   const host = { remove: vi.fn() };
   const window = { onYouTubeIframeAPIReady: () => {} };
   const mount = vi.fn();
+  const interval = vi.fn();
+  const doc = { title: "" };
   runInNewContext(script!, {
-    window, URL, clearTimeout: vi.fn(), setTimeout: vi.fn(),
-    document: {
+    window, URL, clearInterval: vi.fn(), setInterval: interval, clearTimeout: vi.fn(), setTimeout: vi.fn(),
+    document: Object.assign(doc, {
       baseURI: 'https://com.pinslots.nexdo/',
       getElementById: (id: string) => id === 'status' ? status : host,
       createElement: () => host, body: { appendChild: vi.fn() },
-    },
-    YT: { Player: function (element: unknown, options: unknown) { mount(element, options); } },
+    }),
+    YT: { PlayerState: { PLAYING: 1, ENDED: 0 }, Player: function (element: unknown, options: unknown) { mount(element, options); } },
   });
   window.onYouTubeIframeAPIReady();
   const options = mount.mock.calls[0][1];
   expect(options.playerVars).toMatchObject({ origin: 'https://com.pinslots.nexdo', autoplay: 0, controls: 1, fs: 1 });
   expect(status.hidden).toBe(true);
+  const clock = vi.fn().mockReturnValueOnce(10).mockReturnValueOnce(10).mockReturnValueOnce(13);
+  options.events.onStateChange({ data: 1, target: { getCurrentTime: clock } });
+  interval.mock.calls[0][0]();
+  expect(doc.title).not.toBe('Bloomberg Live playing');
+  interval.mock.calls[0][0]();
+  expect(doc.title).toBe('Bloomberg Live playing');
   options.events.onError({ data: 101 });
+  expect(doc.title).toBe('Bloomberg Live unavailable');
   expect(host.remove).toHaveBeenCalled();
   expect(status.hidden).toBe(false);
   expect(status.textContent).toContain('Try YouTube');
