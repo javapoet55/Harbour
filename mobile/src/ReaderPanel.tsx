@@ -9,6 +9,7 @@ import { File,Paths } from 'expo-file-system';
 import { setAudioModeAsync,useAudioPlayer,useAudioPlayerStatus } from 'expo-audio';
 import Storage from '@react-native-async-storage/async-storage';
 import { getApi } from './api';
+import { downloadAudio } from './lib/audioDownload';
 import { endpoint,language,rates,splitText,type Reader,type BriefVoice,type Mode,type DailyRequest,type Source } from './use-reader';
 
 type Voice={id:string;lang:string;name:string};
@@ -51,16 +52,13 @@ function DailyPlayer({r}:{r:Reader}){
  const audio=r.source!.audio!;
  const [uri,set]=useState(''),[failed,fail]=useState(false),[show,toggle]=useState(false);
  useEffect(()=>{
- let live=true,file:File|undefined;
- getApi().requestBytes(audio).then(bytes=>{
- if(!live)return;
- if(!bytes?.mime.startsWith('audio/wav'))throw Error();
- file=new File(Paths.cache,randomUUID()+'.wav');
- file.create();
- file.write(bytes.base64,{encoding:'base64'});
- set(file.uri);
- }).catch(()=>{if(live)fail(true)});
- return ()=>{live=false;if(file)remove(file.uri)};
+ const gone=new AbortController(),file=new File(Paths.cache,randomUUID()+'.wav');
+ downloadAudio(audio,file,{accept:'audio/wav',type:'audio/wav',signal:gone.signal}).then(saved=>{
+ if(gone.signal.aborted)remove(file.uri);
+ else if(saved)set(file.uri);
+ else fail(true);
+ }).catch(()=>{if(!gone.signal.aborted)fail(true)});
+ return ()=>{gone.abort();remove(file.uri)};
  },[audio]);
  return <>
  {failed?<Button label="Retry audio" press={()=>r.jump(r.station!.index)}/>:uri?<Section uri={uri} title={r.active!.item.title} rate={r.rate} resume={0} save={()=>{}} done={r.next}/>:<Text style={styles.white}>Loading audio…</Text>}

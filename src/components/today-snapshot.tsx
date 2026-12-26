@@ -7,6 +7,7 @@ import { AlertCircle, ArrowUpRight, CalendarDays, CheckCircle2, CheckSquare, Che
 import type { TodaySnapshotData } from '@/lib/schedule-intelligence';
 import type { ExecutiveRecommendation } from '@/lib/executive-contract';
 import { splitSectionItem } from '@/lib/assistant-sections';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
 import { useFocusSession } from './focus-session';
 import './today-snapshot.css';
 
@@ -60,6 +61,7 @@ export function useTodaySnapshot(revision: unknown) {
   useEffect(() => {
     if (!revision) return;
     let request: AbortController | undefined;
+    let edges: number[] = [];
     const refresh = async () => {
       request?.abort();
       const controller = new AbortController();
@@ -69,13 +71,22 @@ export function useTodaySnapshot(revision: unknown) {
         if (!res.ok) throw new Error('Snapshot unavailable');
         const payload = await res.json();
         if (!payload.today || !Array.isArray(payload.today.attention) || !Array.isArray(payload.today.timeline)) throw new Error('Invalid snapshot');
-        if (!controller.signal.aborted) { setData(payload.today); setError(''); }
+        if (!controller.signal.aborted) {
+          setData(payload.today); setError('');
+          edges = payload.today.timeline.flatMap((item: TodaySnapshotData['timeline'][number]) => [Date.parse(item.startAt), item.endAt ? Date.parse(item.endAt) : NaN]);
+        }
       } catch {
         if (!controller.signal.aborted) { setData(null); setError('We couldn’t refresh your snapshot. Your tasks and calendar are still available below.'); }
       }
     };
-    void refresh();
-    return () => { request?.abort(); };
+    // The free time left and what is already over move with the clock: look again every five minutes, and
+    // within a minute of anything on the timeline starting or ending.
+    const stop = refreshWhileVisible(() => void refresh(), 300_000, {
+      returnMs: 60_000,
+      due: (since) => edges.some((at) => at > since && at <= Date.now()),
+    });
+    window.addEventListener('harbor:tasks-updated', refresh);
+    return () => { request?.abort(); stop(); window.removeEventListener('harbor:tasks-updated', refresh); };
   }, [revision, bufferMinutes, retry]);
 
   return { data, error, next, nextError, dismissNext, bufferMinutes, onRetry: () => { setError(''); setRetry((value) => value + 1); }, onBufferChange: (value: number) => setBuffer(value) };

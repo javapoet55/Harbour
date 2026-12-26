@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import { endpoints, isApiError, type NexdoTask, type TaskCreateInput, type TasksResponse } from '../api';
+import { endpoints, isApiError, type NexdoTask, type TaskCreateInput, type TaskResponse, type TasksResponse } from '../api';
 import { queryKeys } from './keys';
-import { bumpRevision, claim, currentRevision, isCurrent, isNewest } from './taskRevision';
+import { loadTasks, sortTasks } from './taskHistory';
+import { bumpRevision, claim, isNewest, noteWrite } from './taskRevision';
 
 /**
  * Task data layer. Ports `AppModel`'s task methods (ios/App/NexdoApp.swift:309-560).
@@ -64,7 +65,7 @@ export function isConflictCancelled(error: unknown): boolean {
 /**
  * The whole task list. `AppModel.loadTasks` (NexdoApp.swift:315-338).
  *
- * The revision guard lives in `queryFn` rather than in a `select`, because the point is to stop a
+ * The revision guard lives in `queryFn` (`loadTasks`) rather than in a `select`, because the point is to stop a
  * stale response being WRITTEN to the cache at all: returning the cached value leaves the newer
  * mutation result in place.
  *
@@ -75,16 +76,7 @@ export function isConflictCancelled(error: unknown): boolean {
 export function tasksQueryOptions(queryClient: QueryClient) {
   return {
     queryKey: queryKeys.tasks.all(),
-    queryFn: async () => {
-      const captured = currentRevision();
-      const response = await endpoints.tasks();
-      if (!isCurrent(captured)) {
-        // A save landed while this was in flight. Its task is newer than anything in this response.
-        const existing = queryClient.getQueryData<TasksResponse>(queryKeys.tasks.all());
-        if (existing) return existing;
-      }
-      return response;
-    },
+    queryFn: () => loadTasks(queryClient),
   };
 }
 
@@ -99,27 +91,46 @@ export function useTask(id: string | undefined): NexdoTask | undefined {
   return id ? data?.tasks.find((task) => task.id === id) : undefined;
 }
 
+/** The open tasks are here and the finished ones are not yet, so a task may be missing for now. */
+export function useTaskHistoryLoading(): boolean {
+  const { data } = useTasks();
+  return data?.historyPending === true && data.historyFailed !== true;
+}
+
 /**
  * `AppModel.replaceTask` (NexdoApp.swift:537-558).
  *
  * A PATCH response omits the relations the list include carries, so the previous category, subtasks
  * and recurrence are kept until a canonical GET replaces them. Losing them would blank the category
- * badge on every completed task.
+ * badge on every completed task. A `full` answer omits nothing, so it stands as it is, in the place
+ * the list would give it.
  */
-export function replaceTask(queryClient: QueryClient, incoming: NexdoTask): void {
+export function replaceTask(queryClient: QueryClient, incoming: NexdoTask, full = false): void {
   bumpRevision();
   queryClient.setQueryData<TasksResponse>(queryKeys.tasks.all(), (previous) => {
     const tasks = previous?.tasks ?? [];
     const old = tasks.find((task) => task.id === incoming.id);
-    const merged: NexdoTask = {
+    const merged: NexdoTask = full ? incoming : {
       ...incoming,
       category: incoming.category ?? old?.category ?? null,
       subtasks: incoming.subtasks ?? old?.subtasks ?? null,
       recurrence: incoming.recurrence ?? old?.recurrence ?? null,
     };
     const next = old ? tasks.map((task) => (task.id === merged.id ? merged : task)) : [...tasks, merged];
-    return { tasks: next, timeZone: previous?.timeZone ?? null };
+    return { ...previous, tasks: full ? sortTasks(next) : next, timeZone: previous?.timeZone ?? null };
   });
+}
+
+/**
+ * Put a write's answer in the list, with the next occurrence it created if any. When the server sent
+ * the task without everything the list shows, or `reload` says the list may hold more than that, the
+ * list is read again, as it always was.
+ */
+export function applySaved(queryClient: QueryClient, response: TaskResponse, reload = false): void {
+  const full = response.full === true;
+  replaceTask(queryClient, response.task, full);
+  if (full && response.next) replaceTask(queryClient, response.next, true);
+  if (!full && reload) void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
 }
 
 type ConflictHandler = { onConflict: (conflict: ScheduleConflict) => void };
@@ -131,7 +142,7 @@ type ConflictHandler = { onConflict: (conflict: ScheduleConflict) => void };
  * then calls `replaceTask` with the returned task; the circle button is disabled by `model.busy`
  * while the write is in flight rather than flipping ahead of the response. Completing a recurring
  * task creates the next occurrence server-side (`completeTask`, src/server/tasks.ts:89-97), and the
- * new row only exists in the refetch, so an optimistic flip would show a list that is missing it.
+ * new row only exists in the answer, so an optimistic flip would show a list that is missing it.
  */
 export function useCompleteTask({ onConflict }: ConflictHandler) {
   const queryClient = useQueryClient();
@@ -148,12 +159,11 @@ export function useCompleteTask({ onConflict }: ConflictHandler) {
         // A newer write to this task already landed; this older response must not overwrite it.
         throw new StaleWriteDiscarded();
       }
+      // Completion can create the next occurrence of a recurring task, which a plain answer leaves out.
+      applySaved(queryClient, response, Boolean(response.task.recurrence));
       return response.task;
     },
-    onSuccess: (task) => {
-      replaceTask(queryClient, task);
-      // Completion can create the next occurrence of a recurring task, which only the list knows about.
-      if (task.recurrence) void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agenda.all() });
     },
     onError: (error) => {
@@ -185,10 +195,10 @@ export function useCreateTask({ onConflict }: ConflictHandler) {
         input as unknown as Record<string, unknown>,
         onConflict,
       );
+      applySaved(queryClient, response);
       return response.task;
     },
-    onSuccess: (task) => {
-      replaceTask(queryClient, task);
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agenda.all() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all() });
     },
@@ -207,23 +217,24 @@ export function useUpdateTask({ onConflict }: ConflictHandler) {
   return useMutation<NexdoTask | null, Error, { id: string; details: Record<string, unknown>; schedule: Record<string, unknown> | null }>({
     mutationFn: async ({ id, details, schedule }) => {
       const token = claim(id);
-      let latest: NexdoTask | null = null;
+      let latest: TaskResponse | null = null;
       if (Object.keys(details).length > 0) {
         const response = await scheduleRequest((body) => endpoints.updateTask(id, body), details, onConflict);
-        latest = response.task;
+        latest = response;
       }
       if (schedule) {
         const response = await scheduleRequest((body) => endpoints.updateTask(id, body), schedule, onConflict);
-        latest = response.task;
+        latest = response;
       }
       if (latest && !isNewest(id, token)) throw new StaleWriteDiscarded();
-      return latest;
-    },
-    onSuccess: (task) => {
-      if (task) replaceTask(queryClient, task);
       // Swift refetches the canonical list after an edit: some deployments return a pre-update
-      // snapshot for PATCH, including priority changes (NexdoApp.swift:568-571).
-      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+      // snapshot for PATCH, including priority changes (NexdoApp.swift:568-571). A `full` answer was
+      // read back after the change, so it is the canonical task.
+      if (latest) applySaved(queryClient, latest, true);
+      else void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+      return latest?.task ?? null;
+    },
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agenda.all() });
     },
   });
@@ -231,8 +242,8 @@ export function useUpdateTask({ onConflict }: ConflictHandler) {
 
 /**
  * `AppModel.saveClarifiedStep` (NexdoApp.swift:507-517): the "Save next step" button on the clarify
- * card. It sends the step as BOTH the title and the sole subtask, then refetches, because the server
- * replaces every step row when `subtasks` is present.
+ * card. It sends the step as BOTH the title and the sole subtask, then refetches unless the answer
+ * carries the new steps, because the server replaces every step row when `subtasks` is present.
  */
 export function useSaveClarifiedStep({ onConflict }: ConflictHandler) {
   const queryClient = useQueryClient();
@@ -241,11 +252,8 @@ export function useSaveClarifiedStep({ onConflict }: ConflictHandler) {
       const token = claim(id);
       const response = await scheduleRequest((body) => endpoints.updateTask(id, body), { title, subtasks: [title] }, onConflict);
       if (!isNewest(id, token)) throw new StaleWriteDiscarded();
+      applySaved(queryClient, response, true);
       return response.task;
-    },
-    onSuccess: (task) => {
-      replaceTask(queryClient, task);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
     },
   });
 }
@@ -266,10 +274,10 @@ export function useStartTask({ onConflict }: ConflictHandler) {
         onConflict,
       );
       if (!isNewest(task.id, token)) throw new StaleWriteDiscarded();
+      applySaved(queryClient, response);
       return response.task;
     },
-    onSuccess: (task) => {
-      replaceTask(queryClient, task);
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agenda.all() });
     },
   });
@@ -285,6 +293,8 @@ export function useDeleteTask() {
       return id;
     },
     onSuccess: (id) => {
+      // A history read before the deletion must not bring it back.
+      noteWrite(id);
       bumpRevision();
       queryClient.setQueryData<TasksResponse>(queryKeys.tasks.all(), (previous) =>
         previous ? { ...previous, tasks: previous.tasks.filter((task) => task.id !== id) } : previous,

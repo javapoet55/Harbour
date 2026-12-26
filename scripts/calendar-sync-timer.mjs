@@ -15,27 +15,34 @@ export function calendarSyncIntervalMs(value) {
 }
 
 /**
- * One POST /api/calendar/sync. Never throws. The result holds counts only: no ids, tokens, emails or
- * provider error messages, so it is safe to log.
+ * One sync run. The API syncs calendars in short batches and answers `remaining` while more are waiting,
+ * so this posts until none are left or `timeoutMs` runs out; calendars not reached go first next run.
+ * Never throws. The result holds counts only: no ids, tokens, emails or provider error messages, so it
+ * is safe to log.
  * @returns {Promise<{ ok: boolean, status?: number, reason?: string, connections: number, errors: number, durationMs: number }>}
  */
 export async function runCalendarSync({ url, secret, timeoutMs, fetchImpl = fetch, now = Date.now }) {
   const started = now();
-  const done = (result) => ({ connections: 0, errors: 0, ...result, durationMs: now() - started });
-  let response;
-  try {
-    response = await fetchImpl(url, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(timeoutMs) });
-  } catch (error) {
-    return done({ ok: false, reason: error?.name === 'TimeoutError' ? 'timeout' : 'network error' });
-  }
-  if (!response.ok) { await response.body?.cancel(); return done({ ok: false, status: response.status, reason: `HTTP ${response.status}` }); }
-  try {
-    const body = await response.json();
-    const results = Array.isArray(body?.results) ? body.results : null;
-    if (!results) return done({ ok: false, status: response.status, reason: 'unexpected response' });
-    return done({ ok: true, status: response.status, connections: results.length, errors: results.filter((result) => result && result.error).length });
-  } catch {
-    return done({ ok: false, status: response.status, reason: 'unexpected response' });
+  let connections = 0;
+  let errors = 0;
+  const done = (result) => ({ connections, errors, ...result, durationMs: now() - started });
+  const body = JSON.stringify({ before: new Date().toISOString() });
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let response;
+    try {
+      response = await fetchImpl(url, { method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${secret}` }, body, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+    } catch (error) {
+      return done({ ok: false, reason: error?.name === 'TimeoutError' ? 'timeout' : 'network error' });
+    }
+    if (!response.ok) { await response.body?.cancel(); return done({ ok: false, status: response.status, reason: `HTTP ${response.status}` }); }
+    let answer;
+    try { answer = await response.json(); } catch { answer = null; }
+    if (!Array.isArray(answer?.results)) return done({ ok: false, status: response.status, reason: 'unexpected response' });
+    connections += answer.results.length;
+    errors += answer.results.filter((result) => result && result.error).length;
+    // An empty batch means the rest are being synced elsewhere; asking again would only spin.
+    if (answer.remaining !== true || !answer.results.length || Date.now() >= deadline) return done({ ok: true, status: response.status });
   }
 }
 

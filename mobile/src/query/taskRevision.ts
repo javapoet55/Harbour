@@ -18,6 +18,8 @@
 
 let revision = 0;
 const perTask = new Map<string, number>();
+let claims = 0;
+const lastClaim = new Map<string, number>();
 
 /** The current global revision, to capture before starting a request. */
 export function currentRevision(): number {
@@ -42,6 +44,7 @@ export function isCurrent(captured: number): boolean {
 export function claim(taskId: string): number {
   const next = (perTask.get(taskId) ?? 0) + 1;
   perTask.set(taskId, next);
+  noteWrite(taskId);
   return next;
 }
 
@@ -50,8 +53,25 @@ export function isNewest(taskId: string, token: number): boolean {
   return perTask.get(taskId) === token;
 }
 
+/** This device has written to the task, or removed it. Leaves the per-task sequence alone. */
+export function noteWrite(taskId: string): void {
+  lastClaim.set(taskId, (claims += 1));
+}
+
+/** The point to compare later writes with, taken before a request goes out. */
+export function claimMark(): number {
+  return claims;
+}
+
+/** True when this device has written to the task since `mark`. */
+export function claimedSince(taskId: string, mark: number): boolean {
+  return (lastClaim.get(taskId) ?? 0) > mark;
+}
+
 /** Test seam, and the sign-out path: `reset()` clears the counters with the rest of the session. */
 export function resetRevisions(): void {
   revision = 0;
   perTask.clear();
+  claims = 0;
+  lastClaim.clear();
 }

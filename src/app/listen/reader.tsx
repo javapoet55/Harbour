@@ -55,7 +55,7 @@ function Narrator({reader}:{reader:Reader}){
 function OpenNarrator({reader,local}:{reader:Reader;local:()=>void}){
   const {source,key,rate,speed,setTransport}=reader;
   const replay=useRef<import('@/lib/web-voice').SpeechReplay>({});
-  useEffect(()=>{const state=replay.current;return ()=>{if(state.audio)URL.revokeObjectURL(state.audio.src);};},[]);
+  useEffect(()=>{const state=replay.current;state.closed=false;return ()=>{state.closed=true;if(state.audio)URL.revokeObjectURL(state.audio.src);};},[]);
   const chunks=useMemo(()=>splitText(source!.text,1800),[source]);
   const [index,seek]=useState(()=>Math.min(chunks.length-1,Math.max(0,Number(get(key+':ai'))||0)));
   const [playing,play]=useState(true);

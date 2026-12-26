@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Renders server-grounded sections without synthesizing counts or changing ranges.
 struct AskResponseView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     var readingSection: Int? = nil
     var preparingSpeech = false
     var readLoud: ((Int, String) -> Void)? = nil

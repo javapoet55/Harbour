@@ -34,7 +34,9 @@ final class SpokenTaskSession: ObservableObject {
     private var owner: String?
     private var executor: (any VoiceToolExecuting)?
     private let sessionID = UUID()
-    private var generation = UUID()
+    /// A new generation ends whatever was being said, and what was being fetched to say next.
+    private var generation = UUID() { didSet { prefetch.cancel() } }
+    private let prefetch = SpeechPrefetch()
     private let playback = VoicePlayback()
     private let input: any TaskSpeechInput
     @Published private(set) var appointment: SpokenCalendarPlan.Appointment?
@@ -855,6 +857,7 @@ final class SpokenTaskSession: ObservableObject {
             guard self.interruptible, self.playback.monitoring,
                   case let .words(words, _) = event, SpokenTurn(words).interrupts(output) else { return }
             self.playback.interruptKeepingInput()
+            self.prefetch.cancel()
             mic.takeSession()
             self.transcript = ""
             self.reply = ""
@@ -882,7 +885,11 @@ final class SpokenTaskSession: ObservableObject {
             let parts = askMode ? SpeechText.chunks(message) : [spoken ?? message]
             guard parts.indices.contains(chunk) else { throw APIError.invalidResponse }
             let audio: Data
-            if askMode { audio = try await model.speechAudio(for: parts[chunk]) }
+            if askMode {
+                if let ready = try await prefetch.take(parts[chunk]) { audio = ready }
+                else if valid(token) { audio = try await model.speechAudio(for: parts[chunk]) }
+                else { return }
+            }
             else { audio = try await model.spokenTaskAudio(for: parts[chunk]) }
             guard valid(token) else { return }
             #if os(iOS)
@@ -895,6 +902,7 @@ final class SpokenTaskSession: ObservableObject {
             playback.play(audio) { [weak self] success in
                 guard let self, self.valid(token), self.phase == (closing ? .closing : .assistantSpeaking) else { return }
                 self.input.cancel()
+                if !success { self.prefetch.cancel() }
                 if success && chunk + 1 < parts.count {
                     self.work = Task { await self.speak(message, token: token, closing: closing, chunk: chunk + 1) }
                     return
@@ -908,6 +916,15 @@ final class SpokenTaskSession: ObservableObject {
                 }
                 if !success { self.error = "OpenAI audio couldn’t play. Your reply is shown below." }
                 self.listen()
+            }
+            if askMode && chunk + 1 < parts.count {
+                prefetch.prepare(parts[chunk + 1], remaining: { [weak self] in
+                    guard let self, self.generation == token else { return nil }
+                    return self.playback.remaining
+                }, fetch: { [weak model] in
+                    guard let model else { throw CancellationError() }
+                    return try await model.speechAudio(for: $0, ahead: true)
+                })
             }
             #if os(iOS)
             monitorInterruption(parts[chunk], token: token)

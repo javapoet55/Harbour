@@ -9,7 +9,7 @@ import { Alert, AppState, Button, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { endpoints, getApi, type TaskResponse } from '../api';
 import { queryKeys } from '../query/keys';
-import { replaceTask, scheduleRequest, isConflictCancelled } from '../query/useTasks';
+import { applySaved, scheduleRequest, isConflictCancelled } from '../query/useTasks';
 import { recordVoiceUsage } from '../query/useVoiceUsage';
 import { useAppearance } from '../store/appearance';
 import { useConsent } from '../store/consent';
@@ -140,7 +140,7 @@ export function AndroidTaskVoice({ projectId, onClose }: { projectId?: string; o
         ], { cancelable: true, onDismiss: conflict.cancel }));
       if (useSession.getState().profile?.id !== owner) return;
       if (!result.task?.id || result.task.title !== draft.title) throw Error('Check Tasks to verify the save.');
-      replaceTask(queryClient, result.task);
+      applySaved(queryClient, result);
       void queryClient.invalidateQueries({ queryKey: queryKeys.agenda.all() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all() });
       setDraft(undefined); setMessage('Task saved. Start listening to add another.');

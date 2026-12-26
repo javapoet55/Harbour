@@ -2,7 +2,7 @@ import SwiftUI
 import MessageUI
 
 struct TaskAgentCard: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var actionCoordinator = TaskActionCoordinator.shared
     let taskID: String
     @FocusState.Binding var focusedField: TaskDetailsView.Field?

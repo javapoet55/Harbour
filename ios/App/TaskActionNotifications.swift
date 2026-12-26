@@ -78,6 +78,9 @@ final class TaskActionAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
+        // A push means something changed on the server while the app is open.
+        guard notification.request.trigger is UNPushNotificationTrigger else { return }
+        Task { @MainActor in MomentNotificationRoute.shared.pushes += 1 }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo

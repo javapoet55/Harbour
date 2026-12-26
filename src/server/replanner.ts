@@ -9,8 +9,8 @@ import { addDays, endOfLocalDay, formatDay, formatTime, tzToday, ymd } from '@/l
 import { scheduleDefaultReminders } from './reminders';
 import { pushTaskToExternal, syncConnection } from './calendar-sync';
 import { personalizedTaskDurations } from './predictions';
-import { createHash } from 'node:crypto';
-import type { Prisma } from '@/generated/prisma';
+import { userDigest } from './user-digest';
+import { Prisma } from '@/generated/prisma';
 import { inc } from '@/lib/metrics';
 import { log } from '@/lib/logger';
 
@@ -29,15 +29,15 @@ type ReplanPayload = {
 
 /** Guards against added/deleted appointments, changed preferences and concurrent task edits. */
 export async function scheduleContextVersion(userId: string, db: Prisma.TransactionClient = prisma) {
-  const [tasks, events, connections, preference, memories, dependencies] = await Promise.all([
-    db.task.findMany({ where: { userId }, select: { id: true, updatedAt: true }, orderBy: { id: 'asc' } }),
-    db.calendarEvent.findMany({ where: { userId }, select: { id: true, title: true, startAt: true, endAt: true, allDay: true, deletedAt: true, connectionId: true }, orderBy: { id: 'asc' } }),
-    db.calendarConnection.findMany({ where: { userId }, select: { id: true, status: true, visible: true, writeEnabled: true, calendarId: true }, orderBy: { id: 'asc' } }),
-    db.user.findUnique({ where: { id: userId }, select: { timeZone: true, preference: { select: { updatedAt: true } } } }),
-    db.userMemory.findMany({ where: { userId, kind: { in: ['preference', 'protected_time'] } }, select: { id: true, updatedAt: true }, orderBy: { id: 'asc' } }),
-    db.taskDependency.findMany({ where: { task: { userId } }, select: { id: true, taskId: true, dependsOnId: true }, orderBy: { id: 'asc' } }),
+  return userDigest(db, [
+    { table: 'Task', columns: ['id', 'updatedAt'], where: Prisma.sql`"userId" = ${userId}` },
+    { table: 'CalendarEvent', columns: ['id', 'title', 'startAt', 'endAt', 'allDay', 'deletedAt', 'connectionId'], where: Prisma.sql`"userId" = ${userId}` },
+    { table: 'CalendarConnection', columns: ['id', 'status', 'visible', 'writeEnabled', 'calendarId'], where: Prisma.sql`"userId" = ${userId}` },
+    { table: 'User', columns: ['id', 'timeZone'], where: Prisma.sql`"id" = ${userId}` },
+    { table: 'UserPreference', columns: ['id', 'updatedAt'], where: Prisma.sql`"userId" = ${userId}` },
+    { table: 'UserMemory', columns: ['id', 'updatedAt'], where: Prisma.sql`"userId" = ${userId} AND "kind" IN ('preference', 'protected_time')` },
+    { table: 'TaskDependency', columns: ['id', 'taskId', 'dependsOnId'], where: Prisma.sql`"taskId" IN (SELECT "id" FROM "Task" WHERE "userId" = ${userId})` },
   ]);
-  return createHash('sha256').update(JSON.stringify({ tasks, events, connections, preference, memories, dependencies })).digest('hex');
 }
 
 export async function storeExecutiveProposal(userId: string, plan: { generatedAt: string; moves: ReplanMove[]; risks: ReplanRisk[] }, contextVersion: string) {

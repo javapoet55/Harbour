@@ -122,6 +122,7 @@ Two endpoints are meant to be called on a schedule with `Authorization: Bearer <
 | --- | --- | --- | --- |
 | `POST /api/notifications` | `{ "action": "tick" }` | Every minute | Sends due reminders |
 | `POST /api/calendar/sync` | none | Every 5–15 minutes | Syncs connected calendars for all users and refreshes replanning proposals |
+| `POST /api/tasks/follow-ups/tick` | none | Every minute | Retries calendar writes and replans that did not finish after a task was saved |
 
 Until these jobs exist, reminders only send when someone clicks **Run reminder ticker** on the Notifications page, and calendars only sync when someone presses **Sync**. A Railway cron service running `curl` against these endpoints is the simplest setup.
 

@@ -23,6 +23,19 @@ describe('one sync run', () => {
     expect(result).toMatchObject({ ok: true, status: 200, connections: 3, errors: 1 });
   });
 
+  it('keeps asking with the same start time while calendars remain, and adds up the batches', async () => {
+    const answers = [{ results: [{ id: 'c1' }], remaining: true }, { results: [{ id: 'c2', error: 'x' }], remaining: true }, { results: [{ id: 'c3' }], remaining: false }];
+    const bodies: string[] = [];
+    const fetchImpl = vi.fn(async (_url: URL, init: RequestInit) => { bodies.push(String(init.body)); return Response.json(answers.shift()); });
+    expect(await runCalendarSync({ url, secret: 's', timeoutMs: 5000, fetchImpl: fetchImpl as never })).toMatchObject({ ok: true, connections: 3, errors: 1 });
+    expect(bodies).toHaveLength(3);
+    expect(new Set(bodies).size).toBe(1);
+    // Nothing done although more are waiting: another worker has them, so stop rather than spin.
+    const idle = vi.fn(async () => Response.json({ results: [], remaining: true }));
+    await runCalendarSync({ url, secret: 's', timeoutMs: 5000, fetchImpl: idle });
+    expect(idle).toHaveBeenCalledTimes(1);
+  });
+
   it('reports HTTP failures, network errors, timeouts and odd responses without throwing', async () => {
     const run = (fetchImpl: () => Promise<Response>) => runCalendarSync({ url, secret: 's', timeoutMs: 1000, fetchImpl });
     expect(await run(async () => new Response('nope', { status: 500 }))).toMatchObject({ ok: false, status: 500, reason: 'HTTP 500', connections: 0, errors: 0 });

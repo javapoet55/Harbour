@@ -2,8 +2,10 @@ import SwiftUI
 
 struct ListenView: View {
   @ObservedObject var store: ListenStore
-  @EnvironmentObject private var model: AppModel
+  @Environment(AppModel.self) private var model
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.isShownTab) private var isShownTab
+  @State private var refreshedAt: [String: Date] = [:]
   @State private var viewportHeight: CGFloat = 0
   var body: some View {
     NavigationStack {
@@ -50,12 +52,16 @@ struct ListenView: View {
         }
     }
     .tint(Color.listenAccent)
-    .task(id: store.tab) { await refreshPage() }
+    .task(id: store.tab) {
+      // Coming straight back to Discover shows what is already there.
+      if let at = refreshedAt[store.tab], Date().timeIntervalSince(at) < 30 { return }
+      await refreshPage()
+    }
     .onChange(of: store.filter) { _, filter in
       if filter == "Saved" { Task { await store.syncVideos() } }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active && store.tab == "Daily Picks" { Task { await store.syncVideos() } }
+      if phase == .active && isShownTab && store.tab == "Daily Picks" { Task { await store.syncVideos() } }
     }
     .onChange(of: store.revision) { _, _ in Task { await model.refreshTasks() } }
     .sheet(isPresented: $store.showTopics) { ListenTopics(store: store) }
@@ -65,9 +71,12 @@ struct ListenView: View {
   }
 
   private func refreshPage() async {
+    let tab = store.tab
     async let bookmarks: Void = refreshVideos()
     await store.refresh()
     await bookmarks
+    // After a problem, coming back tries again.
+    if !Task.isCancelled, store.message == nil { refreshedAt[tab] = Date() }
   }
 
   private func refreshVideos() async {

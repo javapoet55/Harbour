@@ -13,6 +13,8 @@ struct MomentOK: Decodable, Sendable {}
 @MainActor final class MomentNotificationRoute: ObservableObject {
     static let shared = MomentNotificationRoute()
     @Published var pending: String?
+    /// Counts remote notifications that arrive while the app is open.
+    @Published var pushes = 0
     var owner: String?
     func receive(_ id: String, owner: String) { self.owner = owner; pending = id }
 }
@@ -70,19 +72,26 @@ struct MomentOK: Decodable, Sendable {}
     } }
     func activate(_ userID: String?) async {
         let key = userID.map(TaskActionCoordinator.ownerKey)
-        if owner != key { owner = key; generation = UUID(); snapshot = nil; route = nil; showingNotificationInbox = false; routedPlanID = nil; error = nil; lastSynced = nil; cardCache.removeAll(); await clearNotifications() }
+        if owner != key { owner = key; generation = UUID(); snapshot = nil; route = nil; showingNotificationInbox = false; routedPlanID = nil; error = nil; lastSynced = nil; lastRefreshFailed = false; cardCache.removeAll(); await clearNotifications() }
         if key != nil { await refresh() }
+    }
+    private var lastRefreshFailed = false
+    /// Called every minute while the app is open; reads only when something can have changed (see `MomentRefresh`).
+    func refreshIfDue(now: Date = Date()) async {
+        guard lastRefreshFailed || snapshot == nil || MomentRefresh.isDue(moments, lastRead: lastSynced, now: now) else { return }
+        await refresh()
     }
     func refresh() async {
         guard owner != nil, !loading else { return }; let token = generation
         loading = true; defer { loading = false }
+        let started = Date()
         await updateReminderStatus()
         do {
             let result: MomentsSnapshot = try await api.request("/api/moments", timeout: 20)
-            guard token == generation else { return }; snapshot = result; lastSynced = Date(); error = nil
+            guard token == generation else { return }; snapshot = result; lastSynced = started; error = nil; lastRefreshFailed = false
             await replaceNotifications()
             resolveRoute()
-        } catch { if token == generation { self.error = "Couldn’t refresh Important Moments. \(error.localizedDescription)" } }
+        } catch { if token == generation { lastRefreshFailed = true; self.error = "Couldn’t refresh Important Moments. \(error.localizedDescription)" } }
     }
     func resolveRoute() {
         let pending = MomentNotificationRoute.shared
@@ -180,43 +189,46 @@ struct MomentOK: Decodable, Sendable {}
             throw TaskActionServiceError.notificationsDenied
         }
     }
+    private static let notificationPrefix = "nexdo.moment."
     private func clearNotifications() async {
         let c = UNUserNotificationCenter.current()
-        c.removePendingNotificationRequests(withIdentifiers: await c.pendingNotificationRequests().filter { $0.identifier.hasPrefix("nexdo.moment.") }.map(\.identifier))
-        c.removeDeliveredNotifications(withIdentifiers: await c.deliveredNotifications().filter { $0.request.identifier.hasPrefix("nexdo.moment.") }.map { $0.request.identifier })
+        c.removePendingNotificationRequests(withIdentifiers: await c.pendingNotificationRequests().filter { $0.identifier.hasPrefix(Self.notificationPrefix) }.map(\.identifier))
+        await clearDeliveredNotifications()
     }
+    private func clearDeliveredNotifications() async {
+        let c = UNUserNotificationCenter.current()
+        let shown = await c.deliveredNotifications().filter { $0.request.identifier.hasPrefix(Self.notificationPrefix) }.map { $0.request.identifier }
+        if !shown.isEmpty { c.removeDeliveredNotifications(withIdentifiers: shown) }
+    }
+    /// Makes the scheduled reminders match the moments. When they already do, nothing is scheduled again.
     private func replaceNotifications() async {
         guard let owner else { return }; let token = generation
-        await clearNotifications()
         let center = UNUserNotificationCenter.current()
+        await clearDeliveredNotifications()
+        let pending = await center.pendingNotificationRequests()
+        let scheduled = pending.filter { $0.identifier.hasPrefix(Self.notificationPrefix) }
         let authorization = await center.notificationSettings().authorizationStatus
-        guard authorization == .authorized || authorization == .provisional else { return }
+        guard token == generation else { return }
+        guard authorization == .authorized || authorization == .provisional else {
+            if !scheduled.isEmpty { center.removePendingNotificationRequests(withIdentifiers: scheduled.map(\.identifier)) }
+            return
+        }
         // Reserve space for existing task reminders; iOS permits only 64 pending requests.
-        let available = max(0, 60 - (await center.pendingNotificationRequests()).count)
-        var requests: [(String,Date,String)] = []
-        let enabledDrafts = Set(moments.filter(\.enabled).flatMap { $0.drafts.map(\.id) })
-        var preparedGroups = Set<String>()
-        for moment in moments where moment.enabled {
-            if let settings = FestivalSettings.read(moment.festivalSettings), settings.preparationMinutes > 0, preparedGroups.insert(settings.groupID).inserted {
-                let draftTime = settings.draftSendDate.flatMap { ISO8601DateFormatter().date(from: $0) }
-                let sameDayDraft = draftTime.flatMap { MomentDates.day($0, zone: moment.timeZoneID) == moment.nextOccurrence ? $0 : nil }
-                if let occurrenceTime = moment.upcomingDelivery?.date ?? sameDayDraft ?? FestivalValidation.instant(day: moment.nextOccurrence, hour: 8, minute: 0, zone: moment.timeZoneID),
-                   let when = settings.preparationDate(occurrence: occurrenceTime, zone: moment.timeZoneID), when > Date() {
-                    requests.append((moment.id, when, "Review your upcoming wish."))
-                }
+        let available = max(0, 60 - (pending.count - scheduled.count))
+        let reminders = MomentReminder.upcoming(moments, now: Date())
+        let wanted = reminders.prefix(available)
+        // Fired reminders have already left the pending list.
+        if wanted.map({ $0.signature(owner: owner) }).sorted() != scheduled.map({ $0.content.userInfo["momentReminder"] as? String ?? "" }).sorted() {
+            if !scheduled.isEmpty { center.removePendingNotificationRequests(withIdentifiers: scheduled.map(\.identifier)) }
+            for (index, item) in wanted.enumerated() {
+                guard token == generation else { return }
+                let content = UNMutableNotificationContent(); content.title = "Important Moment"; content.body = item.body; content.sound = .default
+                content.userInfo = ["momentID": item.id, "momentOwner": owner, "momentReminder": item.signature(owner: owner)]
+                do { try await center.add(UNNotificationRequest(identifier: Self.notificationPrefix + String(index), content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1,item.date.timeIntervalSinceNow), repeats: false))) }
+                catch { self.error = "A wish reminder could not be scheduled. Enable notifications and refresh." }
             }
         }
-        for plan in plans where plan.editable && enabledDrafts.contains(plan.draftID) {
-            if !plan.automaticDelivery && plan.date > Date() { requests.append((plan.id,plan.date,plan.channel == "messages" ? "Your wish is ready. Open Nexdo, then tap Send in Messages." : "Your wish is ready. Open Nexdo to send it.")) }
-            if plan.reminderOffset == 60 && plan.date.addingTimeInterval(-3600) > Date() { requests.append((plan.id,plan.date.addingTimeInterval(-3600),"Your scheduled wish is due in one hour.")) }
-        }
-        for (index,item) in requests.sorted(by: { $0.1 < $1.1 }).prefix(available).enumerated() {
-            guard token == generation else { return }
-            let content = UNMutableNotificationContent(); content.title = "Important Moment"; content.body = item.2; content.sound = .default; content.userInfo = ["momentID":item.0,"momentOwner":owner]
-            do { try await center.add(UNNotificationRequest(identifier: "nexdo.moment.\(index)", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1,item.1.timeIntervalSinceNow), repeats: false))) }
-            catch { self.error = "A wish reminder could not be scheduled. Enable notifications and refresh." }
-        }
-        if requests.count > available { error = "Only the next \(available) wish reminders fit on this device. Reopen Nexdo to refresh later reminders." }
+        if reminders.count > available { error = "Only the next \(available) wish reminders fit on this device. Reopen Nexdo to refresh later reminders." }
     }
 }
 @MainActor final class MomentEmailOAuth: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {

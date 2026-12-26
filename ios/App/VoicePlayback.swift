@@ -83,6 +83,8 @@ final class VoicePlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let callback = completion; completion = nil; callback?(false)
         }
     }
+    /// Time left in the reply being played; nil when nothing is playing, including while a call has paused it.
+    var remaining: TimeInterval? { player.flatMap { $0.isPlaying ? max(0, $0.duration - $0.currentTime) : nil } }
     func stop() { completion = nil; player?.delegate = nil; player?.stop(); player = nil; isPlaying = false; error = nil; releaseAudioSession() }
     private func releaseAudioSession() {
         // An idle playback object must not deactivate a live WebRTC microphone.

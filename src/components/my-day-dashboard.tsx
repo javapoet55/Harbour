@@ -8,10 +8,12 @@ import {
   Cloud, CloudRain, CloudSnow, CloudSun, PlayCircle, Search, Sparkles, Sun, Target,
 } from 'lucide-react';
 import { scheduleFetch } from '@/lib/schedule-fetch';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
 import type { AgendaEvent, AgendaPayload, AgendaTask } from '@/lib/types';
 import type { TodaySnapshotData } from '@/lib/schedule-intelligence';
 import { standardContains } from '@/lib/task-query';
 import type { Folder } from '@/lib/task-list';
+import { loadTaskList } from '@/lib/task-history';
 import { TaskCreateSheet } from './task-create-sheet';
 import './my-day-dashboard.css';
 
@@ -64,19 +66,19 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
 
   const loadTasks = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch('/api/tasks', { cache: 'no-store', signal });
-      if (!response.ok) return;
-      const payload = await response.json();
-      if (!signal?.aborted && Array.isArray(payload.tasks)) setAllTasks(payload.tasks);
+      const list = await loadTaskList({ signal });
+      if (!signal?.aborted && list.complete) setAllTasks(list.tasks);
     } catch { /* The counts keep their last value; the lists come from the agenda. */ }
   }, []);
 
-  // The counts follow the agenda: whenever it reloads (an edit, a refresh, coming back to the tab) they reload too.
+  // The counts follow the agenda whenever it changes. Tasks outside its week are caught by an edit here, by
+  // coming back to the tab, or within five minutes.
   useEffect(() => {
     const controller = new AbortController();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadTasks(controller.signal);
-    return () => controller.abort();
+    const load = () => void loadTasks(controller.signal);
+    const stop = refreshWhileVisible(load, 300_000, { returnMs: 60_000 });
+    window.addEventListener('harbor:tasks-updated', load);
+    return () => { controller.abort(); stop(); window.removeEventListener('harbor:tasks-updated', load); };
   }, [data, loadTasks]);
 
   useEffect(() => {

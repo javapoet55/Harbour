@@ -161,8 +161,8 @@ private func offerDate(_ value:String)->String {
 }
 @MainActor private func saveOfferChoice(store:ShoppingStore,list:GroceryList,itemId:String,offerId:String?) async throws -> GroceryList {
     struct Input:Encodable {let listId:String,itemId:String;let offerId:String?;let revision:Int
-        enum CodingKeys:String,CodingKey{case listId,itemId,offerId,revision}
-        func encode(to encoder:Encoder)throws{var c=encoder.container(keyedBy:CodingKeys.self);try c.encode(listId,forKey:.listId);try c.encode(itemId,forKey:.itemId);try c.encode(offerId,forKey:.offerId);try c.encode(revision,forKey:.revision)}
+        enum CodingKeys:String,CodingKey{case listId,itemId,offerId,revision,light}
+        func encode(to encoder:Encoder)throws{var c=encoder.container(keyedBy:CodingKeys.self);try c.encode(listId,forKey:.listId);try c.encode(itemId,forKey:.itemId);try c.encode(offerId,forKey:.offerId);try c.encode(revision,forKey:.revision);try c.encode("logos",forKey:.light)}
     }
     let result:ShoppingResult=try await store.api.request("/api/shopping/offers",method:"POST",body:JSONEncoder().encode(Input(listId:list.id,itemId:itemId,offerId:offerId,revision:list.revision)))
     guard let updated=result.list else{throw URLError(.badServerResponse)}

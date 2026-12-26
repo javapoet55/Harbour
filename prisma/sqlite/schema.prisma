@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  taskFollowUps TaskFollowUp[]
   taskWelcome TaskVoiceClip?
   listenPlays ListenPlay[]
   dailyClips DailyClip[]
@@ -312,6 +313,8 @@ model CalendarConnection {
   writeEnabled  Boolean   @default(false)
   syncToken     String?
   lastSyncedAt  DateTime?
+  /// When the scheduled sync last took this calendar; the longest-waiting goes next.
+  syncAttemptedAt DateTime?
   status        String    @default("connected")
   accessToken   String?
   refreshToken  String?
@@ -349,6 +352,24 @@ model UserMemory {
   updatedAt  DateTime @updatedAt
 
   @@unique([userId, key])
+}
+
+/// Work that follows a saved task change: writing it to a connected calendar and refreshing the replan
+/// proposal. Saved so a restart or provider outage retries it instead of losing it.
+model TaskFollowUp {
+  /// "push:<taskId>" or "replan:<userId>": repeated changes share one row.
+  key       String    @id
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Bumped by each new change, so finishing an older run never drops a newer request.
+  revision  Int       @default(1)
+  attempts  Int       @default(0)
+  runAfter  DateTime
+  leaseUntil DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([runAfter])
 }
 
 // Cross-worker exclusion for one provider write. Expiry permits recovery after a crash.

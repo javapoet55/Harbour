@@ -10,7 +10,7 @@ private enum ProjectStyle {
 }
 
 struct ProjectsView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var search = ""
     @State private var sort: ProjectSort = .updated
@@ -57,7 +57,7 @@ struct ProjectsView: View {
                                 let unassigned = model.tasks.filter { $0.projectId == nil && $0.status != "CANCELLED" }
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("No Named Folder").font(.headline)
-                                    Text("Open: \(unassigned.filter { !$0.isDone }.count)   Done: \(unassigned.filter(\.isDone).count)")
+                                    Text("Open: \(unassigned.filter { !$0.isDone }.count)" + (model.taskHistoryPending ? "" : "   Done: \(unassigned.filter(\.isDone).count)"))
                                         .font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
@@ -110,7 +110,7 @@ private struct ProjectSearchField: View {
 }
 
 struct ProjectEditorView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let project: NexdoProject?
     @State private var name: String
@@ -171,7 +171,7 @@ struct ProjectEditorView: View {
 }
 
 struct ProjectDetailView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let projectID: String?
     @State private var search = ""
@@ -186,6 +186,8 @@ struct ProjectDetailView: View {
     @State private var error: String?
     @State private var selectedTask: NexdoTask?
     private var project: NexdoProject? { model.projects.first { $0.id == projectID } }
+    /// This filter includes finished tasks, which are still on their way.
+    private var countsPending: Bool { model.taskHistoryPending && status != "Open" }
     private var missing: Bool { projectID != nil && model.projectsLoaded && project == nil }
     private var tasks: [NexdoTask] {
         model.tasks.filter { $0.projectId == projectID && $0.status != "CANCELLED" && CalendarSearch.matches($0.title, query: search) && (status == "All" || (status == "Completed" ? $0.isDone : !$0.isDone)) && (priority == "All" || $0.priority == priority) }
@@ -215,10 +217,10 @@ struct ProjectDetailView: View {
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                     if model.tasksLoadFailed { Text("Couldn’t refresh tasks. Showing saved tasks."); Button("Retry") { Task { await model.refreshTasks() } } }
-                    if model.tasksLoading && model.tasks.isEmpty { ProgressView("Loading tasks…") }
+                    if model.tasksLoading && (model.tasks.isEmpty || (countsPending && tasks.isEmpty)) { ProgressView("Loading tasks…") }
                     else if missing { ContentUnavailableView("Folder unavailable", systemImage: "folder.badge.questionmark", description: Text("This folder may have been deleted.")) }
                     else {
-                        if !tasks.isEmpty {
+                        if !tasks.isEmpty && !countsPending {
                             Text("\(tasks.count) \(tasks.count == 1 ? "task" : "tasks")")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -293,7 +295,7 @@ struct ProjectDetailView: View {
 }
 
 struct ProjectAssignmentField: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Binding var projectID: String?
     var disclosureIcon = "chevron.down"
     private var selected: NexdoProject? { model.projects.first { $0.id == projectID } }

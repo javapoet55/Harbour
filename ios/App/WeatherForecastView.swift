@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct WeatherForecastView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var forecast: WeatherResponse?
@@ -9,6 +9,7 @@ struct WeatherForecastView: View {
     @State private var failure: String?
 
     var body: some View {
+        let _ = model.minute
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {

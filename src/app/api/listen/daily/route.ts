@@ -14,6 +14,7 @@ import { discoveryData } from '@/server/listen-discovery';
 import { previousDay } from '@/server/listen-discovery-policy';
 import { MAX_STORIES, produce } from '@/server/daily-mix';
 import { lens } from '@/server/radio-profile';
+import { storedAudioResponse } from '@/server/stored-audio';
 import { jsonError } from '@/lib/http';
 export const maxDuration = 120;
 const story = z.string().regex(/^[a-f0-9]{64}$/);
@@ -192,37 +193,17 @@ export const GET = healthRoute('GET /api/listen/daily', async (req: Request) => 
     const id = story.safeParse(params.get('story')).data,
       day = params.get('day');
     if (!id || !day || day !== quotaDay(user.timeZone).day) return reply({ error: 'Mix expired.' }, 404);
-    const row = await prisma.dailyClip.findUnique({
-      where: {
-        userId_day_story: {
-          userId: user.id,
-          day: params.get('pick') === '1' ? pickScope(day, id) : day,
-          story: id,
-        },
-      },
-      select: { wav: true },
-    });
-    if (!row?.wav) return reply({ error: 'Unavailable.' }, 404);
-    const bytes = Buffer.from(row.wav),
-      range = req.headers.get('range');
-    const meta = { ...headers, 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes' };
-    if (!range) return new Response(bytes, { headers: { ...meta, 'Content-Length': String(bytes.length) } });
-    const m = /^bytes=(\d+)-(\d*)$/.exec(range);
-    const start = Number(m?.[1]),
-      end = Math.min(Number(m?.[2] || bytes.length - 1), bytes.length - 1);
-    if (!m || start > end)
-      return new Response(null, {
-        status: 416,
-        headers: { ...headers, 'Content-Range': 'bytes */' + bytes.length },
-      });
-    return new Response(bytes.subarray(start, end + 1), {
-      status: 206,
-      headers: {
-        ...meta,
-        'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
-        'Content-Length': String(end - start + 1),
-      },
-    });
+    const scope = params.get('pick') === '1' ? pickScope(day, id) : day;
+    // length() and substr() count bytes for stored audio in both Postgres and the SQLite test database.
+    const [clip] = await prisma.$queryRaw<Array<{ size: number | bigint | null }>>`
+      SELECT length("wav") AS "size" FROM "DailyClip" WHERE "userId" = ${user.id} AND "day" = ${scope} AND "story" = ${id}`;
+    if (!clip?.size) return reply({ error: 'Unavailable.' }, 404);
+    return await storedAudioResponse(req, [{
+      size: Number(clip.size),
+      read: async (offset, length) => (await prisma.$queryRaw<Array<{ bytes: Uint8Array | null }>>`
+        SELECT substr("wav", CAST(${offset + 1} AS INTEGER), CAST(${length} AS INTEGER)) AS "bytes"
+        FROM "DailyClip" WHERE "userId" = ${user.id} AND "day" = ${scope} AND "story" = ${id}`)[0]?.bytes ?? null,
+    }], { ...headers, 'Content-Type': 'audio/wav' });
   } catch (e) {
     return jsonError(e);
   }

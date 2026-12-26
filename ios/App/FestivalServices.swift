@@ -178,7 +178,7 @@ struct GreetingCardUploadStatus:View {
 }
 struct FestivalGreetingCardEditor:View {
     @ObservedObject var model:ManageFestivalModel
-    @EnvironmentObject private var appModel: AppModel
+    @Environment(AppModel.self) private var appModel
     var saveOnUse=false
     @Environment(\.dismiss) private var dismiss
     @State private var selected:FestivalImageVariation?

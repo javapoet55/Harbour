@@ -48,17 +48,19 @@ describe('fetchSpeech', () => {
 
 describe('playSpeech', () => {
   function player() {
-    const listeners: ((status: { didJustFinish: boolean }) => void)[] = [];
+    type Status = { didJustFinish: boolean; currentTime?: number; duration?: number };
+    const listeners: ((status: Status) => void)[] = [];
     const instance = {
       volume: 1,
       play: jest.fn(),
       remove: jest.fn(),
-      addListener: jest.fn((_event: string, listener: (status: { didJustFinish: boolean }) => void) => {
+      addListener: jest.fn((_event: string, listener: (status: Status) => void) => {
         listeners.push(listener);
         return { remove: jest.fn() };
       }),
     };
-    return { instance, finish: () => listeners.forEach((listener) => listener({ didJustFinish: true })) };
+    return { instance, finish: () => listeners.forEach((listener) => listener({ didJustFinish: true })),
+      at: (currentTime: number, duration: number) => listeners.forEach((listener) => listener({ didJustFinish: false, currentTime, duration })) };
   }
 
   async function settle() {
@@ -149,5 +151,101 @@ describe('playSpeech', () => {
     playSpeech([], handlers, jest.fn() as unknown as typeof fetch);
     await settle();
     expect(handlers.onFinished).toHaveBeenCalled();
+  });
+
+  describe('one chunk ahead', () => {
+    const handlers = () => ({ onPreparing: jest.fn(), onPlaying: jest.fn(), onFinished: jest.fn(), onError: jest.fn() });
+    const asked = (fetchImpl: typeof fetch) => (fetchImpl as unknown as jest.Mock).mock.calls.map(([, init]) => JSON.parse(String(init.body)).text);
+    const limited = () => ({ ok: false, status: 429, headers: { get: () => 'application/json' }, json: async () => ({ error: 'Daily limit.' }) }) as unknown as Response;
+    const start = (chunks: string[], fetchImpl: typeof fetch) => {
+      const players = chunks.map(() => player());
+      players.forEach((one) => mockedCreatePlayer.mockReturnValueOnce(one.instance));
+      const calls = handlers();
+      return { players, calls, playback: playSpeech(chunks, calls, fetchImpl) };
+    };
+    // Empties the module's spare chunk, so no test sees another's.
+    afterEach(() => playSpeech([], handlers(), jest.fn() as unknown as typeof fetch).stop());
+    beforeEach(() => mockedCreatePlayer.mockReset());
+
+    it('asks for the next chunk only when 20 seconds or less remain, once', async () => {
+      const fetchImpl = jest.fn(async () => audioResponse()) as unknown as typeof fetch;
+      const { players, calls } = start(['a1', 'a2', 'a3'], fetchImpl);
+      await settle();
+      players[0].at(0, 0);
+      players[0].at(10, 200);
+      players[0].at(179, 200);
+      expect(asked(fetchImpl)).toEqual(['a1']);
+      players[0].at(180, 200);
+      players[0].at(190, 200);
+      await settle();
+      expect(asked(fetchImpl)).toEqual(['a1', 'a2']);
+
+      players[0].finish();
+      await settle();
+      expect(asked(fetchImpl)).toEqual(['a1', 'a2']);
+      expect(players[1].instance.play).toHaveBeenCalled();
+      // The file being written is never the one playing.
+      const files = mockedCreatePlayer.mock.calls.map(([file]) => file.path);
+      expect(new Set(files).size).toBe(files.length);
+      expect(calls.onError).not.toHaveBeenCalled();
+    });
+
+    it('asks at once when the whole chunk is shorter than 20 seconds', async () => {
+      const fetchImpl = jest.fn(async () => audioResponse()) as unknown as typeof fetch;
+      const { players } = start(['b1', 'b2'], fetchImpl);
+      await settle();
+      players[0].at(0, 12);
+      expect(asked(fetchImpl)).toEqual(['b1', 'b2']);
+    });
+
+    it('stays silent when the early request fails, and asks again when the chunk is needed', async () => {
+      let call = 0;
+      const fetchImpl = jest.fn(async () => audioResponse((call += 1) !== 2)) as unknown as typeof fetch;
+      const { players, calls } = start(['c1', 'c2'], fetchImpl);
+      await settle();
+      players[0].at(5, 12);
+      await settle();
+      expect(calls.onError).not.toHaveBeenCalled();
+      players[0].finish();
+      await settle();
+      expect(asked(fetchImpl)).toEqual(['c1', 'c2', 'c2']);
+      expect(players[1].instance.play).toHaveBeenCalled();
+      expect(calls.onError).not.toHaveBeenCalled();
+    });
+
+    it('shows a used-up allowance when the chunk is needed, without asking again', async () => {
+      let call = 0;
+      const fetchImpl = jest.fn(async () => ((call += 1) === 1 ? audioResponse() : limited())) as unknown as typeof fetch;
+      const { players, calls } = start(['d1', 'd2'], fetchImpl);
+      await settle();
+      players[0].at(5, 12);
+      await settle();
+      expect(calls.onError).not.toHaveBeenCalled();
+      players[0].finish();
+      await settle();
+      expect(calls.onError).toHaveBeenCalledTimes(1);
+      expect(asked(fetchImpl)).toEqual(['d1', 'd2']);
+    });
+
+    it('asks for nothing once stopped, and reuses the chunk ahead when the reply is read again', async () => {
+      const fetchImpl = jest.fn(async () => audioResponse()) as unknown as typeof fetch;
+      const first = start(['e1', 'e2', 'e3'], fetchImpl);
+      await settle();
+      first.players[0].at(5, 12);
+      await settle();
+      first.playback.stop();
+      first.players[0].at(6, 12);
+      expect(asked(fetchImpl)).toEqual(['e1', 'e2']);
+
+      mockedCreatePlayer.mockReset();
+      const again = start(['e1', 'e2', 'e3'], fetchImpl);
+      await settle();
+      again.players[0].at(5, 12);
+      again.players[0].finish();
+      await settle();
+      expect(asked(fetchImpl)).toEqual(['e1', 'e2', 'e1']);
+      expect(again.players[1].instance.play).toHaveBeenCalled();
+      again.playback.stop();
+    });
   });
 });

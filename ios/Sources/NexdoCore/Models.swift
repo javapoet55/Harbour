@@ -88,6 +88,10 @@ public struct TasksResponse: Decodable, Sendable {
     public let tasks: [NexdoTask]
     //public let timeZone: String
     public let timeZone: String?
+    /// With `scope=active` and `scope=history`: where the finished tasks stand. Absent from older servers, which
+    /// answer every scope with the complete list.
+    public var history: TaskHistoryState? = nil
+    public var nextCursor: String? = nil
 }
 public struct CalendarEvent: Decodable, Identifiable, Sendable {
     public let id: String
@@ -115,6 +119,26 @@ public struct Agenda: Decodable, Sendable {
         var updated = events.filter { $0.id != id }
         if let replacement { updated.append(replacement) }
         return Agenda(timeZone: timeZone, range: range, tasks: tasks, events: updated, overdue: overdue)
+    }
+
+    /// Whether two readings show the same things on the days both cover; nil when they share no day.
+    func agrees(with other: Agenda) -> Bool? {
+        let days = Set(range.days).intersection(other.range.days).sorted()
+        let calendar = CalendarDates(timeZone: timeZone).calendar
+        guard let first = days.first, let last = days.last,
+              let end = calendar.date(byAdding: .day, value: 1, to: MomentDates.date(last, zone: timeZone)) else { return nil }
+        let span = MomentDates.date(first, zone: timeZone)..<end
+        return timeZone == other.timeZone && shown(in: span) == other.shown(in: span)
+    }
+    private func shown(in span: Swift.Range<Date>) -> Set<[String?]> {
+        func within(_ value: String?) -> Bool { value.flatMap(ServerDate.parse).map(span.contains) ?? false }
+        let events = events.filter { event in
+            guard let start = ServerDate.parse(event.startAt), let end = ServerDate.parse(event.endAt) else { return true }
+            return start < span.upperBound && max(end, start.addingTimeInterval(0.001)) > span.lowerBound
+        }.map { ["event", $0.id, $0.title, $0.startAt, $0.endAt, $0.allDay?.description, $0.notes, $0.location, $0.source, $0.connectionId, $0.completedAt] }
+        let tasks = tasks.filter { within($0.startAt) || within($0.dueAt) }
+            .map { ["task", $0.id, $0.title, $0.status, $0.priority, String($0.durationMin), $0.notes, $0.startAt, $0.dueAt, $0.critical?.description, $0.projectId] }
+        return Set(events + tasks)
     }
 }
 public struct WeatherResponse: Decodable, Sendable {

@@ -23,7 +23,7 @@ enum TaskEditError: LocalizedError {
 
 /// A single native presentation of the existing server focus session, shared across tabs.
 struct FocusSessionStrip: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var error: String?
     var body: some View {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct OverdueTasksView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var editing: NexdoTask?
 
     private func deadlineLabel(_ due: Date, task: NexdoTask) -> String {

@@ -8,6 +8,7 @@ import { TodayBackdrop, TodayHeaderButton } from '../../../../../src/components/
 import { projectColor, searchMatches } from '../../../../../src/lib/projectQuery';
 import { dayKey, isDone, parseServerDate } from '../../../../../src/lib/taskQuery';
 import { useDeleteProject, useProject, useProjects } from '../../../../../src/query/useProjects';
+import { withHistory } from '../../../../../src/query/taskHistory';
 import { useTasks } from '../../../../../src/query/useTasks';
 import { useSession } from '../../../../../src/store/session';
 import { useTheme } from '../../../../../src/theme';
@@ -40,8 +41,9 @@ export default function ProjectDetail() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   // Hoisted: narrowing `tasks` by `isLoading` collapses `data` to `never`.
-  const loaded = tasks.data;
-  const zone = profile?.timeZone ?? loaded?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // Completed and All list finished tasks: they wait for the history.
+  const { data: loaded, isLoading, isError } = withHistory(tasks, status !== 'Open');
+  const zone = profile?.timeZone ?? tasks.data?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const missing = projectID !== null && projects.isSuccess && !project;
 
   /** `tasks` (ProjectsView.swift:187-191): filter, then sort by done-ness and title. */
@@ -216,7 +218,7 @@ export default function ProjectDetail() {
           </View>
         ) : null}
 
-        {tasks.isError ? (
+        {isError ? (
           <View style={styles.status}>
             <Text style={[theme.typography.body, { color: theme.colors.ink }]}>Couldn’t refresh tasks. Showing saved tasks.</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Retry" onPress={refresh} style={styles.retry} testID="project-tasks-retry">
@@ -225,7 +227,7 @@ export default function ProjectDetail() {
           </View>
         ) : null}
 
-        {tasks.isLoading && (loaded?.tasks.length ?? 0) === 0 ? (
+        {isLoading && (loaded?.tasks.length ?? 0) === 0 ? (
           <View style={styles.centre}>
             <ActivityIndicator />
             <Text style={[theme.typography.body, { color: theme.colors.secondary }]}>Loading tasks…</Text>

@@ -4,7 +4,7 @@ import EventKit
 struct CalendarView: View {
     private enum Mode: String, CaseIterable { case schedule = "Schedule", week = "Week", month = "Month" }
     private enum Range: String, CaseIterable { case today = "Today", three = "Next 3 days", seven = "Next 7 days", week = "This week" }
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @EnvironmentObject private var moments: ImportantMomentsStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorContrast
@@ -36,6 +36,15 @@ struct CalendarView: View {
     @State private var range: Range = .three
     @State private var selected = Date()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isShownTab) private var isShownTab
+    /// What the last load answered, and when. `missedChange` marks one that happened while another tab was shown.
+    @State private var loaded: (requestID: String, at: Date)?
+    @State private var missedChange = false
+    /// Coming back to the app loads this calendar and refreshes the app's agenda. The load answers for both, unless
+    /// that agenda turns out to know something the load did not.
+    @State private var returned = false
+    @State private var uncheckedAgenda: Agenda?
+    @State private var today: String?
     @State private var appleEvents: [CalendarEvent] = []
     @State private var appleRangeID: String?
     @State private var dataOwner: String?
@@ -128,6 +137,7 @@ struct CalendarView: View {
     private func itemCount(_ count: Int) -> String { "\(count) \(count == 1 ? "item" : "items")" }
 
     var body: some View {
+        let _ = model.minute
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
@@ -227,6 +237,8 @@ struct CalendarView: View {
                 #endif
             }
             .task(id: model.profile?.id) { await offerCalendarConnection() }
+            // Leaving the tab ends the visit that "Not now" was for.
+            .onChange(of: isShownTab) { _, shown in if !shown { promptedAccount = nil } }
             .navigationDestination(isPresented: $openConnectionSettings) {
                 ProfileSettingsView(openCalendarSettings: true)
                     .toolbar(.visible, for: .navigationBar)
@@ -242,24 +254,24 @@ struct CalendarView: View {
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: requestID) { _, _ in expandedUpcomingDays.removeAll() }
-            .task(id: requestID) { await load() }
+            .task(id: requestID) { selectTodayAfterMidnight(); await loadIfStale() }
             .task(id: indexRequestID) { await rebuildDayIndex() }
             .task {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-calendar-design-preview") { return }
                 #endif
-                await model.refreshScheduleIntelligence()
+                await model.refreshScheduleIntelligenceIfStale()
             }
-            .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await load() } } }
-            .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in Task { await load() } }
-            .onReceive(NotificationCenter.default.publisher(for: AppleCalendarSelection.changed)) { _ in Task { await load() } }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { returned = isShownTab; changed() } }
+            .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in changed() }
+            .onReceive(NotificationCenter.default.publisher(for: AppleCalendarSelection.changed)) { _ in changed() }
             .sheet(isPresented: $showingAppleCalendars) {
                 NavigationStack {
                     AppleCalendarSelectionView()
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingAppleCalendars = false } } }
                 }
             }
-            .onReceive(model.$agenda.dropFirst()) { _ in Task { await load() } }
+            .onReceive(model.agendaChanges) { agendaChanged($0) }
             .sheet(isPresented: $ask) {
                 AskNexdoView(initialPrompt: "Help fix my schedule around \(dates.key(selected)). Analyze tasks, due dates, calendar commitments, available time, priority, and overdue work. Propose an improved schedule for my approval.")
                     .presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -852,6 +864,31 @@ struct CalendarView: View {
         dayIndex = index; indexedRangeID = rangeID
     }
     @State private var loadToken = UUID()
+    /// Something behind the calendar changed: load now if it can be seen, otherwise when it next is.
+    private func changed() {
+        if isShownTab { Task { await load() } } else { missedChange = true }
+    }
+    private func agendaChanged(_ change: AppModel.AgendaChange) {
+        guard change == .read, returned, isShownTab, let agenda = model.agenda else { changed(); return }
+        returned = false
+        if loading { uncheckedAgenda = agenda } else { check(agenda) }
+    }
+    /// Loads again only when the agenda shows something else on these days, or the load it is compared with failed.
+    private func check(_ agenda: Agenda) {
+        guard failure == nil, let data, let loaded, loaded.requestID == requestID,
+              data.agrees(with: agenda) ?? (Date().timeIntervalSince(loaded.at) < 30) else { changed(); return }
+    }
+    /// On opening the tab and on choosing other days. Coming straight back does not load the same days again.
+    private func loadIfStale() async {
+        if !missedChange, failure == nil, let loaded, loaded.requestID == requestID, Date().timeIntervalSince(loaded.at) < 30 { return }
+        await load()
+    }
+    /// The tab outlives midnight. If it was left on what was then today, it opens on today.
+    private func selectTodayAfterMidnight() {
+        let now = dates.key(Date())
+        if let today, today != now, dates.key(selected) == today { selected = Date() }
+        today = now
+    }
     private func load() async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-calendar-design-preview") {
@@ -873,7 +910,7 @@ struct CalendarView: View {
         #endif
         let token = UUID(); loadToken = token
         let days = visibleDays; let requested = requestID
-        loading = true; failure = nil
+        loading = true; failure = nil; missedChange = false
         let owner = model.profile?.id
         if let owner {
             // Pad the query for floating all-day dates when device and profile zones differ.
@@ -893,15 +930,20 @@ struct CalendarView: View {
             guard !Task.isCancelled, token == loadToken, requestID == requested else { return }
             guard days.allSatisfy({ result.range.days.contains(dates.key($0)) }) else { throw APIError.invalidResponse }
             data = result; dataOwner = owner; dataRevision = UUID(); loading = false
+            loaded = (requested, Date())
+            if let agenda = uncheckedAgenda { uncheckedAgenda = nil; check(agenda) }
         } catch {
             guard !Task.isCancelled, token == loadToken, requestID == requested else { return }
+            let again = uncheckedAgenda != nil
+            uncheckedAgenda = nil
+            defer { if again { changed() } }
             loading = false; failure = "Couldn’t refresh online calendars and tasks.\(currentData == nil ? "" : " Available calendar data is still shown.")"
         }
     }
 }
 
 struct CalendarEventEditor: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var notes = ""

@@ -2,7 +2,7 @@ import { prisma } from './db';
 import { loadScheduleContext } from './schedule-intelligence';
 import { applyReplanProposal, rejectReplanProposal, scheduleContextVersion, storeExecutiveProposal } from './replanner';
 import { buildExecutiveRecommendation, type ExecutiveOptions } from '@/lib/executive-recommendations';
-import { executiveRecommendationSchema, type ExecutiveIntent } from '@/lib/executive-contract';
+import { executiveRecommendationSchema, type ExecutiveIntent, type ExecutiveRecommendation } from '@/lib/executive-contract';
 import { parseIntent } from '@/lib/intent';
 import type { AssistantTurn } from './assistant';
 import { inc, observeMs } from '@/lib/metrics';
@@ -43,7 +43,7 @@ async function lastExecutiveTurn(userId: string, contextActionId?: string) {
 }
 
 /** One conversational adapter over existing schedule engines, voice sessions and actions. */
-export async function handleExecutiveTurn(userId: string, transcript: string, control: { confirmActionId?: string; rejectActionId?: string; contextActionId?: string } = {}, explain?: (userId: string, recommendation: import('@/lib/executive-contract').ExecutiveRecommendation) => Promise<string | null>): Promise<AssistantTurn | null> {
+export async function handleExecutiveTurn(userId: string, transcript: string, control: { confirmActionId?: string; rejectActionId?: string; contextActionId?: string } = {}): Promise<AssistantTurn | null> {
   const started = Date.now();
   const parsed = parseIntent(transcript);
   const text = transcript.toLowerCase().replace(/[’]/g, "'").trim();
@@ -152,8 +152,6 @@ export async function handleExecutiveTurn(userId: string, transcript: string, co
     if (await scheduleContextVersion(userId) !== contextVersion) throw new Error('STALE_REPLAN');
     actionId = await storeExecutiveProposal(userId, plan, contextVersion!) ?? undefined;
   }
-  const explanation = await explain?.(userId, recommendation);
-  if (explanation) recommendation.conversationalSummary = explanation;
   const session = await prisma.voiceSession.create({ data: { userId, status: 'processed', transcripts: { create: { text: transcript, confidence: parsed.confidence } } } });
   const read = await prisma.assistantAction.create({ data: { userId, sessionId: session.id, intent: 'EXECUTIVE_READ', payloadJson: JSON.stringify({ options, actionId: actionId ?? null }), resultJson: JSON.stringify(recommendation), executed: true, createdAt: new Date() } });
   inc('recommendation_generated'); log('info', 'recommendation_generated', { intent, priorities: recommendation.priorities.length, moves: recommendation.proposedScheduleChanges.length });
@@ -164,6 +162,30 @@ export async function handleExecutiveTurn(userId: string, transcript: string, co
     visual: { summary: recommendation.summary, appointments: [], tasks: [], overdue: [], next: '', rangeLabel: intent === 'FIX_SCHEDULE' ? 'Review your plan' : intent === 'DRIVING_BRIEFING' ? 'Evening briefing' : 'Your next move', sections: recommendation.sections },
     confirmation: actionId ? { actionId, prompt: 'Review these task changes. Apply only if you agree; fixed appointments stay put.' } : null,
   };
+}
+
+const EXPLAINABLE_MS = 15 * 60_000;
+
+/**
+ * The optional sentence under a ready answer. The answer never waits for it: a client that shows one asks
+ * for it afterwards. The saved answer is claimed first, so each answer makes at most one model call however
+ * often it is asked for. Null when there is nothing to add.
+ */
+export async function explainExecutiveTurn(userId: string, contextActionId: string,
+  explain: (userId: string, recommendation: ExecutiveRecommendation) => Promise<string | null>): Promise<string | null> {
+  const read = await prisma.assistantAction.findFirst({ where: { id: contextActionId, userId, intent: 'EXECUTIVE_READ' } });
+  if (!read) throw new Error('NOT_FOUND');
+  const recommendation = executiveRecommendationSchema.safeParse(JSON.parse(read.resultJson)).data;
+  const payload = JSON.parse(read.payloadJson) as { explained?: boolean };
+  if (!recommendation) return null;
+  if (payload.explained) return recommendation.conversationalSummary === recommendation.summary ? null : recommendation.conversationalSummary;
+  if (Date.now() - +read.createdAt > EXPLAINABLE_MS) return null;
+  const claimed = await prisma.assistantAction.updateMany({ where: { id: read.id, payloadJson: read.payloadJson }, data: { payloadJson: JSON.stringify({ ...payload, explained: true }) } });
+  if (!claimed.count) return null;
+  const explanation = await explain(userId, recommendation);
+  if (!explanation || explanation === recommendation.summary) return null;
+  await prisma.assistantAction.updateMany({ where: { id: read.id }, data: { resultJson: JSON.stringify({ ...recommendation, conversationalSummary: explanation }) } });
+  return explanation;
 }
 
 /** Event-driven Today suggestion over the same engine. No LLM, push, schedule mutation or second memory store. */
