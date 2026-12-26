@@ -1,6 +1,17 @@
 import AVFoundation
 import SwiftUI
 
+// Scope the registration to its owner. This nonisolated token also tears down
+// safely when the last reference to a main-actor player is released off-main.
+final class VolumeObservation {
+    private let token: NSObjectProtocol
+    @MainActor init(_ handler: @escaping @Sendable (Notification) -> Void) {
+        token = NotificationCenter.default.addObserver(forName: AppVoice.volumeDidChange, object: nil,
+                                                        queue: .main, using: handler)
+    }
+    deinit { NotificationCenter.default.removeObserver(token) }
+}
+
 @MainActor
 final class VoicePlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var isPlaying = false
@@ -33,11 +44,11 @@ final class VoicePlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private var player: AVAudioPlayer?
     private var completion: ((Bool) -> Void)?
-    private var voiceVolumeObserver: NSObjectProtocol?
+    private var voiceVolumeObserver: VolumeObservation?
 
     override init() {
         super.init()
-        voiceVolumeObserver = NotificationCenter.default.addObserver(forName: AppVoice.volumeDidChange, object: nil, queue: .main) { [weak self] _ in
+        voiceVolumeObserver = VolumeObservation { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.player?.volume = Float(AppVoice.volume)
             }

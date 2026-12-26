@@ -3,6 +3,7 @@ import { prisma } from '@/server/db';
 const session = vi.hoisted(() => ({ id: '' }));
 vi.mock('@/server/session', () => ({ readSession: async () => session.id ? { userId: session.id, sessionId: null, issuedAt: new Date() } : null }));
 import { PATCH } from './route';
+import { GET as photoGET } from '../me/photo/route';
 import { GET } from '../me/route';
 
 const patch = (body: unknown) => PATCH(new Request('https://nexdo.test/api/settings', { method: 'PATCH', body: JSON.stringify(body) }));
@@ -17,10 +18,17 @@ describe('profile settings persistence', () => {
     const photo = 'data:image/jpeg;base64,' + Buffer.from([255, 216, 255, 224, 0, 2, 255, 217]).toString('base64');
     expect((await patch({ name: 'Updated Name', timeZone: 'America/New_York', photo, preference: { voiceEnabled: false }, nextAction: { enabled: true, switchingThreshold: 25 } })).status).toBe(200);
     const { user } = await (await GET()).json();
-    expect(user).toMatchObject({ name: 'Updated Name', photo, timeZone: 'America/New_York', preference: { voiceEnabled: false, emailEnabled: true }, nextAction: { enabled: true, switchingThreshold: 25 } });
+    expect(user).not.toHaveProperty('photo');
+    const response = await photoGET();
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(await response.json()).toEqual({profile:{id:owner, photo}});
+    session.id = other;
+    expect(await (await photoGET()).json()).toEqual({profile:{id:other,photo:null}});
+    session.id = owner;
+    expect(user).toMatchObject({ name: 'Updated Name', timeZone: 'America/New_York', preference: { voiceEnabled: false, emailEnabled: true }, nextAction: { enabled: true, switchingThreshold: 25 } });
     expect(await prisma.user.findUnique({ where: { id: other } })).toMatchObject({ name: 'Other', photo: null });
     expect((await patch({ photo: null })).status).toBe(200);
-    expect((await (await GET()).json()).user.photo).toBeNull();
+    expect((await (await photoGET()).json()).profile.photo).toBeNull();
   });
   it('rejects invalid values atomically', async () => {
     expect((await patch({ name: 'Must not save', photo: 'data:image/svg+xml;base64,AAAA' })).status).toBe(400);
@@ -79,5 +87,5 @@ describe('profile settings persistence', () => {
     }
     expect((await (await GET()).json()).user).toMatchObject({ preference, nextAction });
   });
-  it('requires a signed-in session', async () => { session.id = ''; expect((await patch({ name: 'Denied' })).status).toBe(401); });
+  it('requires a signed-in session', async () => { session.id = ''; expect((await photoGET()).status).toBe(401); expect((await patch({ name: 'Denied' })).status).toBe(401); });
 });

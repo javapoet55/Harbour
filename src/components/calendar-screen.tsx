@@ -1,4 +1,5 @@
 'use client';
+import { dateFormatter } from '@/lib/date-formatter';
 import { VoiceAdd } from './voice-add';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 
@@ -12,7 +13,7 @@ import { EventDetailSheet } from './calendar-events';
 import { EventSheet } from './quick-add-sheets';
 import { eventIdFromItem } from '@/lib/calendar-events';
 
-const dateText = (day: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
+const dateText = (day: string, options: Intl.DateTimeFormatOptions) => dateFormatter('en-US', { ...options, timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`));
 type View = 'schedule' | 'week' | 'month';
 export function CalendarScreen() {
   const [view, setView] = useState<View>('schedule');
@@ -78,7 +79,7 @@ export function CalendarScreen() {
   const currentItems = selected ? forDay(selected) : [];
   const allItems = days.flatMap(forDay);
   const unique = new Map(allItems.map((item) => [item.id, item]));
-  const time = (iso: string) => new Intl.DateTimeFormat('en-US', { timeZone: data?.timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+  const time = (iso: string) => dateFormatter('en-US', { timeZone: data?.timeZone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
   const openItem = (item: CalendarItem) => item.task ? setEditing(item.task) : setEvent(item);
   async function move(task: AgendaTask, day: string) {
     if (saving) return;

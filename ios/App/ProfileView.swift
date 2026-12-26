@@ -60,6 +60,7 @@ struct ProfileAvatar: View {
         .frame(width: size, height: size).clipShape(Circle())
         .overlay(Circle().stroke(.white, lineWidth: 2))
         .accessibilityLabel("Profile picture")
+        .task(id: model.profile?.id) { await model.loadAvatar() }
     }
 }
 

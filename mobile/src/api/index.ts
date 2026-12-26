@@ -324,5 +324,7 @@ export const endpoints = {
    */
   changePassword: (input: { currentPassword: string; newPassword: string; confirmPassword: string }, client: ApiClient = getApi()) =>
     client.post<{ ok: true }>('/api/auth/change-password', input),
+  profilePhoto: (client: ApiClient = getApi()) =>
+    client.get<{ profile: { id: string; photo: string | null } }>('/api/me/photo'),
   me: (client: ApiClient = getApi()) => client.get<ProfileResponse>('/api/me'),
 };

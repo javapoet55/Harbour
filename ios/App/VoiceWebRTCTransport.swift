@@ -21,7 +21,7 @@ final class VoiceWebRTCTransport: NSObject, VoiceRealtimeTransport {
     private var outputMuted = false
     private var responseID: String?
     private var interruptedResponseID: String?
-    private var voiceVolumeObserver: NSObjectProtocol?
+    private var voiceVolumeObserver: VolumeObservation?
     private var iceDisconnectTask: Task<Void, Never>?
     private var iceGatheringContinuation: CheckedContinuation<Void, Error>?
     private var iceGatheringTimeoutTask: Task<Void, Never>?
@@ -46,7 +46,7 @@ final class VoiceWebRTCTransport: NSObject, VoiceRealtimeTransport {
 
     override init() {
         super.init()
-        voiceVolumeObserver = NotificationCenter.default.addObserver(forName: AppVoice.volumeDidChange, object: nil, queue: .main) { [weak self] _ in
+        voiceVolumeObserver = VolumeObservation { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.applyVoiceVolume()
             }
@@ -190,21 +190,33 @@ final class VoiceWebRTCTransport: NSObject, VoiceRealtimeTransport {
     }
 
     private func waitForICEGathering(peer: RTCPeerConnection, expectedRun: UUID) async throws {
+        let started = DispatchTime.now().uptimeNanoseconds
+        var outcome = "already_complete"
+        defer {
+            let elapsed = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+            Self.log.info("ICE wait ms=\(elapsed, privacy: .public) result=\(outcome, privacy: .public)")
+        }
         if peer.iceGatheringState == .complete { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            guard run == expectedRun, self.peer === peer else {
-                continuation.resume(throwing: CancellationError()); return
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard run == expectedRun, self.peer === peer else {
+                    continuation.resume(throwing: CancellationError()); return
+                }
+                if peer.iceGatheringState == .complete {
+                    continuation.resume(); return
+                }
+                iceGatheringContinuation = continuation
+                iceGatheringTimeoutTask?.cancel()
+                iceGatheringTimeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(8))
+                    guard !Task.isCancelled, let self, self.run == expectedRun else { return }
+                    self.finishICEGatheringWait(throwing: ConnectionError.iceGatheringTimedOut)
+                }
             }
-            if peer.iceGatheringState == .complete {
-                continuation.resume(); return
-            }
-            iceGatheringContinuation = continuation
-            iceGatheringTimeoutTask?.cancel()
-            iceGatheringTimeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(8))
-                guard !Task.isCancelled, let self, self.run == expectedRun else { return }
-                self.finishICEGatheringWait(throwing: ConnectionError.iceGatheringTimedOut)
-            }
+            outcome = "complete"
+        } catch {
+            outcome = error is CancellationError ? "cancelled" : "timeout"
+            throw error
         }
     }
 

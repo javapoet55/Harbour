@@ -1,4 +1,7 @@
-import { phonePlatform, reportedDevice } from './account-device';
+import { activeWhere, countDevices, daily, deviceCategory, voiceSeconds } from './admin-rollup';
+import { dateFormatter } from '@/lib/date-formatter';
+import { Prisma } from '@/generated/prisma';
+import { reportedDevice } from './account-device';
 import { prisma } from '@/server/db';
 import { normalizeVoiceSeconds } from '@/server/voice/usage';
 
@@ -25,29 +28,7 @@ function dayKey(date: Date) {
 }
 
 function dayLabel(date: Date) {
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
-function trendFromDates(dates: Date[], days: number, now: Date, cumulativeBase = 0): TrendPoint[] {
-  const counts = new Map<string, number>();
-  dates.forEach((date) => counts.set(dayKey(date), (counts.get(dayKey(date)) ?? 0) + 1));
-  let running = cumulativeBase;
-  return Array.from({ length: days }, (_, index) => {
-    const date = startOfDay(now);
-    date.setUTCDate(date.getUTCDate() - days + index + 1);
-    running += counts.get(dayKey(date)) ?? 0;
-    return { label: dayLabel(date), value: cumulativeBase ? running : counts.get(dayKey(date)) ?? 0 };
-  });
-}
-
-function trendFromValues(values: Array<{ date: Date; value: number }>, days: number, now: Date): TrendPoint[] {
-  const counts = new Map<string, number>();
-  values.forEach(({ date, value }) => counts.set(dayKey(date), (counts.get(dayKey(date)) ?? 0) + value));
-  return Array.from({ length: days }, (_, index) => {
-    const date = startOfDay(now);
-    date.setUTCDate(date.getUTCDate() - days + index + 1);
-    return { label: dayLabel(date), value: Math.round((counts.get(dayKey(date)) ?? 0) * 10) / 10 };
-  });
+  return dateFormatter('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
 function growth(current: number, previous: number) {
@@ -55,7 +36,21 @@ function growth(current: number, previous: number) {
   return Math.round(((current - previous) / previous) * 100);
 }
 
-export async function getAdminSnapshot(days = 30, range?: { from: Date; to: Date }) {
+export const overviewViews = [
+  'overview',
+  'metrics',
+  'directory',
+  'voiceHistory',
+  'users',
+  'active',
+  'signups',
+  'actions',
+  'voice',
+  'recentVoice',
+] as const;
+export type OverviewView = (typeof overviewViews)[number];
+
+export async function getAdminSnapshot(days = 30, range?: { from: Date; to: Date }, view?: OverviewView, page = 0) {
   const generatedAt = new Date();
   const now = range ? new Date(range.to) : new Date();
   if (range) now.setUTCHours(23, 59, 59, 999);
@@ -66,142 +61,262 @@ export async function getAdminSnapshot(days = 30, range?: { from: Date; to: Date
   const previousSince = new Date(since);
   previousSince.setUTCDate(previousSince.getUTCDate() - days);
 
+  const createdAt = { gte: since, lt: until };
+  const active = activeWhere(since, until);
+  const skip = page * 25;
+  const userView = !view || ['overview', 'users', 'signups', 'active', 'directory'].includes(view);
+  const pagedUsers = view && view !== 'directory';
+  const pagedVoice = view && view !== 'voiceHistory';
+  const preview = view === 'overview';
+  const voiceView = !pagedVoice || preview || view === 'voice' || view === 'recentVoice';
+  const user = { select: { email: true, deletedAt: true } };
   const [
-    users,
-    planRows,
-    profileRows,
-    voiceRows,
-    voiceSessions,
+    totalUsers,
+    verifiedUsers,
+    activeUsers,
+    base,
+    plans,
+    deviceCounts,
+    registrations,
     actions,
-    activityLogs,
+    usage,
     tasks,
     shoppingLists,
     moments,
+    sessions,
+    users,
+    actionRows,
   ] = await Promise.all([
-    prisma.user.findMany({
-      where: { deletedAt: null },
-      select: { id: true, email: true, name: true, timeZone: true, createdAt: true, updatedAt: true, emailVerifiedAt: true,
-        pushSubscriptions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { userAgent: true } },
-        feedback: { where: { bugReport: { expiresAt: { gt: generatedAt } } },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
-          select: { bugReport: { select: { metadata: true } } } } },
-      orderBy: { createdAt: 'desc' },
+    prisma.user.count({ where: { deletedAt: null } }),
+    prisma.user.count({ where: { deletedAt: null, emailVerifiedAt: { not: null } } }),
+    prisma.user.count({ where: { deletedAt: null, ...active } }),
+    prisma.user.count({ where: { deletedAt: null, createdAt: { lt: since } } }),
+    prisma.userMemory.groupBy({
+      by: ['value'],
+      where: { key: 'billing:plan', user: { deletedAt: null } },
+      _count: { _all: true },
     }),
-    prisma.userMemory.findMany({ where: { key: 'billing:plan' }, select: { userId: true, value: true, updatedAt: true } }),
-    prisma.userMemory.findMany({ where: { key: { in: ['profile:city', 'profile:country', 'device:platform', 'device:model', 'device:login'] } }, select: { userId: true, key: true, value: true } }),
-    prisma.userMemory.findMany({ where: { kind: 'voice_usage', updatedAt: { gte: previousSince, lt: until } }, select: { id: true, userId: true, value: true, source: true, updatedAt: true } }),
-    prisma.voiceSession.findMany({ where: { createdAt: { gte: previousSince, lt: until } }, select: { id: true, userId: true, status: true, locale: true, createdAt: true, _count: { select: { transcripts: true } } }, orderBy: { createdAt: 'desc' }, take: 10000 }),
-    prisma.assistantAction.findMany({ where: { createdAt: { gte: previousSince, lt: until } }, select: { id: true, userId: true, intent: true, executed: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 20000 }),
-    prisma.activityLog.findMany({ where: { createdAt: { gte: previousSince, lt: until } }, select: { userId: true, kind: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 20000 }),
-    prisma.task.findMany({ where: { deletedAt: null, createdAt: { gte: previousSince, lt: until } }, select: { userId: true, createdAt: true }, take: 20000 }),
-    prisma.shoppingList.findMany({ where: { createdAt: { gte: previousSince, lt: until } }, select: { userId: true, createdAt: true }, take: 10000 }),
-    prisma.importantMoment.findMany({ where: { createdAt: { gte: previousSince, lt: until } }, select: { userId: true, createdAt: true }, take: 10000 }),
+    countDevices(generatedAt),
+    daily('users', previousSince, until),
+    daily('actions', previousSince, until),
+    daily('voice', previousSince, until),
+    prisma.task.count({ where: { deletedAt: null, createdAt } }),
+    prisma.shoppingList.count({ where: { createdAt } }),
+    prisma.importantMoment.count({ where: { createdAt } }),
+    prisma.voiceSession.count({ where: { createdAt } }),
+    userView
+      ? prisma.user.findMany({
+          where: {
+            deletedAt: null,
+            ...(preview || view === 'signups' ? { createdAt } : view === 'active' ? active : {}),
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip,
+          take: preview ? 6 : pagedUsers ? 25 : undefined,
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            timeZone: true,
+            createdAt: true,
+            updatedAt: true,
+            emailVerifiedAt: true,
+            memories: {
+              where: {
+                key: {
+                  in: [
+                    'billing:plan',
+                    'profile:city',
+                    'profile:country',
+                    'device:platform',
+                    'device:model',
+                    'device:login',
+                  ],
+                },
+              },
+              select: { key: true, value: true },
+            },
+            pushSubscriptions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { userAgent: true } },
+            feedback: {
+              where: { bugReport: { expiresAt: { gt: generatedAt } } },
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              take: 1,
+              select: { bugReport: { select: { metadata: true } } },
+            },
+          },
+        })
+      : [],
+    !view || view === 'actions'
+      ? prisma.assistantAction.findMany({
+          where: { createdAt },
+          select: { id: true, user, intent: true, executed: true, createdAt: true },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip,
+          take: view ? 25 : undefined,
+        })
+      : [],
   ]);
 
-  const planByUser = new Map(planRows.map((row) => [row.userId, normalizeAdminPlan(row.value)]));
-  const locationByUser = new Map<string, { city?: string; country?: string }>();
-  const deviceByUser = new Map<string, { model?: string; platform?: string; login?: string }>();
-  profileRows.forEach((row) => {
-    if (row.key.startsWith('device:')) {
-      const device = deviceByUser.get(row.userId) ?? {};
-      const value = row.value.trim().slice(0, 100);
-      if (row.key === 'device:model' && value) device.model = value;
-      if (row.key === 'device:platform' && value) device.platform = value;
-      if (row.key === 'device:login' && value) device.login = value;
-      deviceByUser.set(row.userId, device);
-      return;
-    }
-    const location = locationByUser.get(row.userId) ?? {};
-    if (row.key === 'profile:city') location.city = row.value.trim().slice(0, 100);
-    if (row.key === 'profile:country') location.country = row.value.trim().slice(0, 100);
-    locationByUser.set(row.userId, location);
+  // Aggregate per account in SQL. Nested relation limits can still materialize entire histories in Prisma.
+  const scope =
+    pagedUsers && users.length ? Prisma.sql`AND "userId" IN (${Prisma.join(users.map((u) => u.id))})` : Prisma.empty;
+  const userUsage = users.length
+    ? await prisma.$queryRaw<Array<{ userId: string; seconds: bigint; actions: bigint; last: Date | bigint }>>`
+    WITH activity AS (
+      SELECT "userId", MAX("updatedAt") AS stamp,
+        SUM(CASE WHEN "updatedAt" >= ${since} THEN ${voiceSeconds()} ELSE 0 END) AS seconds, 0 AS actions
+        FROM "UserMemory" WHERE kind='voice_usage' AND "updatedAt" >= ${previousSince}
+        AND "updatedAt" < ${until} ${scope} GROUP BY "userId"
+      UNION ALL
+      SELECT "userId", MAX("createdAt"), 0, SUM(CASE WHEN "createdAt" >= ${since} THEN 1 ELSE 0 END)
+        FROM "AssistantAction" WHERE "createdAt" >= ${previousSince} AND "createdAt" < ${until} ${scope} GROUP BY "userId"
+      UNION ALL
+      SELECT "userId", MAX("createdAt"), 0, 0 FROM "ActivityLog"
+        WHERE "createdAt" >= ${previousSince} AND "createdAt" < ${until} ${scope} GROUP BY "userId"
+      UNION ALL
+      SELECT "userId", MAX("createdAt"), 0, 0 FROM "VoiceSession"
+        WHERE "createdAt" >= ${previousSince} AND "createdAt" < ${until} ${scope} GROUP BY "userId"
+    ) SELECT "userId", MAX(stamp) AS last, CAST(SUM(seconds) AS BIGINT) AS seconds,
+      CAST(SUM(actions) AS BIGINT) AS actions FROM activity GROUP BY "userId"`
+    : [];
+  const byUser = new Map(userUsage.map((row) => [row.userId, row]));
+  const adminUsers = users.map((u) => {
+    const saved = new Map(u.memories.map((m) => [m.key, m.value.trim().slice(0, 100)]));
+    const plan = normalizeAdminPlan(saved.get('billing:plan'));
+    const model = saved.get('device:model'),
+      platform = saved.get('device:platform');
+    const report = reportedDevice(u.feedback[0]?.bugReport?.metadata);
+    const category = deviceCategory(
+      model,
+      platform,
+      report,
+      saved.get('device:login') || u.pushSubscriptions[0]?.userAgent,
+    );
+    const activity = byUser.get(u.id);
+    const dates = [u.updatedAt];
+    if (activity) dates.push(new Date(Number(activity.last)));
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      timeZone: u.timeZone,
+      plan,
+      verified: !!u.emailVerifiedAt,
+      city: saved.get('profile:city') || null,
+      country: saved.get('profile:country') || null,
+      device: model || report || category || platform || null,
+      createdAt: u.createdAt.toISOString(),
+      activeInPeriod: dates.some((d) => d >= since && d < until),
+      lastActiveAt: new Date(Math.max(...dates.map(Number))).toISOString(),
+      aiActions: Number(activity?.actions ?? 0),
+      voiceMinutes: Math.round(Number(activity?.seconds ?? 0) / 6) / 10,
+      estimatedMonthlyRevenue: monthlyPrices[plan],
+    };
   });
-  const deviceCounts = { iPhone: 0, Android: 0, otherOrUnknown: 0 };
-  const deviceLabelByUser = new Map<string, string>();
-  for (const user of users) {
-    const saved = deviceByUser.get(user.id);
-    const reportModel = reportedDevice(user.feedback[0]?.bugReport?.metadata);
-    const recorded = [saved?.model, saved?.platform, reportModel];
-    const model = recorded.map(phonePlatform).find(Boolean);
-    const explicitlyOther = recorded.some(value => /ipad|ipod|macos|windows|linux/i.test(value ?? ''));
-    const inferred = explicitlyOther ? null : phonePlatform(saved?.login ?? user.pushSubscriptions[0]?.userAgent);
-    const category = model ?? inferred;
-    deviceCounts[category ?? 'otherOrUnknown'] += 1;
-    const label = saved?.model || reportModel || category || saved?.platform;
-    if (label) deviceLabelByUser.set(user.id, label);
+
+  // Offset the merged stream in SQL so even late pages read only 25 detail records.
+  const window =
+    voiceView && pagedVoice
+      ? await prisma.$queryRaw<Array<{ id: string; kind: string }>>`
+    SELECT id, kind FROM (
+      SELECT id, 'usage' AS kind, "updatedAt" AS stamp FROM "UserMemory"
+      WHERE kind='voice_usage' AND "updatedAt" >= ${since} AND "updatedAt" < ${until}
+      ${
+        view === 'voice'
+          ? Prisma.empty
+          : Prisma.sql`UNION ALL SELECT id, 'session', "createdAt" FROM "VoiceSession"
+        WHERE "createdAt" >= ${since} AND "createdAt" < ${until}`
+      }
+    ) v ORDER BY stamp DESC, kind DESC, id DESC LIMIT ${preview ? 8 : 25} OFFSET ${skip}`
+      : [];
+  const ids = (kind: string) =>
+    pagedVoice ? { id: { in: window.filter((row) => row.kind === kind).map((row) => row.id) } } : {};
+  const [currentVoiceRows, voiceSessions] = voiceView
+    ? await Promise.all([
+        prisma.userMemory.findMany({
+          where: { kind: 'voice_usage', updatedAt: createdAt, ...ids('usage') },
+          select: { id: true, user, value: true, source: true, updatedAt: true },
+          orderBy: { id: 'desc' },
+        }),
+        prisma.voiceSession.findMany({
+          where: { createdAt, ...ids('session') },
+          select: { id: true, user, status: true, createdAt: true, _count: { select: { transcripts: true } } },
+          orderBy: { id: 'desc' },
+        }),
+      ])
+    : [[], []];
+  const email = (record: { user: { email: string; deletedAt: Date | null } }) =>
+    record.user.deletedAt ? 'Unknown user' : record.user.email;
+  const first = dayKey(since);
+  function totals(rows: typeof usage, field: 'n' | 'seconds' = 'n') {
+    let current = 0,
+      previous = 0;
+    for (const row of rows) {
+      if (row.day < first) previous += Number(row[field]);
+      else current += Number(row[field]);
+    }
+    return { current, previous };
   }
-  const inCurrentPeriod = (date: Date) => date >= since && date < until;
-  const voiceByUser = new Map<string, number>();
-  voiceRows.filter((row) => inCurrentPeriod(row.updatedAt)).forEach((row) => voiceByUser.set(row.userId, (voiceByUser.get(row.userId) ?? 0) + normalizeVoiceSeconds(row.value) / 60));
-  const actionsByUser = new Map<string, number>();
-  actions.filter((row) => inCurrentPeriod(row.createdAt)).forEach((row) => actionsByUser.set(row.userId, (actionsByUser.get(row.userId) ?? 0) + 1));
-
-  const lastActivity = new Map(users.map((user) => [user.id, user.updatedAt]));
-  [...voiceRows.map((row) => ({ userId: row.userId, date: row.updatedAt })), ...voiceSessions.map((row) => ({ userId: row.userId, date: row.createdAt })), ...actions.map((row) => ({ userId: row.userId, date: row.createdAt })), ...activityLogs.map((row) => ({ userId: row.userId, date: row.createdAt }))]
-    .forEach(({ userId, date }) => {
-      if (!lastActivity.get(userId) || date > lastActivity.get(userId)!) lastActivity.set(userId, date);
+  const signups = totals(registrations),
+    ai = totals(actions),
+    duration = totals(usage, 'seconds');
+  const voiceCount = totals(usage).current;
+  const planCounts = { FREE: totalUsers, PRO: 0, MAX: 0 };
+  for (const row of plans) {
+    const plan = normalizeAdminPlan(row.value);
+    planCounts[plan] += row._count._all;
+    planCounts.FREE -= row._count._all;
+  }
+  const estimatedMrr = monthlyPrices.PRO * planCounts.PRO + monthlyPrices.MAX * planCounts.MAX;
+  function trend(rows: typeof usage, minutes = false): TrendPoint[] {
+    const values = new Map(
+      rows.map((row) => [row.day, minutes ? Math.round(Number(row.seconds) / 6) / 10 : Number(row.n)]),
+    );
+    return Array.from({ length: days }, (_, i) => {
+      const date = new Date(+since + i * 86400000);
+      return { label: dayLabel(date), value: values.get(dayKey(date)) ?? 0 };
     });
-
-  const currentSignups = users.filter((user) => inCurrentPeriod(user.createdAt));
-  const previousSignups = users.filter((user) => user.createdAt >= previousSince && user.createdAt < since);
-  const activeUserIds = new Set<string>();
-  users.filter((user) => inCurrentPeriod(user.updatedAt)).forEach((user) => activeUserIds.add(user.id));
-  [...voiceRows, ...voiceSessions, ...actions, ...activityLogs].filter((row) => inCurrentPeriod('updatedAt' in row ? row.updatedAt : row.createdAt)).forEach((row) => activeUserIds.add(row.userId));
-
-  const currentActions = actions.filter((row) => inCurrentPeriod(row.createdAt));
-  const previousActions = actions.filter((row) => row.createdAt < since);
-  const currentVoiceRows = voiceRows.filter((row) => inCurrentPeriod(row.updatedAt));
-  const previousVoiceRows = voiceRows.filter((row) => row.updatedAt < since);
-  const voiceMinutes = currentVoiceRows.reduce((total, row) => total + normalizeVoiceSeconds(row.value) / 60, 0);
-  const previousVoiceMinutes = previousVoiceRows.reduce((total, row) => total + normalizeVoiceSeconds(row.value) / 60, 0);
-
-  const plans = users.map((user) => planByUser.get(user.id) ?? 'FREE');
-  const planCounts = { FREE: 0, PRO: 0, MAX: 0 } satisfies Record<AdminPlan, number>;
-  plans.forEach((plan) => { planCounts[plan] += 1; });
-  const estimatedMrr = estimateMonthlyRevenue(plans);
-
+  }
+  const signupTrend = trend(registrations);
+  let running = base;
+  const detailCount = {
+    users: totalUsers,
+    signups: signups.current,
+    active: activeUsers,
+    actions: ai.current,
+    voice: voiceCount,
+    recentVoice: voiceCount + sessions,
+    overview: 0,
+    directory: totalUsers,
+    metrics: 0,
+    voiceHistory: voiceCount + sessions,
+  };
   const featureCounts = [
-    { label: 'Tasks & planning', value: tasks.filter((row) => inCurrentPeriod(row.createdAt)).length, color: '#1d7dfa' },
-    { label: 'AI assistant', value: currentActions.length, color: '#7655eb' },
-    { label: 'Voice sessions', value: voiceSessions.filter((row) => inCurrentPeriod(row.createdAt)).length + currentVoiceRows.length, color: '#17b8b0' },
-    { label: 'Shopping lists', value: shoppingLists.filter((row) => inCurrentPeriod(row.createdAt)).length, color: '#ee5b9a' },
-    { label: 'Important moments', value: moments.filter((row) => inCurrentPeriod(row.createdAt)).length, color: '#f0a13b' },
+    { label: 'Tasks & planning', value: tasks, color: '#1d7dfa' },
+    { label: 'AI assistant', value: ai.current, color: '#7655eb' },
+    { label: 'Voice sessions', value: sessions + voiceCount, color: '#17b8b0' },
+    { label: 'Shopping lists', value: shoppingLists, color: '#ee5b9a' },
+    { label: 'Important moments', value: moments, color: '#f0a13b' },
   ].sort((a, b) => b.value - a.value);
 
-  const byUserId = new Map(users.map((user) => [user.id, user]));
-  const adminUsers = users.map((user) => ({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    plan: planByUser.get(user.id) ?? 'FREE',
-    device: deviceLabelByUser.get(user.id) ?? null,
-    city: locationByUser.get(user.id)?.city || null,
-    country: locationByUser.get(user.id)?.country || null,
-    timeZone: user.timeZone,
-    createdAt: user.createdAt.toISOString(),
-    lastActiveAt: (lastActivity.get(user.id) ?? user.updatedAt).toISOString(),
-    aiActions: actionsByUser.get(user.id) ?? 0,
-    voiceMinutes: Math.round((voiceByUser.get(user.id) ?? 0) * 10) / 10,
-    verified: Boolean(user.emailVerifiedAt),
-    activeInPeriod: activeUserIds.has(user.id),
-    estimatedMonthlyRevenue: estimateMonthlyRevenue([planByUser.get(user.id) ?? 'FREE']),
-  }));
-
-  const voiceRecords = [...currentVoiceRows.map((row) => ({
+  const voiceRecords = [
+    ...currentVoiceRows.map((row) => ({
       id: `usage-${row.id}`,
-      user: byUserId.get(row.userId)?.email ?? 'Unknown user',
+      user: email(row),
       date: row.updatedAt.toISOString(),
       minutes: normalizeVoiceSeconds(row.value) / 60,
       type: row.source === 'ios-realtime' ? 'Realtime' : 'Voice',
       status: 'Completed',
-    })), ...voiceSessions.filter((row) => inCurrentPeriod(row.createdAt)).map((row) => ({
+    })),
+    ...voiceSessions.map((row) => ({
       id: row.id,
-      user: byUserId.get(row.userId)?.email ?? 'Unknown user',
+      user: email(row),
       date: row.createdAt.toISOString(),
       minutes: null,
       type: row._count.transcripts ? 'Transcription' : 'Voice',
       status: row.status,
-    }))].sort((a, b) => b.date.localeCompare(a.date));
+    })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
 
   return {
     generatedAt: generatedAt.toISOString(),
@@ -209,32 +324,41 @@ export async function getAdminSnapshot(days = 30, range?: { from: Date; to: Date
     rangeEnd: new Date(until.getTime() - 1).toISOString(),
     days,
     metrics: {
-      totalUsers: users.length,
-      newUsers: currentSignups.length,
-      activeUsers: activeUserIds.size,
-      aiActions: currentActions.length,
-      voiceMinutes: Math.round(voiceMinutes * 10) / 10,
-      voiceSessions: voiceSessions.filter((row) => inCurrentPeriod(row.createdAt)).length + currentVoiceRows.length,
+      totalUsers,
+      newUsers: signups.current,
+      activeUsers,
+      aiActions: ai.current,
+      voiceMinutes: Math.round(duration.current / 6) / 10,
+      voiceSessions: sessions + voiceCount,
       estimatedMrr: Math.round(estimatedMrr * 100) / 100,
-      verifiedUsers: users.filter((user) => user.emailVerifiedAt).length,
+      verifiedUsers,
     },
     changes: {
-      newUsers: growth(currentSignups.length, previousSignups.length),
-      aiActions: growth(currentActions.length, previousActions.length),
-      voiceMinutes: growth(voiceMinutes, previousVoiceMinutes),
+      newUsers: growth(signups.current, signups.previous),
+      aiActions: growth(ai.current, ai.previous),
+      voiceMinutes: growth(duration.current, duration.previous),
     },
     planCounts,
     deviceCounts,
     users: adminUsers,
     featureCounts,
+    ...(view ? { detailCount: detailCount[view] } : {}),
     trends: {
-      signups: trendFromDates(currentSignups.map((user) => user.createdAt), days, now),
-      totalUsers: trendFromDates(currentSignups.map((user) => user.createdAt), days, now, users.length - currentSignups.length),
-      aiActions: trendFromDates(currentActions.map((row) => row.createdAt), days, now),
-      voiceMinutes: trendFromValues(currentVoiceRows.map((row) => ({ date: row.updatedAt, value: normalizeVoiceSeconds(row.value) / 60 })), days, now),
+      signups: signupTrend,
+      totalUsers: signupTrend.map(({ label, value }) => ({ label, value: (running += value) })),
+      aiActions: trend(actions),
+      voiceMinutes: trend(usage, true),
     },
-    actionRecords: currentActions.map(row=>({id:row.id,user:byUserId.get(row.userId)?.email??'Unknown user',intent:row.intent,executed:row.executed,date:row.createdAt.toISOString()})),
+    actionRecords: actionRows.map((row) => ({
+      id: row.id,
+      user: email(row),
+      intent: row.intent,
+      executed: row.executed,
+      date: row.createdAt.toISOString(),
+    })),
     voiceRecords,
-    recentVoice: voiceRecords.slice(0, 8).map(row=>({...row,minutes:row.minutes===null?null:Math.round(row.minutes*10)/10})),
+    recentVoice: voiceRecords
+      .slice(0, 8)
+      .map((row) => ({ ...row, minutes: row.minutes === null ? null : Math.round(row.minutes * 10) / 10 })),
   };
 }

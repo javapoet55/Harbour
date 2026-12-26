@@ -8,12 +8,32 @@ import type { AdminSnapshot } from '@/contract/snapshot';
 type Data=AdminSnapshot;
 const names={users:'Total users',signups:'New signups',actions:'AI actions',voice:'Voice minutes',active:'Active users',growth:'User growth',aiTrend:'AI assistant usage',voiceTrend:'Voice usage',devices:'Users by device',features:'Feature usage',health:'System health',recentVoice:'Recent voice activity'};
 type Detail=keyof typeof names;
-export function OverviewAnalytics({data,rangeLabel}:{data:Data;rangeLabel:string}) {
+export function OverviewAnalytics({data,rangeLabel,loadDetails}:{data:Data;rangeLabel:string;loadDetails?:(key:string,page:number)=>Promise<Data>}) {
  const [selected,setSelected]=useState<Detail|null>(null);const [page,setPage]=useState(0);const details=useRef<HTMLDivElement>(null);
  const signups=data.users.filter(u=>u.createdAt>=data.rangeStart&&u.createdAt<=data.rangeEnd);
- function view(key:Detail){setSelected(key);setPage(0);requestAnimationFrame(()=>{details.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});details.current?.focus({preventScroll:true});});}
+ const request = useRef(0);
+ const [remote,setRemote] = useState<Data|null>(null);
+ const [state,setState] = useState<'loading'|'error'|'ready'>('ready');
+ function openPage(key:Detail, index:number) {
+   const id = ++request.current;
+   setSelected(key);
+   setPage(index);
+   setRemote(null);
+   if (!loadDetails || !['users','signups','active','actions','voice','recentVoice'].includes(key)) {
+     setState('ready');
+     return;
+   }
+   setState('loading');
+   loadDetails(key,index).then(result => {
+     if (id !== request.current) return;
+     setRemote(result);
+     setState('ready');
+   }).catch(() => { if (id === request.current) setState('error'); });
+ }
+ function view(key:Detail){openPage(key,0);requestAnimationFrame(()=>{details.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});details.current?.focus({preventScroll:true});});}
  const eye=(key:Detail)=><button className="admin-voice-view" aria-label={`View ${names[key].toLowerCase()} details`} title={`View ${names[key].toLowerCase()} details`} aria-controls="overview-details" aria-expanded={selected===key} onClick={()=>view(key)}><Eye size={18}/></button>;
- const table=selected?overviewDetails(data,selected):null;
+ const table=selected && state==='ready' ? overviewDetails(remote ?? data,selected) : null;
+ const total=remote?.detailCount ?? table?.rows.length ?? 0;
   const devices = overviewDevices(data);
   return <>
     <div className="admin-metrics admin-overview-metrics">
@@ -58,10 +78,12 @@ export function OverviewAnalytics({data,rangeLabel}:{data:Data;rangeLabel:string
         </div>
       </Panel>
     </div>
- <div id="overview-details" ref={details} tabIndex={-1} className="admin-voice-details">{selected&&table&&<Panel title={`${names[selected]} — details`} action={<button onClick={()=>setSelected(null)}>Close details</button>}>
+ <div id="overview-details" ref={details} tabIndex={-1} className="admin-voice-details">{selected && state==='loading' && <p role="status">Loading details…</p>}
+ {selected && state==='error' && <p role="alert">Could not load details. <button onClick={()=>openPage(selected,page)}>Retry</button></p>}
+ {selected&&table&&<Panel title={`${names[selected]} — details`} action={<button onClick={()=>setSelected(null)}>Close details</button>}>
  <p>{table.note} Activity timestamps use Pacific Time (PST/PDT).</p>
- <div className="admin-table-scroll"><table className="admin-list"><thead><tr>{table.columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{table.rows.slice(page*25,page*25+25).map((row,i)=><tr key={page*25+i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table>{!table.rows.length&&<div className="admin-empty">No records in this period.</div>}</div>
- {table.rows.length>25&&<div className="admin-voice-pagination"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page+1} of {Math.ceil(table.rows.length/25)} · {table.rows.length} rows</span><button disabled={(page+1)*25>=table.rows.length} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
+ <div className="admin-table-scroll"><table className="admin-list"><thead><tr>{table.columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{(remote ? table.rows : table.rows.slice(page*25,page*25+25)).map((row,i)=><tr key={page*25+i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table>{!table.rows.length&&<div className="admin-empty">No records in this period.</div>}</div>
+ {total>25&&<div className="admin-voice-pagination"><button disabled={!page} onClick={()=>openPage(selected,page-1)}>Previous</button><span>Page {page+1} of {Math.ceil(total/25)} · {total} rows</span><button disabled={(page+1)*25>=total} onClick={()=>openPage(selected,page+1)}>Next</button></div>}
  </Panel>}</div>
  </>;
 }

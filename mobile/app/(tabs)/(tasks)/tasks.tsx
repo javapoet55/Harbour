@@ -1,3 +1,4 @@
+import { useAvatar } from '../../../src/query/useAvatar';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -70,6 +71,7 @@ const TASKS_BACKGROUND = ['#F8F9FF', '#FFE9F7', '#FFFFFF'] as const;
 export default function Tasks() {
   const theme = useTheme();
   const profile = useSession((state) => state.profile);
+  const avatar = useAvatar(profile);
 
   // `model.taskQuery` (NexdoApp.swift): shared with the filter sheet, which is its own route.
   const query = useTaskQuery((state) => state.query);
@@ -207,7 +209,7 @@ export default function Tasks() {
       )}
       <View style={styles.content}>
         {/* `.sheet(isPresented: $account) { AccountView() }` (RootView.swift:1702). */}
-        <TasksTopBar name={profile?.name ?? ''} photo={profile?.photo} onAccount={() => router.push('/account')} />
+        <TasksTopBar name={profile?.name ?? ''} photo={avatar} onAccount={() => router.push('/account')} />
 
         {/* `header` (RootView.swift:1729-1747) */}
         <View style={styles.header}>
