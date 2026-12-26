@@ -60,7 +60,7 @@ struct ShoppingRecommendationContext:Encodable,Sendable {
 }
 
 struct AskNexdoView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var prompt = ""
@@ -80,6 +80,7 @@ struct AskNexdoView: View {
     @State private var lastRequestWasVoice = false
     @State private var openedInitialVoice = false
     @StateObject private var playback = VoicePlayback()
+    @State private var prefetch = SpeechPrefetch()
     private let startWithVoice: Bool
     private let textPage: Bool
     private let shoppingContext:ShoppingRecommendationContext?
@@ -461,6 +462,7 @@ struct AskNexdoView: View {
         speechTask?.cancel(); speechTask = nil
         preparingSpeech = false
         readingSection = nil
+        prefetch.cancel()
         playback.stop()
     }
 
@@ -477,12 +479,18 @@ struct AskNexdoView: View {
         preparingSpeech = true
         speechTask = Task {
             do {
-                let data = try await model.speechAudio(for: chunks[index])
+                let data: Data
+                if let ready = try await prefetch.take(chunks[index]) { data = ready }
+                else { data = try await model.speechAudio(for: chunks[index]) }
                 guard !Task.isCancelled, model.aiConsent else { return }
                 preparingSpeech = false
                 playback.play(data) { succeeded in
                     if succeeded { speakChunks(chunks, index: index + 1) }
-                    else { readingSection = nil }
+                    else { readingSection = nil; prefetch.cancel() }
+                }
+                if chunks.indices.contains(index + 1) {
+                    prefetch.prepare(chunks[index + 1], remaining: { playback.remaining },
+                                     fetch: { try await model.speechAudio(for: $0, ahead: true) })
                 }
             } catch {
                 guard !Task.isCancelled else { return }

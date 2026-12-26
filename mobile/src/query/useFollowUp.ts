@@ -5,7 +5,7 @@ import { followUpApi, followUpScheduleBody, FUTURE_FOLLOW_UP_REQUIRED } from '..
 import type { FollowUpEnvelope, FollowUpPreparation } from '../features/followUp/model';
 import { useSession } from '../store/session';
 import { queryKeys } from './keys';
-import { replaceTask, scheduleRequest, type ScheduleConflict } from './useTasks';
+import { applySaved, scheduleRequest, type ScheduleConflict } from './useTasks';
 
 /**
  * Follow-up preparation's data (ios/App/FollowUpPreparationView.swift:101-127). Per account, like
@@ -49,13 +49,12 @@ export function useSaveFollowUp({ onConflict, now = Date.now }: { onConflict: (c
       queryClient.setQueryData(queryKeys.followUp(owner, task.id), saved);
       if (then === 'complete') {
         const response = await scheduleRequest((body) => endpoints.updateTask(task.id, body), { status: 'COMPLETED' }, onConflict);
-        replaceTask(queryClient, response.task);
         // Completion can create the next occurrence (`changeTaskStatus`, NexdoApp.swift:736-739).
-        if (task.recurrence) void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+        applySaved(queryClient, response, Boolean(task.recurrence));
       } else if (then === 'schedule' || reschedule) {
         if (!(nextAt > now())) throw new Error(FUTURE_FOLLOW_UP_REQUIRED);
         const response = await scheduleRequest((body) => followUpApi.schedule(task.id, body), followUpScheduleBody(nextAt, task.durationMin), onConflict);
-        replaceTask(queryClient, response.task);
+        applySaved(queryClient, response);
       }
       return saved;
     },

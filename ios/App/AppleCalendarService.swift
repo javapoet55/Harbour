@@ -66,7 +66,7 @@ enum AppleCalendarSelection {
 }
 
 struct AppleCalendarSelectionView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var calendars: [AppleCalendarChoice] = []

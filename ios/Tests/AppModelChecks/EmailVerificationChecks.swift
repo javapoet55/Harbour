@@ -65,7 +65,7 @@ struct EmailVerificationChecks {
             return Reply(status: 201, body: #"{"id":"u1","name":"New","email":"new@example.test","emailVerificationRequired":true,"emailSent":true}"#)
         }
         let signup = try model()
-        let pending = await signup.register(name: "New", email: email, password: "long-enough-password")
+        let pending = try await signup.register(name: "New", email: email, password: "long-enough-password")
         expect(pending == PendingEmailVerification(email: email, reason: .codeSent), "Registration did not require verification")
         expect(signup.profile == nil && MockProtocol.state.count("/api/me") == 0 && signup.error == nil && !signup.busy, "Registration signed in before verification")
         print("PASS: registration waits for the emailed code")
@@ -74,7 +74,7 @@ struct EmailVerificationChecks {
             guard request.url?.path == "/api/auth/register" else { return Reply(status: 500) }
             return Reply(status: 201, body: #"{"id":"u1","name":"New","email":"new@example.test","emailVerificationRequired":true,"emailSent":false}"#)
         }
-        let unsent = await (try model()).register(name: "New", email: email, password: "long-enough-password")
+        let unsent = try await model().register(name: "New", email: email, password: "long-enough-password")
         expect(unsent?.reason == .codeNotSent, "Failed code delivery was not surfaced")
         print("PASS: failed code delivery opens verification ready to resend")
 

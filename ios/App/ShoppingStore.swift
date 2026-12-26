@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ShoppingSnapshot:Decodable,Sendable {let lists:[GroceryList]}
-struct ShoppingResult:Decodable,Sendable {var list:GroceryList?;var items:[GroceryItem]?}
+struct ShoppingResult:Decodable,Sendable {var list:GroceryList?;var items:[GroceryItem]?;var revision:Int?}
 struct ShoppingInput:Encodable {
     var title:String;var date:String;var timeZone:String;var weekly:Bool;var items:[GroceryItem]
     var storeLogoData:String
@@ -18,7 +18,14 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
     let api:APIClient
     init(api:APIClient){self.api=api}
     func refresh() async {
-        do{let snapshot:ShoppingSnapshot=try await api.request("/api/shopping");lists=snapshot.lists;error=nil}
+        do{
+            // With store logos but without item photos: the open list loads its own (`loadPhotos`).
+            let snapshot:ShoppingSnapshot=try await api.request("/api/shopping?view=logos")
+            // Photos already loaded still belong to a list whose revision has not moved.
+            let known=Dictionary(lists.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+            lists=snapshot.lists.map{list in known[list.id].flatMap{$0.revision==list.revision ? list.withPhotos($0.photos):nil} ?? list}
+            error=nil
+        }
         catch{self.error=error.localizedDescription}
     }
     func action<T:Encodable>(_ operation:String,list:GroceryList?=nil,input:T,idempotencyKey:String?=nil) async -> GroceryList? {
@@ -26,11 +33,37 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
         do {
             let body=ShoppingEnvelope(operation:operation,id:list?.id,revision:list?.revision,input:input,idempotencyKey:idempotencyKey)
             let result:ShoppingResult=try await api.request("/api/shopping",method:"POST",body:JSONEncoder().encode(body))
-            if let value=result.list {lists.removeAll{$0.id==value.id};lists.insert(value,at:0)}
+            let value=result.list.map{$0.withSentPhotos((input as? ShoppingInput)?.items ?? list?.items ?? [])}
+            if let value {lists=GroceryList.placed(value,in:lists)}
             if operation=="delete",let list {lists.removeAll{$0.id==list.id}}
-            await refresh()
-            return result.list
+            // The answer says everything about a write, except that completing also finishes the old list.
+            if operation=="complete" {await refresh()}
+            return value
         } catch{self.error=error.localizedDescription;return nil}
+    }
+    /// Ticks or unticks one item without sending or fetching the rest of the list. Answers with the list's
+    /// new revision. Refused like a save when the list changed elsewhere.
+    func check(_ list:GroceryList,itemID:String,checked:Bool) async -> Int? {
+        struct Tick:Encodable {let itemId:String;let checked:Bool}
+        guard !busy else{return nil};busy=true;error=nil;defer{busy=false}
+        do {
+            let body=ShoppingEnvelope(operation:"check",id:list.id,revision:list.revision,input:Tick(itemId:itemID,checked:checked))
+            let result:ShoppingResult=try await api.request("/api/shopping",method:"POST",body:JSONEncoder().encode(body))
+            guard let revision=result.revision else{throw APIError.invalidResponse}
+            if let index=lists.firstIndex(where:{$0.id==list.id}) {
+                lists[index].revision=revision
+                if let row=lists[index].items.firstIndex(where:{$0.id==itemID}){lists[index].items[row].checked=checked}
+            }
+            return revision
+        } catch{self.error=error.localizedDescription;return nil}
+    }
+    /// The open list's photos, by item ID. Without them the drawn artwork stays.
+    func loadPhotos(_ listID:String) async -> [String:String] {
+        struct Photos:Decodable,Sendable {struct Item:Decodable,Sendable {let id:String;let imageData:String};let items:[Item]}
+        guard let result:Photos=try? await api.request("/api/shopping?photos=\(URLQuery.value(listID))") else{return [:]}
+        let photos=Dictionary(result.items.map{($0.id,$0.imageData)},uniquingKeysWith:{first,_ in first})
+        if let index=lists.firstIndex(where:{$0.id==listID}){lists[index]=lists[index].withPhotos(photos)}
+        return photos
     }
     func parse(_ text:String) async throws -> [GroceryItem] {
         let body=ShoppingEnvelope(operation:"parse",id:nil,revision:nil,input:["text":text])
@@ -56,4 +89,4 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
         try await api.request("/api/realtime/transcription-session",method:"POST",body:JSONSerialization.data(withJSONObject:["consent":true,"scope":"shopping"]),timeout:25)
     }
 }
-struct ShoppingEnvelope<T:Encodable>:Encodable {let operation:String;let id:String?;let revision:Int?;let input:T;var idempotencyKey:String?=nil}
+struct ShoppingEnvelope<T:Encodable>:Encodable {let operation:String;let id:String?;let revision:Int?;let input:T;var idempotencyKey:String?=nil;var light="logos"}

@@ -1,7 +1,7 @@
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {prisma} from '@/server/db';
-import {shoppingAction,shoppingLists} from './service';
+import {shoppingAction,shoppingLists,shoppingListsLight,shoppingPhotos} from './service';
 import {parseShopping,nextShoppingDate,listInput} from './domain';
 let owner='',other='';
 beforeAll(async()=>{owner=(await prisma.user.create({data:{email:randomUUID()+'@example.com',name:'Shopper',passwordHash:''}})).id;other=(await prisma.user.create({data:{email:randomUUID()+'@example.com',name:'Other',passwordHash:''}})).id});
@@ -119,4 +119,58 @@ it('copies the logo to the next weekly trip and rejects URLs or oversized image 
  expect(next.storeLogoData).toBe(logo);
  expect(listInput.safeParse({...input(),storeLogoData:'https://example.com/logo.png'}).success).toBe(false);
  expect(listInput.safeParse({...input(),storeLogoData:'/9j/'+'A'.repeat(90000)}).success).toBe(false);
+});
+
+const photo='/9j/AA==',other_photo='/9j/BB==',logo='/9j/CC==';
+const named=(name:string,extra:object={})=>({id:randomUUID(),name,category:'Pantry',quantity:'1',size:'',notes:'',checked:false,...extra});
+type Light={logoRef?:string;items:Array<{imageRef?:string;imageData?:string}>};
+
+it('lists without photos name them, and still gives other clients the photos',async()=>{
+ const list=logoList(await shoppingAction(owner,{operation:'create',input:{...input(),title:'Light',storeLogoData:logo,items:[named('Rice',{imageData:photo}),named('Salt')]}}));
+ const light=(await shoppingListsLight(owner)).find(l=>l.id===list.id)! as unknown as Light;
+ expect(light).toMatchObject({logoRef:list.id});expect(light).not.toHaveProperty('storeLogoData');
+ expect(light.items[0].imageRef).toBe(list.items[0].id);expect(light.items[0]).not.toHaveProperty('imageData');
+ expect(light.items[1]).not.toHaveProperty('imageRef');
+ expect((await shoppingLists(owner)).find(l=>l.id===list.id)).toMatchObject({storeLogoData:logo,items:[{imageData:photo},{imageData:null}]});
+ const phone=(await shoppingListsLight(owner,'logos')).find(l=>l.id===list.id)!;
+ expect(phone).toMatchObject({storeLogoData:logo,items:[{imageRef:list.items[0].id},{}]});expect(phone).not.toHaveProperty('logoRef');expect(phone.items[0]).not.toHaveProperty('imageData');
+ expect(await shoppingPhotos(owner,list.id)).toEqual({storeLogoData:logo,items:[{id:list.items[0].id,imageData:photo}]});
+ expect(await shoppingPhotos(owner,list.id,true)).toEqual({storeLogoData:logo});
+ await expect(shoppingPhotos(other,list.id)).rejects.toThrow('not found');
+});
+it('keeps, copies, replaces and removes photos sent by reference, never another person’s',async()=>{
+ const list=logoList(await shoppingAction(owner,{operation:'create',input:{...input(),storeLogoData:logo,items:[named('Rice',{imageData:photo}),named('Beans',{imageData:photo}),named('Oats',{imageData:photo})]}}));
+ const [rice,beans,oats]=list.items;
+ const ref=(i:{id:string;name:string})=>({...named(i.name),id:i.id,imageRef:i.id});
+ const saved=logoList(await shoppingAction(owner,{operation:'save',light:true,id:list.id,revision:0,input:{...input(),logoRef:list.id,items:[ref(rice),{...named('Beans'),id:beans.id,imageData:other_photo},{...named('Oats'),id:oats.id,imageData:null}]}}));
+ expect(saved).not.toHaveProperty('storeLogoData');
+ const stored=await prisma.shoppingList.findUniqueOrThrow({where:{id:list.id},include:{items:{orderBy:{sortOrder:'asc'}}}});
+ expect(stored.storeLogoData).toBe(logo);expect(stored.items.map(i=>i.imageData)).toEqual([photo,other_photo,null]);
+ const copy={...input(),logoRef:list.id,items:[{...ref(rice),id:randomUUID()}]};
+ expect(logoList(await shoppingAction(owner,{operation:'create',input:copy}))).toMatchObject({storeLogoData:logo,items:[{imageData:photo}]});
+ expect(logoList(await shoppingAction(other,{operation:'create',input:copy}))).toMatchObject({storeLogoData:null,items:[{imageData:null}]});
+ await prisma.shoppingList.deleteMany({where:{userId:other}});
+});
+it('writes only the items a save changed, and keeps order, offers and details right',async()=>{
+ const start=logoList(await shoppingAction(owner,{operation:'create',input:{...input(),storeName:'Safeway',items:['A','B','C','D'].map(n=>named(n,{brand:'X',favorite:true,favoriteAlternatives:['y']}))}}));
+ const [a,b,c,d]=start.items;const send=(i:typeof a,extra:object={})=>({...named(i.name),id:i.id,brand:'X',favorite:true,favoriteAlternatives:['y'],...extra});
+ await prisma.shoppingItem.updateMany({where:{listId:start.id},data:{chosenOffer:{id:'offer'}}});
+ let list=logoList(await shoppingAction(owner,{operation:'save',id:start.id,revision:0,input:{...input(),storeName:'Safeway',items:[send(b),send(c,{checked:true}),send(d,{notes:'ripe',brand:undefined,favorite:undefined,favoriteAlternatives:undefined}),named('E')]}}));
+ expect(list.items.map(i=>[i.name,i.checked,i.notes])).toEqual([['B',false,''],['C',true,''],['D',false,'ripe'],['E',false,'']]);
+ expect(list.items.slice(0,3).map(i=>i.id)).toEqual([b.id,c.id,d.id]);
+ expect(list.items.map(i=>i.chosenOffer)).toEqual([{id:'offer'},{id:'offer'},null,null]);
+ expect(list.items[2]).toMatchObject({brand:null,favorite:null,favoriteAlternatives:null});
+ list=logoList(await shoppingAction(owner,{operation:'save',id:start.id,revision:1,input:{...input(),storeName:'Costco',items:[named('F'),send(c),send(b)]}}));
+ expect(list.items.map(i=>[i.name,i.checked,i.chosenOffer])).toEqual([['F',false,null],['C',false,null],['B',false,null]]);
+});
+it('ticks one item with the same ownership, conflict and completion rules as a save',async()=>{
+ const list=logoList(await shoppingAction(owner,{operation:'create',input:{...input(),items:[named('Rice',{imageData:photo}),named('Salt')]}}));
+ const tick=(who:string,revision:number,itemId=list.items[0].id)=>shoppingAction(who,{operation:'check',id:list.id,revision,input:{itemId,checked:true}});
+ expect(await tick(owner,0)).toEqual({ok:true,revision:1});
+ await expect(tick(owner,0)).rejects.toMatchObject({status:409});
+ await expect(tick(other,1)).rejects.toMatchObject({status:404});
+ await expect(tick(owner,1,'missing')).rejects.toMatchObject({status:404});
+ expect(await prisma.shoppingList.findUnique({where:{id:list.id},include:{items:{orderBy:{sortOrder:'asc'}}}})).toMatchObject({revision:1,items:[{checked:true,imageData:photo},{checked:false}]});
+ await shoppingAction(owner,{operation:'complete',id:list.id,revision:1});
+ await expect(tick(owner,2)).rejects.toThrow('Copy this completed list');
 });

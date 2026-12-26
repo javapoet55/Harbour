@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Activity, ArrowUpRight, Headphones, Mail, RefreshCw, Search, ShoppingCart, Sparkles } from 'lucide-react';
 import type { AiUsageSummary } from '@/lib/ai-usage-summary';
 import { agents, categories, type AnalyticsDays, type ExecutionAnalytics, type ExecutionMetrics, type Agent, type Category, type Execution, type ExecutionPage, type ResearchAction } from '@/lib/execution-center';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
 import styles from './execution-center.module.css';
 
 const icons = { assistant: Sparkles, email: Mail, shopping: ShoppingCart, listen: Headphones, research: Search };
@@ -26,7 +27,8 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
   const [result, setResult] = useState<{ key: string; data?: ExecutionPage; time?: string; error?: boolean }>();
   const cursor = pages.at(-1) ?? '';
   const params = new URLSearchParams({ view:'activity', limit: compact ? '1' : '20' });
-  if (!compact) params.set('analyticsDays', String(days));
+  if (compact) params.set('countsOnly', '1');
+  else params.set('analyticsDays', String(days));
   if (agent) params.set('agent', agent);
   if (category) params.set('category', category);
   if (search) params.set('q', search);
@@ -49,18 +51,9 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
         if (!controller.signal.aborted) setResult({ key, error:true });
       } finally { loading = false; }
     }
-    void load();
-    document.addEventListener('visibilitychange',load);
-    window.addEventListener('pageshow',load);
-    window.addEventListener('focus',load);
-    const interval = window.setInterval(load,15000);
-    return () => {
-      controller.abort();
-      document.removeEventListener('visibilitychange',load);
-      window.removeEventListener('pageshow',load);
-      window.removeEventListener('focus',load);
-      window.clearInterval(interval);
-    };
+    // The card on the home page only shows three counts, so it asks for just those, once a minute.
+    const stop = refreshWhileVisible(() => void load(), compact ? 60000 : 15000);
+    return () => { controller.abort(); stop(); };
   },[key,version,compact]);
 
   async function control(item: Execution, action: ResearchAction) {

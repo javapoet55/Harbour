@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct FeedbackView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var description = ""

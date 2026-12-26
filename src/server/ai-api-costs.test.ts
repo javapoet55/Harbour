@@ -55,6 +55,8 @@ it('prices speech completion usage exactly once and preserves the SSE for audio 
   const response=await healthContext.run({traceId:'test',feature},()=>observedFetch('https://api.openai.com/v1/audio/speech',{body:JSON.stringify({model:'gpt-4o-mini-tts',stream_format:'sse',input:'private text'})}));
   const {speechAudio}=await import('./voice/speech-stream');
   expect(Buffer.from(await speechAudio(response)).toString()).toBe('mp3');
+  // Nothing waits for a streamed receipt: its usage only arrives with the last of the audio.
+  await vi.waitFor(async()=>expect(await prisma.aiApiReceipt.count({where:{feature}})).toBe(1));
   const rows=await prisma.aiApiReceipt.findMany({where:{feature}});
   expect(rows).toHaveLength(1);expect(rows[0].costUsd).toBeCloseTo(.00246);
 });

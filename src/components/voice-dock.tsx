@@ -86,6 +86,17 @@ export function VoiceDock() {
     };
   }, []);
 
+  // The answer is already on screen. The optional sentence under it arrives when it is ready, or not at all.
+  async function explain(contextActionId: string, requestId: number) {
+    try {
+      const res = await fetch('/api/assistant/explanation', { method: 'POST', headers: ownerHeaders(owner), body: JSON.stringify({ contextActionId }) });
+      const explanation = res.ok ? (await res.json()).explanation : null;
+      if (typeof explanation !== 'string' || requestId !== turnRequestRef.current) return;
+      setTurn((current) => current?.executive && current.contextActionId === contextActionId
+        ? { ...current, executive: { ...current.executive, conversationalSummary: explanation } } : current);
+    } catch { /* The answer stands without it. */ }
+  }
+
   async function submit(transcript: string, confirmActionId?: string, rejectActionId?: string, signal?: AbortSignal): Promise<Turn | undefined> {
     if (!signal && state === 'processing') return;
     if (!signal && live.current) stopVoice();
@@ -110,6 +121,7 @@ export function VoiceDock() {
       setHistory((items) => [...items.slice(-5), { question: transcript, answer: data.spoken || data.visual.summary, visual: data.visual }]);
       setState(data.confirmation ? 'confirm' : 'idle');
       if (confirmActionId) window.dispatchEvent(new Event('harbor:tasks-updated'));
+      if (data.executive && data.contextActionId) void explain(data.contextActionId, requestId);
       return data;
     } catch (err) {
       if (signal?.aborted || requestId !== turnRequestRef.current) return;
@@ -153,12 +165,14 @@ export function VoiceDock() {
     }
   }
 
+  const answer = turn?.spoken || turn?.visual.summary || '';
+  const processing = state === 'processing';
   useEffect(() => {
-    if (state === 'processing') return;
+    if (processing) return;
     const controller = new AbortController();
     void fetch('/api/assistant/prompts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page: pathname, question: question.slice(0, 4000), answer: (turn?.spoken || turn?.visual.summary || '').slice(0, 6000) }),
+      body: JSON.stringify({ page: pathname, question: question.slice(0, 4000), answer: answer.slice(0, 6000) }),
       signal: controller.signal,
     }).then(async (response) => {
       if (!response.ok) return;
@@ -166,7 +180,7 @@ export function VoiceDock() {
       if (!controller.signal.aborted) setPrompts(normalizeAssistantPrompts(data.prompts));
     }).catch(() => { /* Keep three usable suggestions if refresh fails. */ });
     return () => controller.abort();
-  }, [pathname, state, turn, question]);
+  }, [pathname, processing, answer, question]);
 
   return (
     <section aria-label="Ask NexDo conversation">

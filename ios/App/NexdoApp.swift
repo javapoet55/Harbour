@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// This build's Nexdo server, from the API_BASE_URL build setting (Info.plist `NexdoAPIBaseURL`):
@@ -45,25 +46,26 @@ struct NexdoApp: App {
     }
 }
 
-@MainActor
-final class AppModel: ObservableObject {
-    @Published var profile: Profile? {
+/// Views read this through `@Environment(AppModel.self)`, and each is redrawn only for the values it reads.
+@MainActor @Observable
+final class AppModel {
+    var profile: Profile? {
         didSet {
             if let previous = oldValue?.id, previous != profile?.id { withdrawConsent() }
         }
     }
     // Each module's guide belongs to this sign-in, not to a presentation of Wellness.
-    @Published var seenWellnessGuides: Set<String> = []
-    @Published private(set) var voiceUsage: VoiceUsage?
-    @Published private(set) var calendarConnections: [CalendarConnection] = []
-    @Published private(set) var calendarConnectionsLoaded = false
-    @Published private(set) var calendarConnectionsError: String?
-    private var calendarConnectionGeneration = UUID()
-    @Published private(set) var protectedTime: ProtectedTimeProposal?
-    @Published private(set) var protectingTime = false
-    @Published private(set) var persistentNext: ProactiveNextResponse?
-    private var nextRefresh: Task<Void, Never>?
-    private var nextGeneration = UUID()
+    var seenWellnessGuides: Set<String> = []
+    private(set) var voiceUsage: VoiceUsage?
+    private(set) var calendarConnections: [CalendarConnection] = []
+    private(set) var calendarConnectionsLoaded = false
+    private(set) var calendarConnectionsError: String?
+    @ObservationIgnored private var calendarConnectionGeneration = UUID()
+    private(set) var protectedTime: ProtectedTimeProposal?
+    private(set) var protectingTime = false
+    private(set) var persistentNext: ProactiveNextResponse?
+    @ObservationIgnored private var nextRefresh: Task<Void, Never>?
+    @ObservationIgnored private var nextGeneration = UUID()
 
     func invalidateNextAction() {
         nextRefresh?.cancel(); nextRefresh = nil; nextGeneration = UUID(); persistentNext = nil; protectedTime = nil
@@ -132,33 +134,43 @@ final class AppModel: ObservableObject {
 
     private struct EmptyResponse: Decodable, Sendable {}
 
-    @Published var tasks: [NexdoTask] = []
-    @Published var projects: [NexdoProject] = []
-    @Published var projectsLoading = false
-    @Published var projectsLoaded = false
-    @Published var projectsError: String?
-    @Published var unassignedTaskCount = 0
-    @Published var projectMutationBusy = false
-    private var projectRevision = 0
-    private var projectLoadID: UUID?
-    @Published var taskQuery = TaskQuery()
-    @Published var tasksLoading = false
-    @Published var tasksLoadFailed = false
-    @Published var agenda: Agenda?
-    @Published var scheduleIntelligence: ScheduleIntelligenceResponse?
-    @Published private(set) var intelligenceLoading = false
-    @Published private(set) var intelligenceError: String?
-    @Published var weather: WeatherResponse?
-    @Published var turn: AssistantTurn?
-    @Published var lastAssistantPrompt: String?
-    @Published var focusSession: NativeFocusSession?
-    @Published var busy = false
-    @Published var error: String?
-    @Published var voiceConsent = false
-    @Published var aiConsent = false
-    @Published private(set) var lastSignedInFirstName = UserDefaults.standard.string(forKey: "nexdo.lastSignedInFirstName")
-    private var contextID: String?
-    private var assistantGeneration = UUID()
+    var tasks: [NexdoTask] = [] { didSet { taskChanges.send(tasks) } }
+    /// Every assignment, equal or not, beginning with the current list.
+    @ObservationIgnored let taskChanges = CurrentValueSubject<[NexdoTask], Never>([])
+    /// Only open tasks are known so far this session: totals that include finished ones are not ready to show.
+    private(set) var taskHistoryPending = false
+    @ObservationIgnored private var taskHistory: TaskHistory?
+    @ObservationIgnored private var taskHistoryKnown = false
+    var projects: [NexdoProject] = []
+    var projectsLoading = false
+    var projectsLoaded = false
+    var projectsError: String?
+    var unassignedTaskCount = 0
+    var projectMutationBusy = false
+    @ObservationIgnored private var projectRevision = 0
+    @ObservationIgnored private var projectLoadID: UUID?
+    var taskQuery = TaskQuery()
+    var tasksLoading = false
+    var tasksLoadFailed = false
+    var agenda: Agenda? { didSet { agendaChanges.send(agendaWasRead ? .read : .edited) } }
+    enum AgendaChange { case read, edited }
+    @ObservationIgnored let agendaChanges = PassthroughSubject<AgendaChange, Never>()
+    @ObservationIgnored private var agendaWasRead = false
+    var scheduleIntelligence: ScheduleIntelligenceResponse?
+    private(set) var intelligenceLoading = false
+    private(set) var intelligenceError: String?
+    var weather: WeatherResponse?
+    var turn: AssistantTurn?
+    var lastAssistantPrompt: String?
+    var focusSession: NativeFocusSession? { didSet { focusChanges.send() } }
+    @ObservationIgnored let focusChanges = PassthroughSubject<Void, Never>()
+    var busy = false
+    var error: String?
+    var voiceConsent = false
+    var aiConsent = false
+    private(set) var lastSignedInFirstName = UserDefaults.standard.string(forKey: "nexdo.lastSignedInFirstName")
+    @ObservationIgnored private var contextID: String?
+    @ObservationIgnored private var assistantGeneration = UUID()
 
     // A reply (including a 401) belongs only to the account and grant that sent it.
     // Re-enabling sharing must never revive an earlier request.
@@ -176,21 +188,33 @@ final class AppModel: ObservableObject {
         return try result.get()
     }
 
-    private var profileRevision = 0
-    private var photoSaveInProgress = false
-    private var focusCompletion: Task<Void, Never>?
+    @ObservationIgnored private var profileRevision = 0
+    @ObservationIgnored private var photoSaveInProgress = false
+    @ObservationIgnored private var focusCompletion: Task<Void, Never>?
     // Only the live app opts into Keychain persistence. Preview clients stay ephemeral.
     var momentAPI: APIClient { api }
     private let api: APIClient
     private let weatherClient = WeatherClient()
     private let weatherLocation = WeatherLocationProvider()
-    private var taskLoadID: UUID?
-    @Published private(set) var taskRevision = 0
-    private var timeZoneRefresh: Task<Void, Never>?
-    private var supplementaryRefresh: Task<Void, Never>?
-    private var supplementaryID: UUID?
-    private var intelligenceRefresh: Task<Void, Never>?
-    private var intelligenceID: UUID?
+    @ObservationIgnored private var timeZoneRefresh: Task<Void, Never>?
+    @ObservationIgnored private var taskLoadID: UUID?
+    private(set) var taskRevision = 0
+    @ObservationIgnored private var supplementaryRefresh: Task<Void, Never>?
+    @ObservationIgnored private var supplementaryID: UUID?
+    @ObservationIgnored private var intelligenceRefresh: Task<Void, Never>?
+    @ObservationIgnored private var intelligenceID: UUID?
+    @ObservationIgnored private var intelligenceLoadedAt: Date?
+    /// Changes closer together than this end in one reading of the schedule. An unbroken run still gets one now and then.
+    private static let settling: TimeInterval = 0.5
+    private static let longestSettling: TimeInterval = 3
+    @ObservationIgnored private var unsettledSince: Date?
+    /// Counts the minutes the app stays open. Views that show the current time or day read it to be redrawn.
+    private(set) var minute = 0
+    func minutePassed() {
+        minute &+= 1
+        refreshDayIfNeeded()
+        refreshNextAction()
+    }
 
     init(api: APIClient = try! APIClient(baseURL: AppEnvironment.apiBaseURL)) {
         self.api = api
@@ -437,7 +461,7 @@ final class AppModel: ObservableObject {
     }
 
     enum Startup { case checking, retry, ready }
-    @Published private(set) var startup: Startup = .checking
+    private(set) var startup: Startup = .checking
 
     func restoreSignIn() async {
         guard startup != .ready, !busy else { return }
@@ -445,17 +469,37 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            if try await api.restoreSession() {
-                try await finishAuthentication(restoring: true)
-            }
+            if try await api.restoreSession() { try await loadProfile() }
         } catch APIError.signedOut {
             await reset()
         } catch {
             // Connectivity and locked Keychain errors must not sign the user out.
-            if profile == nil { startup = .retry; return }
-            self.error = error.localizedDescription
+            startup = .retry; return
         }
         startup = .ready
+        // The server has confirmed the account, so the app opens now. Tasks and the time zone follow in a
+        // task of their own: the caller belongs to the launch screen and is cancelled with it.
+        guard let owner = profile?.id else { return }
+        tasksLoading = true
+        Task { await finishRestoring(owner: owner) }
+    }
+
+    private func finishRestoring(owner: String) async {
+        do {
+            // The server files tasks under days in the account's zone, so a move comes first.
+            try await synchronizeDeviceTimeZone()
+        } catch APIError.signedOut {
+            if profile?.id == owner { await reset() }
+            return
+        } catch {
+            if profile?.id == owner { self.error = error.localizedDescription }
+        }
+        guard profile?.id == owner else { return }
+        do { try await load() }
+        catch APIError.signedOut { if profile?.id == owner { await reset() } }
+        catch { if profile?.id == owner { self.error = error.localizedDescription } }
+        // A read already under way answers for this one.
+        if taskLoadID == nil { tasksLoading = false }
     }
 
     func abandonRestore() async {
@@ -463,21 +507,24 @@ final class AppModel: ObservableObject {
         startup = .ready
     }
 
-    private func finishAuthentication(restoring: Bool = false) async throws {
-        let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
-        if !restoring {
+    private func finishAuthentication() async throws {
+        try await loadProfile {
             do { try await api.saveSession() }
             catch {
                 await api.forgetSavedSession()
                 self.error = "Signed in for now. NexDo couldn’t save your session in Keychain. You may need to sign in again after restarting."
             }
         }
+        try await synchronizeDeviceTimeZone()
+        try await load()
+    }
+    private func loadProfile(accepted: () async -> Void = {}) async throws {
+        let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
+        await accepted()
         seenWellnessGuides.removeAll()
         photoReadAt = nil
         profile = response.user
         rememberProfileName()
-        refreshScheduleAfterTimeZoneSync(checkServer: false)
-        try await loadTasks()
     }
     private func rememberProfileName() {
         #if DEBUG
@@ -496,29 +543,90 @@ final class AppModel: ObservableObject {
         try await loadTasks()
     }
 
+    /// Open tasks first, shown at once; then finished ones, unless those already held are still right. Until the new
+    /// history is ready the previous one stays in the list.
     private func loadTasks() async throws {
         guard taskLoadID == nil else { return }
         let requestID = UUID()
         let userID = profile?.id
-        let revision = taskRevision
+        var revision = taskRevision
         taskLoadID = requestID
         tasksLoading = true
         tasksLoadFailed = false
         defer {
             if taskLoadID == requestID { taskLoadID = nil; tasksLoading = false }
         }
+        func wanted() -> Bool { profile?.id == userID && taskLoadID == requestID }
         do {
-            let response: TasksResponse = try await api.request("/api/tasks", timeout: 15)
-            guard profile?.id == userID, taskLoadID == requestID else { return }
-            // A response captured before a save must not erase the returned task.
-            if revision == taskRevision { tasks = response.tasks }
-            tasksLoadFailed = false
+            for _ in 0..<3 {
+                revision = taskRevision
+                let response: TasksResponse = try await api.request("/api/tasks?scope=active", timeout: 15)
+                // A response captured before a save must not erase the returned task.
+                guard wanted(), revision == taskRevision else { return }
+                guard let state = response.history else {
+                    // An older server answers with the complete list.
+                    taskHistory = nil
+                    showTasks(response.tasks)
+                    return
+                }
+                if let saved = taskHistory, saved.state == state {
+                    showTasks(TaskList.merged(active: response.tasks, history: saved.tasks))
+                    return
+                }
+                taskHistoryPending = !taskHistoryKnown
+                tasks = TaskList.merged(active: response.tasks, history: TaskList.finished(tasks))
+                guard let history = try await readTaskHistory(active: Set(response.tasks.map(\.id)), state: state, wanted: wanted) else { return }
+                taskHistory = history
+                if revision == taskRevision {
+                    showTasks(TaskList.merged(active: response.tasks, history: history.tasks))
+                    return
+                }
+                // A save overtook the history. The list already shows it; only a first history is still missing.
+                if taskHistoryKnown { return }
+            }
         } catch {
-            guard profile?.id == userID, taskLoadID == requestID else { return }
+            guard wanted() else { return }
             if Task.isCancelled || revision != taskRevision { return }
             tasksLoadFailed = true
             throw error
         }
+    }
+    private func showTasks(_ complete: [NexdoTask]) {
+        taskHistoryKnown = true
+        taskHistoryPending = false
+        tasks = complete
+    }
+
+    private func readTaskHistory(active: Set<String>, state: TaskHistoryState, wanted: () -> Bool) async throws -> TaskHistory? {
+        if let saved = taskHistory, let old = saved.state, old.labels == state.labels, let latest = old.latest {
+            guard let (rows, now) = try await taskHistoryPages(since: latest, wanted: wanted) else { return nil }
+            if let updated = saved.updated(with: rows, active: active, state: now) { return updated }
+        }
+        var history: TaskHistory?
+        // A task finished between two pages can slip past both; the count tells, and a second reading finds it.
+        for _ in 0..<2 where history?.state == nil {
+            guard let (rows, now) = try await taskHistoryPages(since: nil, wanted: wanted) else { return nil }
+            history = TaskHistory(reading: rows, active: active, state: now)
+        }
+        return history
+    }
+    private func taskHistoryPages(since: String?, wanted: () -> Bool) async throws -> (rows: [NexdoTask], state: TaskHistoryState)? {
+        var rows: [NexdoTask] = [], state: TaskHistoryState?, cursor: String?
+        repeat {
+            var parts = URLComponents()
+            parts.path = "/api/tasks"
+            parts.queryItems = [URLQueryItem(name: "scope", value: "history"), URLQueryItem(name: "limit", value: "500")]
+            if let since { parts.queryItems?.append(URLQueryItem(name: "since", value: since)) }
+            if let cursor { parts.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
+            guard let path = parts.string else { throw APIError.invalidResponse }
+            let page: TasksResponse = try await api.request(path, timeout: 15)
+            guard wanted() else { return nil }
+            guard let now = page.history, page.nextCursor == nil || page.nextCursor != cursor else { throw APIError.invalidResponse }
+            rows += page.tasks
+            state = state ?? now
+            cursor = page.nextCursor
+        } while cursor != nil
+        return state.map { (rows, $0) }
     }
 
     func refreshTasks() async {
@@ -588,10 +696,11 @@ final class AppModel: ObservableObject {
         await supplementaryRefresh?.value
     }
 
-    private func refreshSupplementaryData() {
+    /// After a change, the reading waits for more of them and replaces one that began before it.
+    private func refreshSupplementaryData(afterChange: Bool = false) {
+        if afterChange { supplementaryRefresh?.cancel(); supplementaryRefresh = nil; supplementaryID = nil }
         guard supplementaryID == nil, let userID = profile?.id else { return }
         let requestID = UUID()
-        let revision = taskRevision
         supplementaryID = requestID
         supplementaryRefresh = Task { [weak self] in
             guard let self else { return }
@@ -601,24 +710,48 @@ final class AppModel: ObservableObject {
                     self.supplementaryRefresh = nil
                 }
             }
-            async let agendaUpdate: Void = self.refreshAgenda(userID: userID, revision: revision, requestID: requestID)
+            async let agendaUpdate: Void = self.refreshAgenda(userID: userID, requestID: requestID, settling: afterChange)
             async let intelligenceUpdate: Void = self.refreshScheduleIntelligence()
             _ = await (agendaUpdate, intelligenceUpdate)
         }
     }
 
-    private func refreshAgenda(userID: String, revision: Int, requestID: UUID) async {
+    private func refreshAgenda(userID: String, requestID: UUID, settling: Bool) async {
+        if settling { do { try await Task.sleep(for: .seconds(Self.settling)) } catch { return } }
+        let revision = taskRevision
         if let value: Agenda = try? await api.request("/api/agenda?days=5", timeout: 15),
-           !Task.isCancelled, supplementaryID == requestID, profile?.id == userID, taskRevision == revision { agenda = value }
+           !Task.isCancelled, supplementaryID == requestID, profile?.id == userID, taskRevision == revision {
+            agendaWasRead = true
+            agenda = value
+            agendaWasRead = false
+        }
     }
 
     /// Calendar can refresh its analysis independently of slower optional services.
     /// Concurrent callers share a request; mutations cancel obsolete results.
+    /// For a screen coming back into view: only when the last analysis is missing or half a minute old.
+    func refreshScheduleIntelligenceIfStale() async {
+        if scheduleIntelligence != nil, let at = intelligenceLoadedAt, Date().timeIntervalSince(at) < 30 { return }
+        await refreshScheduleIntelligence()
+    }
+
     func refreshScheduleIntelligence() async {
-        if let intelligenceRefresh { await intelligenceRefresh.value; return }
+        if intelligenceRefresh == nil { readScheduleIntelligence() }
+        await intelligenceRefresh?.value
+    }
+
+    /// Something the analysis depends on changed. What is shown goes at once; the new one is read when a burst of
+    /// changes pauses, so completing five tasks in a row reads it once, after the fifth.
+    private func scheduleDidChange() {
+        invalidateScheduleIntelligence()
+        let now = Date(), first = unsettledSince ?? now
+        unsettledSince = first
+        readScheduleIntelligence(after: max(0, min(Self.settling, Self.longestSettling - now.timeIntervalSince(first))))
+    }
+
+    private func readScheduleIntelligence(after delay: TimeInterval = 0) {
         guard let userID = profile?.id else { return }
         let id = UUID()
-        let revision = taskRevision
         intelligenceID = id
         intelligenceLoading = true
         intelligenceError = nil
@@ -631,11 +764,15 @@ final class AppModel: ObservableObject {
                     self.intelligenceLoading = false
                 }
             }
+            if delay > 0 { do { try await Task.sleep(for: .seconds(delay)) } catch { return } }
+            self.unsettledSince = nil
+            let revision = self.taskRevision
             do {
                 let value: ScheduleIntelligenceResponse = try await self.api.request("/api/schedule-intelligence?scope=today", timeout: 30)
                 guard !Task.isCancelled, self.profile?.id == userID, self.intelligenceID == id, self.taskRevision == revision else { return }
                 guard value.today.day == ServerDate.day(ISO8601DateFormatter().string(from: Date()), timeZone: value.today.timeZone) else { throw APIError.invalidResponse }
                 self.scheduleIntelligence = value
+                self.intelligenceLoadedAt = Date()
             } catch {
                 guard !Task.isCancelled, self.profile?.id == userID, self.intelligenceID == id else { return }
                 if case APIError.signedOut = error {
@@ -647,7 +784,6 @@ final class AppModel: ObservableObject {
             }
         }
         intelligenceRefresh = refresh
-        await refresh.value
     }
 
     private func cancelIntelligenceRead() {
@@ -849,7 +985,7 @@ final class AppModel: ObservableObject {
         await perform(errorMessage: "Couldn’t update your task. Refresh to check its current state before retrying.") {
             let input = TaskSaveInput(title: title, notes: notes, durationMin: duration, isNew: id == nil, scheduledAt: scheduledAt, projectId: projectId, idempotencyKey: submissionID)
             let response: TaskResponse = try await scheduleRequest(id.map { "/api/tasks/\($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!)" } ?? "/api/tasks", method: id == nil ? "POST" : "PATCH", body: JSONEncoder().encode(input))
-            replaceTask(response.task)
+            accept(response)
             tasksLoadFailed = false
             if id == nil { taskQuery.revealCreatedTask(scheduledAt: scheduledAt, timeZone: profile?.timeZone ?? TimeZone.current.identifier) }
             saved = true
@@ -861,8 +997,7 @@ final class AppModel: ObservableObject {
         await perform {
             let body = try TaskDraft(task: task).addingNextStep(title)
             let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: body)
-            replaceTask(response.task)
-            try await loadTasks()
+            if !accept(response) { try await loadTasks() }
             saved = true
         }
         return saved
@@ -870,15 +1005,18 @@ final class AppModel: ObservableObject {
     func complete(_ task: NexdoTask) async {
         await perform(errorMessage: "Couldn’t update your task. Refresh to check its current state before retrying.") {
             let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: JSONEncoder().encode(["status": task.isDone ? "PLANNED" : "COMPLETED"]))
-            replaceTask(response.task)
-            invalidateScheduleIntelligence()
-            Task { await refreshScheduleIntelligence() }
-            try await load()
+            let complete = accept(response)
+            refreshSupplementaryData(afterChange: true)
+            if !complete { try await loadTasks() }
         }
     }
     private struct TaskResponse: Decodable, Sendable {
         let task: NexdoTask
         var focus: FocusReceipt?
+        /// The task is exactly as the list shows it, so nothing needs reloading. Absent from older servers.
+        var full: Bool?
+        /// The occurrence that completing a repeating task created.
+        var next: NexdoTask?
     }
     private struct FocusReceipt: Decodable, Sendable {
         let minutes: Int
@@ -886,25 +1024,35 @@ final class AppModel: ObservableObject {
         let focusToken: String
     }
 
-    private func replaceTask(_ incoming: NexdoTask) {
-        reconcileProjectCounts(old: tasks.first { $0.id == incoming.id }, new: incoming)
+    /// Shows a saved task. True when the answer was complete and the list needs no reloading.
+    @discardableResult private func accept(_ response: TaskResponse) -> Bool {
+        let full = response.full == true
+        replaceTask(response.task, full: full, next: full ? response.next : nil)
+        return full
+    }
+
+    private func replaceTask(_ incoming: NexdoTask, full: Bool = false, next: NexdoTask? = nil) {
+        let old = tasks.first { $0.id == incoming.id }
+        reconcileProjectCounts([(old, incoming)] + (next.map { [(nil, $0)] } ?? []))
         taskRevision += 1
         var updated = incoming
-        if let old = tasks.first(where: { $0.id == incoming.id }) {
+        if let old, !full {
             // Mutation responses omit relations; keep them until canonical retrieval.
             if updated.category == nil { updated.category = old.category }
             if updated.subtasks == nil { updated.subtasks = old.subtasks }
             if updated.recurrence == nil { updated.recurrence = old.recurrence }
         }
-        if let index = tasks.firstIndex(where: { $0.id == updated.id }) { tasks[index] = updated }
-        else { tasks.append(updated) }
+        var list = tasks
+        if let index = list.firstIndex(where: { $0.id == updated.id }) { list[index] = updated }
+        else { list.append(updated) }
+        if let next { list.removeAll { $0.id == next.id }; list.append(next) }
+        tasks = full ? TaskList.ordered(list) : list
         if let old = agenda {
             agenda = Agenda(timeZone: old.timeZone, range: old.range,
                 tasks: old.tasks.contains(where: { $0.id == updated.id }) ? old.tasks.map { $0.id == updated.id ? updated : $0 } : old.tasks + [updated], events: old.events,
                 overdue: old.overdue.compactMap { $0.id == updated.id ? (updated.isDone ? nil : updated) : $0 })
         }
-        invalidateScheduleIntelligence()
-        Task { await refreshScheduleIntelligence() }
+        scheduleDidChange()
     }
 
     /// Unlike an individual edit, a batch cannot silently approve a conflict
@@ -923,7 +1071,7 @@ final class AppModel: ObservableObject {
                 guard let body = try draft.scheduleBody(comparedTo: original) else { continue }
                 let response: TaskResponse = try await api.request("/api/tasks/\(task.id)", method: "PATCH", body: body)
                 guard profile?.id == owner else { throw CancellationError() }
-                replaceTask(response.task)
+                accept(response)
                 next = next.addingTimeInterval(Double(max(1, task.durationMin)) * 60)
             } catch {
                 guard profile?.id == owner, !Task.isCancelled else { throw CancellationError() }
@@ -946,10 +1094,9 @@ final class AppModel: ObservableObject {
         let body = try draft.detailsBody(comparedTo: original)
         if body != Data("{}".utf8) {
             let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: body)
-            replaceTask(response.task)
             // Refresh the edited task from the canonical list. Some API deployments
             // return a pre-update snapshot for PATCH, including priority changes.
-            if let response: TasksResponse = try? await api.request("/api/tasks", timeout: 15),
+            if !accept(response), let response: TasksResponse = try? await api.request("/api/tasks", timeout: 15),
                let canonical = response.tasks.first(where: { $0.id == task.id }) {
                 replaceTask(canonical)
             }
@@ -957,11 +1104,10 @@ final class AppModel: ObservableObject {
         if let schedule = try draft.scheduleBody(comparedTo: original) {
             do {
                 let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: schedule)
-                replaceTask(response.task)
                 // Scheduling is persisted separately from the task metadata.
                 // The PATCH response may be a pre-relation snapshot, so fetch
                 // the canonical task before returning to deadline lists.
-                if let canonical: TasksResponse = try? await api.request("/api/tasks", timeout: 15),
+                if !accept(response), let canonical: TasksResponse = try? await api.request("/api/tasks", timeout: 15),
                    let updated = canonical.tasks.first(where: { $0.id == task.id }) {
                     replaceTask(updated)
                 }
@@ -988,7 +1134,7 @@ final class AppModel: ObservableObject {
         struct Input: Encodable { let startAt: String; let durationMin: Int }
         let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH",
             body: JSONEncoder().encode(Input(startAt: ISO8601DateFormatter().string(from: date), durationMin: task.durationMin)))
-        replaceTask(response.task)
+        accept(response)
     }
 
     func changeTaskStatus(_ task: NexdoTask, status: String) async throws {
@@ -997,7 +1143,7 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
         let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: JSONEncoder().encode(["status": status]))
-        replaceTask(response.task)
+        let complete = accept(response)
         if status == "CANCELLED" {
             tasks.removeAll { $0.id == task.id }
             if let old = agenda {
@@ -1008,7 +1154,7 @@ final class AppModel: ObservableObject {
             return
         }
         // Completion can create the next occurrence; use the existing task retrieval.
-        if task.recurrence != nil && status == "COMPLETED" {
+        if !complete, task.recurrence != nil && status == "COMPLETED" {
             if let response: TasksResponse = try? await api.request("/api/tasks") { tasks = response.tasks }
         }
     }
@@ -1038,7 +1184,7 @@ final class AppModel: ObservableObject {
         let started = Date()
         let body = try JSONSerialization.data(withJSONObject: ["status": "IN_PROGRESS", "focusMinutes": requestedMinutes, "fromRecommendation": fromRecommendation])
         let response: TaskResponse = try await scheduleRequest("/api/tasks/\(task.id)", method: "PATCH", body: body)
-        replaceTask(response.task)
+        accept(response)
         // Older API deployments return the updated task without a focus receipt.
         // The Pomodoro remains useful locally and must not fail after a successful status update.
         let receipt = response.focus
@@ -1111,7 +1257,8 @@ final class AppModel: ObservableObject {
         return data
     }
 
-    func speechAudio(for text: String) async throws -> Data {
+    /// `ahead`: requested before it is needed, so an ended session is left for the request that needs it to report.
+    func speechAudio(for text: String, ahead: Bool = false) async throws -> Data {
         guard aiConsent, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw VoiceUploadError.consentRequired }
         do {
             let data = try await assistantResponse {
@@ -1121,7 +1268,7 @@ final class AppModel: ObservableObject {
             guard aiConsent else { throw VoiceUploadError.consentRequired }
             return data
         }
-        catch APIError.signedOut { await reset(); throw APIError.signedOut }
+        catch APIError.signedOut { if !ahead { await reset() }; throw APIError.signedOut }
     }
 
     @discardableResult
@@ -1151,9 +1298,9 @@ final class AppModel: ObservableObject {
             turn = result; lastAssistantPrompt = text; contextID = result.contextActionId
             succeeded = true
             if accept == true || result.createdTaskId != nil {
-                invalidateScheduleIntelligence()
-                Task { await refreshScheduleIntelligence() }
-                try await load()
+                scheduleDidChange()
+                refreshSupplementaryData(afterChange: true)
+                try await loadTasks()
             }
         }
         return succeeded
@@ -1185,6 +1332,7 @@ final class AppModel: ObservableObject {
         projectRevision += 1; projectLoadID = nil; projects = []; projectsLoaded = false; projectsLoading = false; projectsError = nil; unassignedTaskCount = 0
         invalidateScheduleIntelligence()
         taskLoadID = nil; tasksLoading = false; taskRevision += 1
+        taskHistory = nil; taskHistoryKnown = false; taskHistoryPending = false; unsettledSince = nil
         supplementaryRefresh?.cancel(); supplementaryRefresh = nil; supplementaryID = nil
         await api.clearSession()
         focusCompletion?.cancel(); focusCompletion = nil
@@ -1280,7 +1428,7 @@ extension AppModel {
         invalidateScheduleIntelligence()
         Task { await refreshProjects(); await refreshScheduleIntelligence() }
     }
-    private func reconcileProjectCounts(old: NexdoTask?, new: NexdoTask) {
+    private func reconcileProjectCounts(_ changes: [(old: NexdoTask?, new: NexdoTask)]) {
         projectRevision += 1
         func apply(_ task: NexdoTask, delta: Int) {
             guard task.status != "CANCELLED" else { return }
@@ -1289,8 +1437,10 @@ extension AppModel {
                 if task.isDone { projects[index].completedTaskCount = max(0, projects[index].completedTaskCount + delta) }
             } else if task.projectId == nil { unassignedTaskCount = max(0, unassignedTaskCount + delta) }
         }
-        if let old { apply(old, delta: -1) }
-        apply(new, delta: 1)
+        for change in changes {
+            if let old = change.old { apply(old, delta: -1) }
+            apply(change.new, delta: 1)
+        }
         Task { await refreshProjects() }
     }
 }

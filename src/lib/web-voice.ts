@@ -46,7 +46,51 @@ export async function metered<T>(owner: string, control: AbortController, run: (
   }
 }
 
-export type SpeechReplay = { text?: string; owner?: string; audio?: HTMLAudioElement };
+export type SpeechReplay = {
+  text?: string; owner?: string; audio?: HTMLAudioElement;
+  /** A stopped reply that is still downloading, so resuming waits for it instead of asking for another. */
+  loading?: { text: string; owner: string; done: Promise<unknown> };
+  /** The reader is gone: nothing more is kept. */
+  closed?: boolean;
+};
+
+const SPEECH_TYPE = 'audio/mpeg';
+const canPlayWhileLoading = () => typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(SPEECH_TYPE);
+
+/** Plays an MP3 as it downloads. `whole` settles with the full recording, or rejects if it was cut short. */
+function playWhileLoading(body: ReadableStream<Uint8Array<ArrayBuffer>>, stopped: AbortSignal) {
+  const source = new MediaSource();
+  const audio = new Audio(URL.createObjectURL(source));
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  const once = (target: EventTarget, type: string) => new Promise<void>((resolve, reject) => {
+    target.addEventListener(type, () => resolve(), { once: true });
+    target.addEventListener('error', () => reject(Error('Could not play the reply.')), { once: true });
+  });
+  const whole = (async () => {
+    const reader = body.getReader();
+    // Playback may be stopped at any point; the download carries on so the reply can be replayed.
+    let buffer: SourceBuffer | null = null;
+    const playing = () => source.readyState === 'open';
+    try {
+      if (!playing() && !stopped.aborted) await Promise.race([once(source, 'sourceopen'), once(stopped, 'abort')]);
+      if (playing()) buffer = source.addSourceBuffer(SPEECH_TYPE);
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        if (buffer && playing()) { const added = once(buffer, 'updateend'); buffer.appendBuffer(value); await added; }
+      }
+      if (playing()) source.endOfStream();
+      return new Blob(parts, { type: SPEECH_TYPE });
+    } catch (error) {
+      void reader.cancel().catch(() => undefined);
+      if (playing()) source.endOfStream('network'); // Surfaces as a playback error once what arrived has played.
+      throw error;
+    }
+  })();
+  return { audio, whole };
+}
+
 export async function speakAI(
   text: string,
   owner: string,
@@ -55,22 +99,47 @@ export async function speakAI(
   replay?: SpeechReplay,
 ) {
   signal.throwIfAborted();
-  const cached = replay?.text === text && replay.owner === owner ? replay.audio : undefined;
+  const same = (value?: { text?: string; owner?: string }) => value?.text === text && value.owner === owner;
+  if (replay?.loading && same(replay.loading)) {
+    await Promise.race([replay.loading.done, new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))]);
+    signal.throwIfAborted();
+  }
+  const cached = same(replay) ? replay?.audio : undefined;
+  const remember = (blob: Blob) => {
+    const audio = new Audio(URL.createObjectURL(blob));
+    if (replay?.closed) URL.revokeObjectURL(audio.src);
+    else if (replay) {
+      if (replay.audio) URL.revokeObjectURL(replay.audio.src);
+      Object.assign(replay, { text, owner, audio });
+    }
+    return audio;
+  };
+  let finishing: Promise<unknown> | undefined;
   async function load() {
+    const download = new AbortController();
+    let started = false;
+    // Stopping a reply that can be replayed lets it finish downloading: asking again would use another
+    // of the day's spoken replies.
+    const stop = () => { if (!started || !replay) download.abort(signal.reason); };
+    signal.addEventListener('abort', stop, { once: true });
     const res = await fetch('/api/speech', {
       method: 'POST',
       headers: ownerHeaders(owner),
       body: JSON.stringify({ text }),
-      signal,
+      signal: download.signal,
     });
     if (!res.ok) throw Error((await res.json()).error || 'Audio unavailable.');
-    const blob = await res.blob();
-    signal.throwIfAborted();
-    const audio = new Audio(URL.createObjectURL(blob));
-    if (replay) {
-      if (replay.audio) URL.revokeObjectURL(replay.audio.src);
-      Object.assign(replay, { text, owner, audio });
+    if (!res.body || !canPlayWhileLoading()) {
+      const blob = await res.blob();
+      signal.throwIfAborted();
+      return remember(blob);
     }
+    started = true;
+    const { audio, whole } = playWhileLoading(res.body, signal);
+    const done = whole.then((blob) => { if (replay) remember(blob); }).catch(() => undefined)
+      .finally(() => { if (replay?.loading?.done === done) replay.loading = undefined; });
+    if (replay) replay.loading = { text, owner, done };
+    finishing = done;
     return audio;
   }
   const audio = cached ?? (await load());
@@ -92,7 +161,7 @@ export async function speakAI(
     signal.removeEventListener('abort', stop);
     audio.onended = audio.onerror = null;
     audio.pause();
-    if (!replay) URL.revokeObjectURL(audio.src);
+    if (!replay || finishing) URL.revokeObjectURL(audio.src);
   }
 }
 

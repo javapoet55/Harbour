@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 
 struct WeeklySummaryView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     let onPlanNextWeek: (String) -> Void
     @State private var weekStart = Date()
@@ -22,6 +22,7 @@ struct WeeklySummaryView: View {
     }
 
     var body: some View {
+        let _ = model.minute
         ZStack {
             WeeklySummaryBackdrop()
             content
@@ -238,7 +239,7 @@ private enum WeeklyTaskFilter: String, CaseIterable {
 }
 
 private struct WeeklySummaryTasksView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var groupRequest = UUID()
     @State private var loadedGroups: WeeklySummary.TaskGroups?
     @State private var loading = false

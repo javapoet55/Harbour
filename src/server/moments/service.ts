@@ -236,7 +236,10 @@ async function expireUnconfirmed(now:Date, userId?:string) {
 function signatureOf(settings:string) { const value=readFestivalSettings(settings).cardSignature; return typeof value==='string' ? value : null; }
 const SEND_BUDGET_MS=20000, SEND_CONCURRENCY=5;
 type DueJob=Prisma.DeliveryPlanGetPayload<{include:{draft:{include:{moment:true}}}}>;
-async function deliver(job:DueJob,provider:WishEmailProvider,now:Date) {
+async function deliver(job:DueJob,provider:WishEmailProvider,now:Date,single:boolean) {
+ // A festival whose official date moved cancels its schedules. Emails go out before the daily refresh, so a
+ // wish for one is checked on its own first; the claim below then fails for a plan that was just cancelled.
+ if(!single&&job.draft.moment.source==='festivalCatalog') await refreshCatalog(job.draft.moment.userId,now);
  // claimedAt is the real pick-up time so a slow tick's later sends aren't swept as interrupted.
  // Plans saved before subjects came from the occasion are corrected as they send.
  const subject=wishSubject(job.draft.moment);
@@ -268,24 +271,38 @@ export async function sendDueEmails(provider:WishEmailProvider,now:Date,scope:Pr
   while(single||Date.now()<deadline) {
    const job=await prisma.deliveryPlan.findFirst({where:{AND:[scope,{id:{notIn:[...skipped]}}],status:'SCHEDULED',automaticDelivery:true,nextAttemptAt:{lte:now}},include:{draft:{include:{moment:true}}},orderBy:{nextAttemptAt:'asc'}});
    if(!job) return;
-   try { if(await deliver(job,provider,now)) processed++; }
+   try { if(await deliver(job,provider,now,single)) processed++; }
    catch(e) { skipped.add(job.id); log('error','automatic_email_job_failed',{planId:job.id,error:e instanceof Error?e.name:'unknown'}); }
   }
  }));
  return {processed};
 }
+async function refreshCatalog(userId:string,now:Date) {
+ try { await refreshFestivalCatalog(userId,now);return true; } catch { log('warn','festival_catalog_refresh_deferred');return false; }
+}
+// Opening Moments refreshes that person's dates at once, so the background pass only has to be daily: on the
+// first tick after a start, when the operator's catalog changes, and each day after. Anyone it could not
+// update is tried again on the next tick.
+const CATALOG_REFRESH_MS=24*60*60000;
+const catalogPass={at:0,catalog:'',retry:new Set<string>()};
+export async function refreshDueCatalogs(now=new Date(),state=catalogPass,refresh=refreshCatalog) {
+ const catalog=process.env.FESTIVAL_CATALOG_JSON??'';
+ const due=catalog!==state.catalog||Math.abs(+now-state.at)>=CATALOG_REFRESH_MS;
+ const users=due?(await prisma.importantMoment.findMany({where:{type:'festival',source:'festivalCatalog',enabled:true},select:{userId:true},distinct:['userId']})).map(u=>u.userId):[...state.retry];
+ if(due) Object.assign(state,{at:+now,catalog});
+ state.retry=new Set();
+ for(const userId of users) if(!await refresh(userId,now)) state.retry.add(userId);
+ return users.length;
+}
 async function runJobsImpl(provider:WishEmailProvider=gmail, onlyID?:string, now=new Date()) {
- if(!onlyID) {
- await expireUnconfirmed(now);
- const catalogUsers=await prisma.importantMoment.findMany({where:{type:'festival',source:'festivalCatalog',enabled:true},select:{userId:true},distinct:['userId']});
- for(const user of catalogUsers) {try {await refreshFestivalCatalog(user.userId,now);} catch {log('warn','festival_catalog_refresh_deferred');}}
- }
+ if(!onlyID) await expireUnconfirmed(now);
  // A crashed in-flight send is ambiguous. Never reclaim it and risk duplicate delivery.
  await prisma.deliveryPlan.updateMany({where:{...(onlyID?{id:onlyID}:{}),status:'SENDING',claimedAt:{lt:new Date(+now-5*60000)}},data:{status:'UNCERTAIN',lastError:'Delivery interrupted. Check Sent mail before sending again.'}});
  const {processed}=await sendDueEmails(provider,now,onlyID?{id:onlyID}:{});
  // Next year's copy is made right after each send; this only recovers a send whose follow-up step failed.
  const recurring=await prisma.deliveryPlan.findMany({where:{...(onlyID?{id:onlyID}:{sentAt:{gte:new Date(+now-86400000)}}),status:'SENT',repeatYearly:true},select:{id:true}});
  for(const plan of recurring) await createAnnual(plan.id).catch(e=>log('error','automatic_email_repeat_failed',{planId:plan.id,error:e instanceof Error?e.name:'unknown'}));
+ if(!onlyID) await refreshDueCatalogs(now);
  return {processed};
 }
 

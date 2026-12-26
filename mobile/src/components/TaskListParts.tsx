@@ -82,13 +82,14 @@ export function DatePill({
   onPress,
 }: {
   filter: TaskDateFilter;
-  count: number;
+  /** `null` while it is not known: the finished tasks it includes are still on their way. */
+  count: number | null;
   selected: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
   // The All pill shows no count in Swift: `if filter != .all`.
-  const showsCount = filter !== 'All';
+  const showsCount = filter !== 'All' && count !== null;
   const content = (
     <>
       <Text style={[styles.pillLabel, { color: selected ? '#FFFFFF' : theme.colors.secondary }]}>{filter}</Text>
@@ -104,7 +105,7 @@ export function DatePill({
     <Pressable
       accessibilityRole="button"
       // "items" since Moments are listed too (bb57e09, RootView.swift:1927).
-      accessibilityLabel={`${filter}, ${count} items`}
+      accessibilityLabel={count === null ? filter : `${filter}, ${count} items`}
       accessibilityState={{ selected }}
       onPress={onPress}
       testID={`date-pill-${filter}`}

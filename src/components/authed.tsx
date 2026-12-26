@@ -19,6 +19,7 @@ export function Authed({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     const { signal } = controller;
     let running = false;
+    let checkedAt = 0;
     let lastDevice: string | undefined;
     async function loadMe() {
       if (running || document.hidden) return;
@@ -35,6 +36,7 @@ export function Authed({ children }: { children: React.ReactNode }) {
         if (!zone) { warn('Device time zone unavailable. Check Settings.'); return; }
         const changed = await reconcileZone(user, zone, signal);
         if (signal.aborted) return;
+        checkedAt = Date.now();
         lastDevice = device;
         warn('');
         if (changed) {
@@ -45,12 +47,19 @@ export function Authed({ children }: { children: React.ReactNode }) {
         if (!signal.aborted) { lastDevice = undefined; warn('Could not check your time zone. Reconnect to retry.'); }
       } finally { running = false; }
     }
+    // Coming back fires focus and visibility together, and people flick between tabs.
+    const back = () => { if (Date.now() - checkedAt >= 15_000 || browserZone() !== lastDevice) void loadMe(); };
+    // Where a scheduler delivers reminders the server refuses this, so there is nothing to keep asking for.
+    let scheduled = false;
     const tick = () => {
+      if (scheduled) return;
       void fetch('/api/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'tick' }),
-      });
+      }).then(async (response) => {
+        if (response.status === 401) scheduled = (await response.json())?.error === 'Invalid cron authorization.';
+      }).catch(() => { /* Tried again in a minute. */ });
     };
     const onProfileUpdated = (event: Event) => {
       const latest = readCachedProfile();
@@ -77,18 +86,18 @@ export function Authed({ children }: { children: React.ReactNode }) {
       tick();
     }, 60_000);
     window.addEventListener('online', loadMe);
-    document.addEventListener('visibilitychange', loadMe);
+    document.addEventListener('visibilitychange', back);
     window.addEventListener('harbor:profile-updated', onProfileUpdated);
     window.addEventListener('storage', onStorage);
-    window.addEventListener('focus', loadMe);
+    window.addEventListener('focus', back);
     return () => {
       controller.abort();
-      document.removeEventListener('visibilitychange', loadMe);
+      document.removeEventListener('visibilitychange', back);
       window.removeEventListener('online', loadMe);
       window.clearInterval(id);
       window.removeEventListener('harbor:profile-updated', onProfileUpdated);
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener('focus', loadMe);
+      window.removeEventListener('focus', back);
     };
   }, []);
   if (!name) return <div className="nexdo-app-loading" role="status"><NexdoLogo priority /><p>Opening Nexdo…</p></div>;

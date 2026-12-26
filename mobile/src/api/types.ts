@@ -194,6 +194,7 @@ export type NexdoTask = {
   originalUserText?: string | null;
   // DIVERGENCE: the web `AgendaTask` requires `createdAt` and has `waitingOn`; Swift decodes neither.
   createdAt?: string;
+  updatedAt?: string;
   waitingOn?: string | null;
 };
 
@@ -201,7 +202,25 @@ export type TasksResponse = {
   tasks: NexdoTask[];
   // Swift keeps this optional (the required form is commented out in Models.swift); the server always sends it.
   timeZone?: string | null;
+  /** What the server said of the finished tasks. Absent from a server that sends every task at once. */
+  history?: TaskHistory;
+  /** Set on the device, never by the server: `tasks` holds only the open ones so far. */
+  historyPending?: true;
+  /** With `historyPending`: the finished tasks could not be read. */
+  historyFailed?: true;
 };
+
+/** The state of the finished tasks (`taskHistoryState`, src/server/task-list.ts). */
+export type TaskHistory = {
+  total: number;
+  /** When the most recently changed one changed, ISO 8601. */
+  latest: string | null;
+  /** A digest of the folder, category and tag names shown with them. */
+  labels: string;
+};
+
+/** GET /api/tasks?scope=history: most recently changed first. */
+export type TaskHistoryPage = { tasks: NexdoTask[]; nextCursor: string | null; history: TaskHistory };
 
 // MARK: Calendar and agenda
 
@@ -326,6 +345,10 @@ export type AssistantRequest = {
 /** POST /api/tasks and PATCH /api/tasks/[id] success body (src/app/api/tasks/route.ts:71). */
 export type TaskResponse = {
   task: NexdoTask;
+  /** `task` is exactly what the list would show for it, so the list need not be read again. */
+  full?: boolean;
+  /** With `full`: the next occurrence, which completing a repeating task created. */
+  next?: NexdoTask;
   /** Present only for a focus start (Phase 4); Swift decodes it as an optional receipt. */
   focus?: { minutes: number; workSessionId: string | null; focusToken: string } | null;
 };

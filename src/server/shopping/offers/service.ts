@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {prisma} from '@/server/db';
 import {Prisma} from '@/generated/prisma';
 import {log} from '@/lib/logger';
+import {savedList,type Light} from '../service';
 import {MomentError} from '@/server/moments/domain';
 import {matchOffer,sourceForList,storeForName,type OfferProvider,type OfferRecord,type OfferSourceDef} from './domain';
 import {collectCostco,COSTCO_SOURCE} from './costco';
@@ -25,9 +26,9 @@ export async function listOffers(userId:string,listId:string,now=new Date()){
  }));
  return {matches,lastCheckedAt:source?.lastCheckedAt??null,sourceURL:source?.url??sourceURL(src),status:!source?.lastSuccessAt?'Offers are awaiting their first verified daily check.':!fresh?'Offer checks are delayed. Deals are hidden until refreshed.':source.error?'Last check failed; showing previously verified, unexpired offers.':src.provider==='costco'?'Warehouse offers for the contiguous US. Availability may vary by store.':`Weekly Ad offers for ${src.store} near ZIP ${src.zip}. Prices and loyalty terms vary by store.`};
 }
-export async function chooseOffer(userId:string,listId:string,itemId:string,offerId:string|null,revision:number){
+export async function chooseOffer(userId:string,listId:string,itemId:string,offerId:string|null,revision:number,light:Light=false){
  return prisma.$transaction(async tx=>{
-  const list=await tx.shoppingList.findFirst({where:{id:listId,userId},include:{items:true}});
+  const list=await tx.shoppingList.findFirst({where:{id:listId,userId},omit:{storeLogoData:true},include:{items:{omit:{imageData:true}}}});
   if(!list||!list.items.some(i=>i.id===itemId))throw new MomentError('List item not found',404);
   if(list.completedAt)throw new MomentError('This trip is complete',409);
   let selection:Prisma.InputJsonValue|typeof Prisma.DbNull=Prisma.DbNull;
@@ -40,7 +41,7 @@ export async function chooseOffer(userId:string,listId:string,itemId:string,offe
   const claim=await tx.shoppingList.updateMany({where:{id:listId,userId,revision},data:{revision:{increment:1}}});
   if(!claim.count)throw new MomentError('Your list changed. Refresh before choosing an offer.',409);
   await tx.shoppingItem.update({where:{id:itemId},data:{chosenOffer:selection}});
-  return {list:await tx.shoppingList.findUnique({where:{id:listId},include:{items:{orderBy:{sortOrder:'asc'}}}})};
+  return {list:await savedList(tx,listId,light)};
  });
 }
 async function collectSource(src:OfferSourceDef,collect:Collector,now:Date){

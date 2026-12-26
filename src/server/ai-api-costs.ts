@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { prisma } from './db';
+import { retryWrite } from './background-write';
 import { inc } from '@/lib/metrics';
 import { summarizeAiUsage } from '@/lib/ai-usage-summary';
 
@@ -98,7 +100,8 @@ export async function recordApiReceipt(path: string, init: RequestInit | undefin
     if (operation === 'Speech generation' && usage.audioOutput === undefined) usage.audioOutput = usage.outputTokens;
     usage.characters = characters;
     const estimate = response?.ok && standardTier ? estimateApiCost(model, operation, usage) : null;
-    await prisma.aiApiReceipt.create({ data: { operation, feature, userId, listenRequestId, model, status: response?.status ?? 0, ...usage, ...estimate } });
+    const data = { id: randomUUID(), createdAt: new Date(), operation, feature, userId, listenRequestId, model, status: response?.status ?? 0, ...usage, ...estimate };
+    await retryWrite(() => prisma.aiApiReceipt.create({ data }));
     if (estimate) return estimate.costUsd + searches * .01;
   } catch { inc('ai_cost.write_failures'); }
 }

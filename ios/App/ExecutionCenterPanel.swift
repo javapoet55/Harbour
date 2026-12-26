@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ExecutionCenterPanel: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     let compact: Bool
     @State private var category = ""

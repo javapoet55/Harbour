@@ -17,7 +17,7 @@ import { ShoppingRecommendationsSheet } from '../../../src/features/shopping/Rec
 import { CategoryChip, GroceryRow, grocerySeparatorInset, ShoppingActionBar, SwipeToDelete } from '../../../src/features/shopping/components';
 import { completionSummary, ShoppingCompletionView, type ShoppingCompletionSummary } from '../../../src/features/shopping/CompletionView';
 import { ItemEditorSheet } from '../../../src/features/shopping/ItemEditorSheet';
-import { appended, CATEGORIES, itemCount, listInput, newItem, remaining, removed, suggestionsFor, toggled, upserted } from '../../../src/features/shopping/model';
+import { appended, CATEGORIES, itemCount, listInput, newItem, remaining, removed, suggestionsFor, toggled, withPhotos, upserted } from '../../../src/features/shopping/model';
 import { currentChoice, offerBadge, showsOffersShortcut } from '../../../src/features/shopping/offers';
 import { StoreBrandLogo } from '../../../src/features/shopping/StoreBrandLogo';
 import { useShoppingOffers, useStoreHours } from '../../../src/query/useShoppingOffers';
@@ -86,6 +86,20 @@ export default function ShoppingDetailScreen() {
     if (revision !== undefined) void refetchOffers();
   }, [revision, refetchOffers]);
 
+  // Lists come without photos; the open one loads its own, again after a change that brought in others.
+  const listId = list?.id;
+  const photosMissing = list?.items.some((row) => row.imageRef && !row.imageData) ?? false;
+  useEffect(() => {
+    if (!listId || !photosMissing) return;
+    let active = true;
+    void shoppingStore.getState().loadPhotos(listId).then((photos) => {
+      if (active && photos) setList((current) => (current?.id === listId ? withPhotos(current, photos) : current));
+    });
+    return () => {
+      active = false;
+    };
+  }, [listId, photosMissing, revision]);
+
   if (!list) return null;
   const readOnly = list.completedAt != null;
   const left = remaining(list);
@@ -111,6 +125,15 @@ export default function ShoppingDetailScreen() {
       setList(saved);
       setError(null);
     }
+  };
+
+  /** One tick: shown at once, then saved on its own. A failure leaves it for Retry Save, as `save` does. */
+  const toggle = async (row: GroceryItem) => {
+    setList(toggled(list, row.id));
+    const saved = await shoppingStore.getState().check(list, row.id, !row.checked);
+    if (saved === null) return;
+    setList((current) => (current?.id === list.id ? { ...current, revision: saved } : current));
+    setError(null);
   };
 
   /**
@@ -451,7 +474,7 @@ export default function ShoppingDetailScreen() {
               {visibleItems.map((row, index) => (
                 <SwipeToDelete disabled={readOnly} key={row.id} onDelete={() => deleteRow(row)} testID={`grocery-row-${row.id}`}>
                   <View style={styles.itemRow}>
-                    <GroceryRow readOnly={readOnly} row={row} onToggle={() => void save(toggled(list, row.id))} onEdit={() => setItem(row)} onAlternatives={() => setAlternativesFor(row)} />
+                    <GroceryRow readOnly={readOnly} row={row} onToggle={() => void toggle(row)} onEdit={() => setItem(row)} onAlternatives={() => setAlternativesFor(row)} />
                     <OfferBadge itemId={row.id} chosen={row.chosenOffer} name={row.name} matches={snapshot?.matches} onPress={() => openOffers(row.id)} />
                   </View>
                   {index < visibleItems.length - 1 ? (

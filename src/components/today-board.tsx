@@ -2,8 +2,9 @@
 import { shoppingTripLink } from '@/lib/shopping-trip-link';
 import {TaskAgentCard} from './task-agent-card';
 import { scheduleFetch } from '@/lib/schedule-fetch';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AgendaPayload } from '@/lib/types';
 import { MobileDay } from './mobile-day';
 import { MyDayDashboard } from './my-day-dashboard';
@@ -14,7 +15,22 @@ import { FolderSelect } from './folder-select';
 import { lifeReminderLabel, type Folder } from '@/lib/task-list';
 import { DailyPlan } from './daily-plan';
 
+// Tailwind's `md`, where the phone layout gives way to the dashboard.
+const WIDE = '(min-width: 768px)';
+function useWideScreen() {
+  return useSyncExternalStore(
+    (changed) => { const query = window.matchMedia?.(WIDE); query?.addEventListener('change', changed); return () => query?.removeEventListener('change', changed); },
+    () => window.matchMedia?.(WIDE).matches ?? true,
+    () => true,
+  );
+}
+
 export function TodayBoard() {
+  // Only the layout on screen is built, so its weather, clock and lists load once. A layout that has been
+  // shown stays, so turning a tablet does not lose what was being typed.
+  const wide = useWideScreen();
+  const [shown, setShown] = useState({ wide, narrow: !wide });
+  if (!shown[wide ? 'wide' : 'narrow']) setShown({ wide: true, narrow: true });
   const [data, setData] = useState<AgendaPayload | null>(null);
   const router = useRouter();
   const snapshot = useTodaySnapshot(data);
@@ -50,21 +66,16 @@ export function TodayBoard() {
       request = controller;
       scheduleFetch('/api/agenda?days=7', { signal: controller.signal, cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error('load'))))
-        .then((payload: AgendaPayload) => { if (!controller.signal.aborted) { setData(payload); setError(''); } })
+        .then((payload: AgendaPayload) => { if (!controller.signal.aborted) { setData((current) => (JSON.stringify(current) === JSON.stringify(payload) ? current : payload)); setError(''); } })
         .catch(() => { if (!controller.signal.aborted) setError('Could not load your day.'); });
     };
-    const resume = () => { if (document.visibilityState === 'visible') refresh(); };
-    refresh();
-    const interval = window.setInterval(resume, 60_000);
-    window.addEventListener('focus', resume);
+    // An unchanged agenda keeps its identity: what depends on it reloads only when something changed.
+    const stop = refreshWhileVisible(refresh, 60_000);
     window.addEventListener('harbor:tasks-updated', refresh);
-    document.addEventListener('visibilitychange', resume);
     return () => {
       request?.abort();
-      window.clearInterval(interval);
-      window.removeEventListener('focus', resume);
+      stop();
       window.removeEventListener('harbor:tasks-updated', refresh);
-      document.removeEventListener('visibilitychange', resume);
     };
   }, []);
 
@@ -128,11 +139,11 @@ export function TodayBoard() {
   return (
     <div className="space-y-4 sm:space-y-5">
       {error && <p role="alert" className="text-sm text-[var(--danger)]">{error} Showing your last loaded tasks.</p>}
-      <MobileDay data={data} tasks={displayedTodayTasks} completed={completedToday} weather={<Weather />} snapshot={<TodaySnapshot {...snapshot} onOpenTask={openSnapshotTask} />} criticalFirst={criticalFirst} toggleSort={() => setCriticalFirst((value) => !value)} openTask={setEditingTask} complete={complete} restore={restore} add={(value) => addTask(undefined, value)} />
-      <div className="hidden md:block">
+      {shown.narrow && <MobileDay data={data} tasks={displayedTodayTasks} completed={completedToday} weather={<Weather />} snapshot={<TodaySnapshot {...snapshot} onOpenTask={openSnapshotTask} />} criticalFirst={criticalFirst} toggleSort={() => setCriticalFirst((value) => !value)} openTask={setEditingTask} complete={complete} restore={restore} add={(value) => addTask(undefined, value)} />}
+      {shown.wide && <div className="hidden md:block">
         <MyDayDashboard data={data} snapshot={snapshot.data} completedToday={completedToday.length} onOpenTask={setEditingTask} onComplete={complete} onReload={load}
           onStartFocus={(taskId, taskTitle) => { if (focusTaskId !== taskId || focusSeconds === 0) void focus.start(taskId, taskTitle, data.tasks.find(t=>t.id===taskId)?.durationMin); }} />
-      </div>
+      </div>}
       <DailyPlan data={data} onChanged={load} />
       {editingTask ? <TaskDetailSheet task={editingTask} timeZone={data.timeZone} onClose={() => setEditingTask(null)} onSaved={async () => { setEditingTask(null); await load(); }} onComplete={async () => { await complete(editingTask.id); setEditingTask(null); }} /> : null}
     </div>

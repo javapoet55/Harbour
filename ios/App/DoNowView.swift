@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct DoNowView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var recommendation: DoNowRecommendation?
@@ -13,6 +13,7 @@ struct DoNowView: View {
     private var requestedMinutes: Int? { requestedUntil.map { max(0, Int(ceil($0.timeIntervalSinceNow / 60))) } }
 
     var body: some View {
+        let _ = model.minute
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {

@@ -18,6 +18,7 @@ import { Text } from './Text';
  */
 export function ProjectsList({
   tasks,
+  historyPending = false,
   onOpenProject,
   onOpenUnassigned,
   onNewProject,
@@ -26,6 +27,8 @@ export function ProjectsList({
 }: {
   /** The task list, for the "No Named Folder" card's open/done counts. */
   tasks: NexdoTask[];
+  /** Only the open tasks have arrived, so the done count is not known yet. */
+  historyPending?: boolean;
   onOpenProject: (id: string) => void;
   onOpenUnassigned: () => void;
   onNewProject: () => void;
@@ -155,7 +158,7 @@ export function ProjectsList({
           <View style={styles.grow}>
             <Text style={[styles.cardName, { color: theme.colors.ink }]}>No Named Folder</Text>
             <Text style={[styles.subheadline, { color: theme.colors.secondary }]}>
-              {`Open: ${unassigned.filter((task) => !isDone(task)).length}   Done: ${unassigned.filter(isDone).length}`}
+              {`Open: ${unassigned.filter((task) => !isDone(task)).length}   Done: ${historyPending ? '…' : unassigned.filter(isDone).length}`}
             </Text>
           </View>
           <TaskSymbol name="chevron.right" size={15} color={theme.colors.secondary} />

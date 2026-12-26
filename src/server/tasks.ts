@@ -102,11 +102,12 @@ export async function updateTask(userId: string, id: string, data: Prisma.TaskUp
   });
 }
 
-export async function completeTask(userId: string, id: string, allowScheduleConflict = false, expectedVersion?: Date) {
-  return (await completeTasks(userId, [id], allowScheduleConflict, expectedVersion))[0];
+export async function completeTask(userId: string, id: string, allowScheduleConflict = false, expectedVersion?: Date, onNext?: (id: string) => void) {
+  return (await completeTasks(userId, [id], allowScheduleConflict, expectedVersion, onNext))[0];
 }
 
-export async function completeTasks(userId: string, ids: string[], allowScheduleConflict = false, expectedVersion?: Date) {
+/** `onNext` is told the id of each new occurrence that completing a repeating task creates. */
+export async function completeTasks(userId: string, ids: string[], allowScheduleConflict = false, expectedVersion?: Date, onNext?: (id: string) => void) {
   const now = new Date();
   const snapshots = await prisma.task.findMany({ where: { userId, id: { in: ids }, deletedAt: null }, include: { recurrence: true } });
   if (snapshots.length !== ids.length) throw new Error('NOT_FOUND');
@@ -122,14 +123,14 @@ export async function completeTasks(userId: string, ids: string[], allowSchedule
       if (!task) throw new Error('NOT_FOUND');
       // Reject a stale preflight rather than applying an unchecked schedule.
       if (+task.updatedAt !== +snapshot.updatedAt || task.status !== snapshot.status || JSON.stringify(task.recurrence) !== JSON.stringify(snapshot.recurrence)) throw new Error('TASK_CHANGED');
-      results.push(await completeTaskInTransaction(tx, task, slots.find(slot => slot.id === id)!.start, now));
+      results.push(await completeTaskInTransaction(tx, task, slots.find(slot => slot.id === id)!.start, now, onNext));
     }
     return results;
   }, { timeout: 15000 });
 }
 
 type CompletionTask = Prisma.TaskGetPayload<{ include: { user: { include: { preference: true } }; workSessions: true; recurrence: true; dependencies: true; tags: true; subtasks: true } }>;
-async function completeTaskInTransaction(tx: Prisma.TransactionClient, task: CompletionTask, recurringStart: Date | null, now: Date) {
+async function completeTaskInTransaction(tx: Prisma.TransactionClient, task: CompletionTask, recurringStart: Date | null, now: Date, onNext?: (id: string) => void) {
     const { userId, id } = task;
     if (task.status === 'COMPLETED') { await cancelTaskReminders(tx, userId, id); return task; }
     if (task.status === 'CANCELLED') throw new Error('INVALID_TASK_STATE');
@@ -164,6 +165,7 @@ async function completeTaskInTransaction(tx: Prisma.TransactionClient, task: Com
         notifySms: task.notifySms, notifyCall: task.notifyCall, critical: task.critical, dependencies: { create: task.dependencies.map((dependency) => ({ dependsOnId: dependency.dependsOnId })) },
         recurrence: { create: { anchorDay: task.recurrence.anchorDay ?? tzToday(task.timeZone, task.startAt).getUTCDate(), frequency: task.recurrence.frequency, interval: task.recurrence.interval, byWeekday: task.recurrence.byWeekday, until: task.recurrence.until, count: task.recurrence.count ? task.recurrence.count - 1 : null } },
       } });
+      onNext?.(nextTask.id);
       await classifyNewTask(tx, nextTask);
       if (!nextReminderAt) await scheduleDefaultReminders(userId, nextTask.id, nextTask.dueAt ?? nextStart, task.critical, tx);
       if (nextReminderAt && (task.notifyPush || task.critical)) await tx.reminder.create({ data: {

@@ -9,6 +9,8 @@ import { log } from '@/lib/logger';
 
 // Calendar rows are written this many at a time, each batch in its own short transaction.
 export const SYNC_WRITE_BATCH = 100;
+// A delta naming more events than this reads the whole calendar instead of looking each one up.
+const SYNC_LOOKUP_LIMIT = 500;
 // Headroom for a slow database; a batch normally takes well under a second.
 const SYNC_TRANSACTION_TIMEOUT_MS = 30_000;
 
@@ -90,15 +92,23 @@ export async function syncConnection(userId: string, connectionId: string) {
   const syncVersion = await prisma.calendarConnection.findUniqueOrThrow({ where: { id: connection.id } });
   const from = new Date(Date.now() - 30 * 86400000);
   const to = new Date(Date.now() + 365 * 86400000);
-  // Capture the baseline before fetching: a row pushed during the listing isn't missing from it.
-  const previous = await prisma.calendarEvent.findMany({ where: { userId, connectionId: connection.id } });
-  const byKey = new Map(previous.map((event) => [event.syncKey, event]));
-  const originals = await prisma.calendarEvent.findMany({
-    where: { userId, pushedConnectionId: connection.id, pushedExternalId: { not: null } },
+  // Rows this calendar already has. `ids` limits them to the events a listing mentioned.
+  const stored = async (ids?: string[]) => ({
+    previous: await prisma.calendarEvent.findMany({
+      where: { userId, connectionId: connection.id, ...(ids ? { syncKey: { in: ids.map((id) => `${connection.id}:${id}`) } } : {}) },
+    }),
+    originals: await prisma.calendarEvent.findMany({
+      where: { userId, pushedConnectionId: connection.id, pushedExternalId: ids ? { in: ids } : { not: null } },
+    }),
   });
-  const pushed = new Map(originals.map((row) => [row.pushedExternalId, row]));
   let result;
   let fullSnapshot = !syncVersion.syncToken;
+  // Capture a full snapshot's baseline before fetching: a row pushed during the listing isn't missing from it.
+  let baseline = fullSnapshot ? await stored() : null;
+  // A delta reads its rows after the listing, so note the newest change made before it.
+  const latest = fullSnapshot ? null : (await prisma.calendarEvent.aggregate({
+    where: { userId, OR: [{ connectionId: connection.id }, { pushedConnectionId: connection.id }] }, _max: { updatedAt: true },
+  }))._max.updatedAt;
   // Only a lost sign-in or a missing calendar (404: deleted or unshared) marks the connection for
   // reconnecting; anything else (network, timeout, 5xx, 429, a rate-limit 403) leaves status and
   // lastSyncedAt as they were and is retried on the next sync.
@@ -112,6 +122,7 @@ export async function syncConnection(userId: string, connectionId: string) {
   } catch (error) {
     if ((error as { status?: number }).status !== 410) throw await failed(error);
     fullSnapshot = true;
+    baseline = await stored();
     try {
       result = await provider.list(from, to, null);
     } catch (retryError) {
@@ -128,6 +139,20 @@ export async function syncConnection(userId: string, connectionId: string) {
     await prisma.calendarConnection.update({ where: { id: connection.id }, data: { status: 'error' } });
     throw new Error('INVALID_CALENDAR_DATA');
   }
+  // Delta pages can mention the same id multiple times. Apply only its final state.
+  const incoming = new Map(result.events.map((event) => [event.externalId!, event]));
+  // Most scheduled syncs change nothing or a few events, so a delta reads only the rows it mentions.
+  const ids = fullSnapshot || incoming.size > SYNC_LOOKUP_LIMIT ? undefined : [...incoming.keys()];
+  const nothing = !fullSnapshot && !incoming.size;
+  if (!baseline) {
+    baseline = nothing ? { previous: [], originals: [] } : await stored(ids);
+    // Changed here while the provider was being listed: the listing may predate it, so list again next time.
+    if ([...baseline.previous, ...baseline.originals].some((row) => (!latest || row.updatedAt > latest) && incoming.has(row.pushedExternalId ?? row.externalId ?? '')))
+      throw new Error('CALENDAR_SYNC_STALE');
+  }
+  const { previous, originals } = baseline;
+  const byKey = new Map(previous.map((event) => [event.syncKey, event]));
+  const pushed = new Map(originals.map((row) => [row.pushedExternalId, row]));
   const lastSyncedAt = new Date();
   // Claim this snapshot before changing rows. A slower request cannot overwrite a newer sync. The claim
   // moves only updatedAt: the sync token and lastSyncedAt are saved after every row is written, so a
@@ -138,15 +163,19 @@ export async function syncConnection(userId: string, connectionId: string) {
     data: { updatedAt: version },
   });
   if (claimed.count !== 1) throw new Error('CALENDAR_SYNC_STALE');
+  const rowIds = [...previous, ...originals].map((row) => row.id);
   const removed = new Set(
-    (
+    nothing ? [] : (
       await prisma.calendarEvent.findMany({
-        where: { userId, removedSyncKey: { startsWith: connection.id + ':' } },
+        where: { userId, removedSyncKey: ids ? { in: ids.map((id) => `${connection.id}:${id}`) } : { startsWith: connection.id + ':' } },
         select: { removedSyncKey: true },
       })
     ).map((row) => row.removedSyncKey),
   );
-  const linked = await prisma.task.findMany({ where: { userId, externalEventId: { not: null } } });
+  const linked = nothing ? [] : await prisma.task.findMany({ where: {
+    userId, externalEventId: { not: null },
+    ...(ids ? { OR: [{ calendarEventId: { in: rowIds } }, { calendarEventId: null, externalEventId: { in: ids } }] } : {}),
+  } });
   const tasks = new Map(linked.filter((t) => t.calendarEventId).map((t) => [t.calendarEventId, t]));
   // Older tasks only stored the provider id. Resolve it only if unique across this user's calendars.
   for (const task of linked) {
@@ -154,8 +183,9 @@ export async function syncConnection(userId: string, connectionId: string) {
     const matches = await prisma.calendarEvent.findMany({ where: { userId, externalId: task.externalEventId }, take: 2 });
     if (matches.length === 1 && matches[0].connectionId === connection.id) tasks.set(matches[0].id, task);
   }
-  const fromEvents = new Map((await prisma.task.findMany({ where: {
-    userId, calendarEventId: null, startAt: null, idempotencyKey: { startsWith: 'calendar-task:' },
+  const fromEvents = new Map((nothing ? [] : await prisma.task.findMany({ where: {
+    userId, calendarEventId: null, startAt: null,
+    idempotencyKey: ids ? { in: rowIds.map((id) => 'calendar-task:' + id) } : { startsWith: 'calendar-task:' },
   } })).map(t => [t.idempotencyKey, t]));
   const writes: Array<(tx: Prisma.TransactionClient) => Promise<unknown>> = [];
   let created = 0;
@@ -176,8 +206,6 @@ export async function syncConnection(userId: string, connectionId: string) {
     });
     deleted++;
   };
-  // Delta pages can mention the same id multiple times. Apply only its final state.
-  const incoming = new Map(result.events.map((event) => [event.externalId!, event]));
   for (const [externalId, event] of incoming) {
     const syncKey = connection.id + ':' + externalId;
     const existing = byKey.get(syncKey);
@@ -215,6 +243,12 @@ export async function syncConnection(userId: string, connectionId: string) {
       continue;
     }
     if (row.deletedAt) continue;
+    updated++;
+    // A full snapshot lists every event again; one that matches what is stored needs no write.
+    if (
+      row.title === fields.title && row.notes === fields.notes && +row.startAt === +fields.startAt &&
+      +row.endAt === +fields.endAt && row.allDay === fields.allDay && row.location === fields.location
+    ) continue;
     const task = tasks.get(row.id);
     const derived = fromEvents.get('calendar-task:' + row.id);
     writes.push(async (tx) => {
@@ -234,7 +268,6 @@ export async function syncConnection(userId: string, connectionId: string) {
         if (derived) await reconcileTask(tx, derived, fields, row);
       }
     });
-    updated++;
   }
   if (fullSnapshot) {
     for (const row of [...previous, ...originals]) {
@@ -269,7 +302,8 @@ export async function syncConnection(userId: string, connectionId: string) {
     },
   });
   if (saved.count !== 1) throw new Error('CALENDAR_SYNC_STALE');
-  return { created, updated, deleted, lastSyncedAt };
+  // `changed` counts rows actually written; `updated` also counts events listed again unchanged.
+  return { created, updated, deleted, lastSyncedAt, changed: writes.length };
 }
 
 async function writableConnection(userId: string) {

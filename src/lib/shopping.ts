@@ -25,8 +25,10 @@ export type GroceryItem = {
   quantity: string;
   size: string;
   notes: string;
-  /** Base64 JPEG, or null. Sent back unchanged on every save so a photo set on the phone is kept. */
+  /** Base64 JPEG, or null. */
   imageData?: string | null;
+  /** Names a photo the server has but left out of the list. Sent back on every save so the photo is kept. */
+  imageRef?: string;
   checked: boolean;
   brand?: string | null;
   barcode?: string | null;
@@ -51,6 +53,8 @@ export type GroceryList = {
   storeAddress?: string | null;
   storeZip?: string | null;
   storeLogoData?: string | null;
+  /** Names a store logo the server has but left out of the list; sent back like `imageRef`. */
+  logoRef?: string;
   items: GroceryItem[];
 };
 
@@ -104,17 +108,18 @@ export type ShoppingInput = Record<string, unknown> & { title: string; date: str
 /**
  * The body of a create or save. Every item key is sent, and so are the store fields and each item's brand,
  * barcode and favourites when set: the server drops a chosen offer when an item's brand is left out, and
- * forgets the store's website when its fields are left out. `storeLogoData` is always sent ("" for none).
+ * forgets the store's website when its fields are left out. The logo is always sent, by reference when the
+ * server left it out ("" for none), and so is each item's photo.
  */
 export function listInput(
-  list: Pick<GroceryList, 'title' | 'date' | 'timeZone' | 'weekly' | 'items' | 'storePlaceId' | 'storeWebsite' | 'storeName' | 'storeAddress' | 'storeZip' | 'storeLogoData'>,
+  list: Pick<GroceryList, 'title' | 'date' | 'timeZone' | 'weekly' | 'items' | 'storePlaceId' | 'storeWebsite' | 'storeName' | 'storeAddress' | 'storeZip' | 'storeLogoData' | 'logoRef'>,
 ): ShoppingInput {
   return {
     title: list.title,
     date: list.date,
     timeZone: list.timeZone,
     weekly: list.weekly,
-    storeLogoData: list.storeLogoData ?? '',
+    ...(!list.storeLogoData && list.logoRef ? { logoRef: list.logoRef } : { storeLogoData: list.storeLogoData ?? '' }),
     ...present('storePlaceId', list.storePlaceId),
     ...present('storeWebsite', list.storeWebsite),
     ...present('storeName', list.storeName),
@@ -132,7 +137,7 @@ export function listInput(
       size: item.size,
       notes: item.notes,
       checked: item.checked,
-      imageData: item.imageData ?? null,
+      ...(!item.imageData && item.imageRef ? { imageRef: item.imageRef } : { imageData: item.imageData ?? null }),
     })),
   };
 }
@@ -270,6 +275,7 @@ export function swapReplacing(originalId: string, alternative: ShoppingAlternati
     barcode: alternative.facts?.barcode ?? null,
     brand: alternative.facts?.brand ?? null,
     imageData: null,
+    imageRef: undefined,
   };
   return { ...list, items };
 }
