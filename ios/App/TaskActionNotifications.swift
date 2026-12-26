@@ -1,6 +1,39 @@
 import Foundation
+import Combine
 import UserNotifications
 import UIKit
+
+enum BriefAlert: String, CaseIterable {
+    case morning, evening, weekly
+
+    var title: String {
+        switch self { case .morning: "Morning brief"; case .evening: "Evening brief"; case .weekly: "Weekly planning" }
+    }
+    var label: String {
+        switch self { case .morning: "Morning · 8 AM"; case .evening: "Evening · 6 PM"; case .weekly: "Sunday · 4 PM" }
+    }
+    var components: DateComponents {
+        var date = DateComponents()
+        date.hour = self == .morning ? 8 : self == .evening ? 18 : 16
+        date.minute = 0
+        if self == .weekly { date.weekday = 1 }
+        return date
+    }
+    func identifier(_ owner: String) -> String {
+        "nexdo.brief." + TaskActionCoordinator.ownerKey(owner) + "." + rawValue
+    }
+    static func clear(_ owner: String) {
+        let ids = allCases.map { $0.identifier(owner) }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+    }
+}
+
+@MainActor final class BriefAlertRoute: ObservableObject {
+    struct Destination: Equatable { let owner: String; let kind: BriefAlert }
+    static let shared = BriefAlertRoute()
+    @Published var destination: Destination?
+}
 
 actor LocalTaskActionScheduler: TaskActionNotificationScheduler {
     private let center = UNUserNotificationCenter.current()
@@ -84,6 +117,8 @@ final class TaskActionAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
+        let briefOwner = info["briefOwner"] as? String
+        let briefMode = info["briefMode"] as? String
         let pomodoroOwner = info["pomodoroOwner"] as? String
         let momentID = info["momentID"] as? String
         let momentOwner = info["momentOwner"] as? String
@@ -93,6 +128,9 @@ final class TaskActionAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
         guard choice != UNNotificationDismissActionIdentifier else { return }
         // Retain the cold-launch tap before iOS considers the response handled.
         await MainActor.run {
+            if let briefOwner, let briefMode, let kind = BriefAlert(rawValue: briefMode) {
+                BriefAlertRoute.shared.destination = .init(owner: briefOwner, kind: kind)
+            }
             if let pomodoroOwner { PomodoroNotificationRoute.shared.owner = pomodoroOwner }
             if let momentID, let momentOwner {
                 MomentNotificationRoute.shared.receive(momentID, owner: momentOwner)

@@ -378,4 +378,23 @@ describe('live brief', () => {
     expect(task.dueAt).toEqual(new Date('2034-05-01T20:30Z'));
     expect(task.reminders.some((r) => +r.fireAt === +task.dueAt!)).toBe(true);
   });
+
+  it('personalizes only opt-in native sessions and keeps private facts outside the reusable prompt', async () => {
+    const personal = { mode: 'weekly', style: 'coach', learnHours: false };
+    expect((await post({ personal })).status).toBe(400);
+    expect(
+      (await post({ supportsChanges: true, personal: { ...personal, style: 'custom text' } })).status,
+    ).toBe(400);
+    const result = await (await post({ supportsChanges: true, personal, length: 'quick' })).json();
+    expect(result.opening).toContain('25 seconds');
+    expect(result.opening).toContain('next seven days');
+    expect(result.opening.length).toBeLessThanOrEqual(2000);
+    expect(result.facts.heading).toBe('Weekly planning');
+    expect(Date.parse(result.asOf)).toBeGreaterThan(0);
+    const payload = JSON.parse(remote.mock.calls[0][1].body);
+    expect(payload.personality.system_prompt).toContain('encouraging coach');
+    expect(JSON.stringify(payload)).not.toMatch(
+      /private address|Late meeting|private notes|Date boundary check/,
+    );
+  });
 });

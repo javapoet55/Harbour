@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import LiveKit
+import UserNotifications
 
 private struct BriefConfiguration: Decodable, Sendable {
     let enabled: Bool
@@ -18,23 +19,105 @@ private struct BriefFacts: Codable, Sendable {
 
 private struct BriefSession: Decodable, Sendable {
     let token, opening: String
+    var asOf: String? = nil
     let facts: BriefFacts
+}
+
+private func briefKey(_ owner: String, _ field: String) -> String {
+    "livebrief." + TaskActionCoordinator.ownerKey(owner) + "." + field
+}
+
+private struct BriefReminders: View {
+    let owner: String
+    @Environment(AppModel.self) private var model
+    @State private var enabled = Set<String>()
+    @State private var updating = false
+    @State private var message = ""
+
+    var body: some View {
+        DisclosureGroup("Briefing reminders") {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Local alerts open setup. Calls only start with your permission.").font(.footnote)
+                ForEach(BriefAlert.allCases, id: \.self) { kind in
+                    Toggle(kind.label, isOn: Binding(get: { enabled.contains(kind.rawValue) }, set: { value in
+                        updating = true
+                        Task { await update(kind, value) }
+                    }))
+                }
+                if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.orange) }
+            }.padding(.top, 12).disabled(updating)
+        }.task {
+            let requests = await UNUserNotificationCenter.current().pendingNotificationRequests()
+            enabled = Set(BriefAlert.allCases.filter { kind in
+                requests.contains { $0.identifier == kind.identifier(owner) }
+            }.map(\.rawValue))
+        }
+    }
+
+    private func update(_ kind: BriefAlert, _ value: Bool) async {
+        defer { updating = false }
+        message = ""
+        let center = UNUserNotificationCenter.current()
+        let id = kind.identifier(owner)
+        guard value else {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            enabled.remove(kind.rawValue)
+            return
+        }
+        do {
+            guard try await center.requestAuthorization(options: [.alert, .sound]) else {
+                message = "Allow notifications in Settings to receive reminders."
+                return
+            }
+            guard model.profile?.id == owner else { return }
+            let content = UNMutableNotificationContent()
+            content.title = kind.title
+            content.body = "Open NexDo when you’re ready to talk."
+            content.userInfo = ["briefOwner": TaskActionCoordinator.ownerKey(owner), "briefMode": kind.rawValue]
+            content.sound = .default
+            let trigger = UNCalendarNotificationTrigger(dateMatching: kind.components, repeats: true)
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            guard model.profile?.id == owner else {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                return
+            }
+            enabled.insert(kind.rawValue)
+        } catch { message = "Couldn’t schedule the reminder. Try again." }
+    }
 }
 
 struct LiveBriefEntry: View {
     @Environment(AppModel.self) private var model
     @State private var config: BriefConfiguration?
     @State private var presenting = false
+    @ObservedObject private var alerts = BriefAlertRoute.shared
+    @State private var mode = "morning"
+
+    private func openAlert() {
+        guard let config, config.enabled, config.owner == model.profile?.id,
+              let pending = alerts.destination, pending.owner == TaskActionCoordinator.ownerKey(config.owner) else { return }
+        alerts.destination = nil
+        guard !presenting else { return }
+        mode = pending.kind.rawValue
+        presenting = true
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if let config, config.enabled, config.owner == model.profile?.id {
-                Button { presenting = true } label: {
+                Button {
+                    mode = Calendar.current.component(.hour, from: Date()) >= 17 ? "evening" : "morning"
+                    presenting = true
+                } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "waveform.circle.fill").font(.largeTitle)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Talk to \(config.name)").font(.headline)
-                            Text("Hear today’s brief and ask about your schedule").font(.subheadline)
+                            TimelineView(.periodic(from: .now, by: 60)) { tick in
+                                Text(Calendar.current.component(.hour, from: tick.date) >= 17
+                                     ? "Review today and prepare for tomorrow" : "Plan your day or the week ahead").font(.subheadline)
+                            }
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -43,12 +126,14 @@ struct LiveBriefEntry: View {
                     .background(LinearGradient(colors: [Color(red: 0.1, green: 0.17, blue: 0.34), .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
                 }
                 .buttonStyle(.plain)
-                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config).environment(model) }
+                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config, mode: mode).environment(model) }
             }
         }
         .task(id: model.profile?.id) {
             config = try? await model.momentAPI.request("/api/live-brief", timeout: 10)
+            openAlert()
         }
+        .onChange(of: alerts.destination) { _, _ in openAlert() }
     }
 }
 
@@ -60,7 +145,18 @@ private struct BriefConversation: View {
     @StateObject private var call = BriefCall()
     @State private var question = ""
     @FocusState private var typing: Bool
-    @State private var length = "standard"
+    @State private var mode: String
+    @AppStorage private var length: String
+    @AppStorage private var style: String
+    @AppStorage private var learnHours: Bool
+
+    init(config: BriefConfiguration, mode: String) {
+        self.config = config
+        _mode = State(initialValue: mode)
+        _length = AppStorage(wrappedValue: "standard", briefKey(config.owner, "length"))
+        _style = AppStorage(wrappedValue: "warm", briefKey(config.owner, "style"))
+        _learnHours = AppStorage(wrappedValue: false, briefKey(config.owner, "learnHours"))
+    }
     @State private var selected: Int?
 
     var body: some View {
@@ -126,15 +222,37 @@ private struct BriefConversation: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         Image(systemName: "waveform.circle.fill").font(.system(size: 60)).foregroundStyle(.mint)
-                        Text("Your day, in conversation").font(.largeTitle.bold())
+                        Text("Your personal briefing").font(.largeTitle.bold())
                         Text("Ask about tasks, conflicts or free time. \(config.name) can prepare task and appointment changes. Review each change and tap to confirm it.")
+                        Picker("Conversation", selection: $mode) {
+                            Text("Morning").tag("morning")
+                            Text("Evening").tag("evening")
+                            Text("Weekly").tag("weekly")
+                        }.pickerStyle(.segmented)
+                        Text(mode == "weekly" ? "Plan the next seven days together." :
+                            mode == "evening" ? "Wrap up today and look ahead to tomorrow." : "Review what changed and choose your first priority.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("Brief length").font(.headline)
                         Picker("Brief length", selection: $length) {
                             Text("Quick").tag("quick")
                             Text("Standard").tag("standard")
                             Text("Detailed").tag("detailed")
                         }.pickerStyle(.segmented)
-                        Text("Starting shares your first name, microphone audio, typed questions and relevant task and calendar details with Nuance Labs for this call. Your camera stays off. Calls last up to five minutes.").foregroundStyle(.secondary)
-                        Button("Allow and start brief") { call.start(model: model, config: config, length: length) }
+                        Picker("Speaking style", selection: $style) {
+                            Text("Warm").tag("warm")
+                            Text("Direct").tag("direct")
+                            Text("Coaching").tag("coach")
+                        }.pickerStyle(.segmented).accessibilityLabel("Speaking style")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle("Learn my preferred hours", isOn: $learnHours)
+                            Text("Use the last six weeks of completed focus sessions to suggest work times. Turning this off stops analysis. Your calendar settings stay unchanged.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Text("Preferences and the last brief time are remembered for this account on this iPhone.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        BriefReminders(owner: config.owner)
+                        Text("Starting shares your first name, microphone audio, typed questions and relevant task and calendar details, changes and suggestions with Nuance Labs for this call. Your camera stays off. Calls last up to five minutes.").foregroundStyle(.secondary)
+                        Button("Allow and start brief") { call.start(model: model, config: config, length: length, mode: mode, style: style, learnHours: learnHours) }
                             .buttonStyle(.borderedProminent).controlSize(.large)
                         Button("Return to Today") { dismiss() }
                     }.padding(.vertical, 24)
@@ -262,7 +380,7 @@ private struct ChangeReply: Decodable, Sendable {
         receivingSpeech = false
     }
 
-    func start(model: AppModel, config: BriefConfiguration, length: String) {
+    func start(model: AppModel, config: BriefConfiguration, length: String, mode: String, style: String, learnHours: Bool) {
         guard !active else { return }
         // Use a separate subscriber connection so Mira's video can negotiate
         // independently of the microphone-only publishing connection.
@@ -303,7 +421,10 @@ private struct ChangeReply: Decodable, Sendable {
                 try await model.synchronizeDeviceTimeZone(checkServer: true)
                 guard model.profile?.id == config.owner, self.room === room else { throw APIError.signedOut }
                 let zone = TimeZone.autoupdatingCurrent.identifier
-                let body: [String: Any] = ["owner": owner, "consent": true, "supportsChanges": true, "timeZone": zone, "length": length]
+                var preferences: [String: Any] = ["mode": mode, "style": style, "learnHours": learnHours]
+                preferences["since"] = UserDefaults.standard.string(forKey: briefKey(owner, "last"))
+                let body: [String: Any] = ["owner": owner, "consent": true, "supportsChanges": true,
+                    "timeZone": zone, "length": length, "personal": preferences]
                 let result: BriefSession = try await api.request("/api/live-brief", method: "POST", body: JSONSerialization.data(withJSONObject: body), timeout: 25)
                 try Task.checkCancellation()
                 session = result
@@ -466,7 +587,12 @@ private struct ChangeReply: Decodable, Sendable {
             guard let session, !ready else { return }
             ready = true; lastActivity = Date()
             Task {
-                do { try await publish(["type":"response.create","response":["instructions":session.opening]], to: room) }
+                do {
+                    try await publish(["type":"response.create","response":["instructions":session.opening]], to: room)
+                    if self.room === room, let asOf = session.asOf {
+                        UserDefaults.standard.set(asOf, forKey: briefKey(owner, "last"))
+                    }
+                }
                 catch { if self.room === room { stop("Couldn’t start your briefing.") } }
             }
         case "session.input_transcript.delta":

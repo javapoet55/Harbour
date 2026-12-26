@@ -258,6 +258,7 @@ private struct NexdoTabShell: View {
     @State private var showingPomodoro = false
     @State private var showingWellness = false
     @State private var wellnessChoice: NexdoTab?
+    @ObservedObject private var briefRoute = BriefAlertRoute.shared
     @ObservedObject private var pomodoroRoute = PomodoroNotificationRoute.shared
     private var activeTab: NexdoTab { showingAsk ? .askAI : selection }
     /// Ask AI opens over Today and has no page of its own.
@@ -345,6 +346,11 @@ private struct NexdoTabShell: View {
             if briefingDestination != tab { endBriefing() }
         }
         .onAppear { openPomodoroNotification() }
+        .onChange(of: briefRoute.destination, initial: true) { _, pending in
+            guard let pending, let id = model.profile?.id else { return }
+            guard pending.owner == TaskActionCoordinator.ownerKey(id) else { briefRoute.destination = nil; return }
+            openStart(of: .today)
+        }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {
             guard let choice = wellnessChoice else { openPomodoroNotification(); return }
