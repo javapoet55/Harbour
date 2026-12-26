@@ -33,6 +33,7 @@ type Result = {status:'ready'|'disabled'|'unavailable'; videos:Pick[]; selection
 const cache = new Map<string,{until:number; pending:Promise<Result>}>();
 
 class SearchLimit extends Error {}
+export { request as youtubeRequest };
 async function request(endpoint:string, params:Record<string,string>, key:string) {
   const url = new URL('https://www.googleapis.com/youtube/v3/' + endpoint);
   url.search = new URLSearchParams(params).toString();

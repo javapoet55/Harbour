@@ -38,7 +38,7 @@ export function Discovery({library=false,reader,owner}:{library?:boolean;reader:
       <Chip label={library?'Saved picks':'Articles & audio'} active={!videos} press={()=>setVideos(false)}/>
       <Chip label={library?'Saved videos':'Videos'} active={videos} press={()=>setVideos(true)}/>
     </View>}
-    {!s.editing&&videos&&s.data&&<ListenVideoPicks key={owner+':'+String(library)} owner={owner} interests={s.data.interests} savedOnly={library}/>}
+    {!s.editing&&videos&&s.data&&<ListenVideoPicks key={owner+':'+String(library)} owner={owner} interests={s.data.interests} savedOnly={library} onWatch={() => { if (reader.transport?.playing) reader.transport.toggle(); }}/>}
     {!s.editing&&!videos&&<>
     {!library&&s.data&&<>
       <View style={styles.row}>{discoveryFilters.map(filter=><Chip key={filter} label={filter} active={s.filter===filter} press={()=>s.setFilter(filter)}/>)}</View>
