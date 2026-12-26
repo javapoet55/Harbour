@@ -308,3 +308,17 @@ button.web-mic,
     color: #e1dffb;
   }
 }
+
+.nl nav.nd-tabs[aria-label='Discover'] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 560px) {
+  .nl nav.nd-tabs[aria-label='Discover'] {
+    display: flex;
+    overflow-x: auto;
+  }
+  .nl nav.nd-tabs[aria-label='Discover'] button {
+    flex: 1 0 auto;
+    padding: 0 10px;
+  }
+}

@@ -72,13 +72,24 @@ function Composer({
     const { signal } = control;
     const voice = mode === 'voice';
     fail('');
-    async function reply(message: string) {
+    let current = draft;
+    let prior = pending;
+    let again = false;
+    function display(value?: Draft) {
+      current = value;
+      review(value);
+    }
+    async function reply(message: string, followUp = true) {
       tell(message);
       if (voice) {
         setPhase('Speaking');
-        await speakAI(message, owner, signal).catch(() => {
-          if (!signal.aborted) fail('Audio unavailable. Continue on screen.');
-        });
+        await speakAI(message, owner, signal)
+          .then(() => {
+            again = followUp && !signal.aborted;
+          })
+          .catch(() => {
+            if (!signal.aborted) fail('Audio unavailable. Continue on screen.');
+          });
       }
     }
     async function turn() {
@@ -95,37 +106,41 @@ function Composer({
         reset();
         return;
       }
-      if (draft && (mode === 'save' || approval(transcript, draft))) {
+      if (current && (mode === 'save' || approval(transcript, current))) {
         setWords('');
         setPhase('Saving');
-        const result = await saveDraft(owner, draft, signal);
+        const result = await saveDraft(owner, current, signal);
         signal.throwIfAborted();
         setWords('');
         if (result.blocked) {
-          review(result.blocked);
+          display(result.blocked);
           return reply(
             result.blocked.conflict +
+              ' ' +
+              (result.blocked.options ?? [])
+                .map((slot, i) => 'Option ' + (i + 1) + ', ' + format(slot.startAt) + '.')
+                .join(' ') +
               (result.blocked.duplicate ? '' : ' Say save anyway, choose another time or cancel.'),
           );
         }
         reset();
         onSaved();
-        return reply(result.message);
+        return reply(result.message, false);
       }
-      if (draft && 'startAt' in draft.item) {
-        const item = replacementTime(draft.item, draft.options ?? [], transcript, zone);
+      if (current && 'startAt' in current.item) {
+        const item = replacementTime(current.item, current.options ?? [], transcript, zone);
         if (item) {
-          review({ item, sessionId: draft.sessionId, callId: crypto.randomUUID() });
+          display({ item, sessionId: current.sessionId, callId: crypto.randomUUID() });
           setWords('');
           return reply('Review the new time, ' + format(item.startAt) + '.');
         }
       }
       if (
-        draft &&
+        current &&
         /^(yes|no|confirm|save|save anyway|save it|do not save|don't save)[.!?]*$/i.test(transcript)
       )
         throw Error('Choose an available action below or give a different time.');
-      const combined = [pending, transcript].filter(Boolean).join(' ');
+      const combined = [prior, transcript].filter(Boolean).join(' ');
       if (combined.length > 1000) throw Error('Start over with a shorter description.');
       setPhase('Preparing draft');
       const raw = await voicePost(
@@ -134,25 +149,26 @@ function Composer({
         {
           consent: true,
           transcript,
-          pending: pending || undefined,
-          ...(calendar ? { scope: 'calendar' } : { realtime: true }),
+          pending: prior || undefined,
+          ...(calendar ? { scope: 'calendar' } : { realtime: true, last: current?.item }),
         },
         signal,
       );
       signal.throwIfAborted();
-      const plan = planDraft(raw, calendar);
+      const plan = planDraft(raw, calendar, Date.now(), current?.item);
       if (plan.action === 'finish') {
         reset();
         return;
       }
       setWords('');
+      prior = combined;
       remember(combined);
       if (plan.action === 'clarify') {
-        review(undefined);
+        display(undefined);
         return reply(plan.question);
       }
       const item = plan.event;
-      review({ item, callId: crypto.randomUUID(), sessionId: crypto.randomUUID() });
+      display({ item, callId: crypto.randomUUID(), sessionId: crypto.randomUUID() });
       const at = 'startAt' in item ? item.startAt : item.scheduledAt;
       return reply(
         'Review ' +
@@ -163,7 +179,13 @@ function Composer({
     }
     try {
       setPhase(voice ? 'Starting microphone' : 'Preparing');
-      if (voice) await metered(owner, control, turn);
+      if (voice)
+        await metered(owner, control, async () => {
+          do {
+            again = false;
+            await turn();
+          } while (again && !signal.aborted);
+        });
       else await turn();
     } catch (e) {
       if (active.current === control)
@@ -200,7 +222,7 @@ function Composer({
       </header>
       <p>
         Speech is transcribed on this device. Record or Preview sends text to OpenAI for planning. Spoken
-        replies use voice minutes.
+        replies use voice minutes. Recording resumes after questions until you save, cancel or press Stop.
       </p>
       {pending && !item && <blockquote>{pending}</blockquote>}
       {item && (

@@ -116,11 +116,14 @@ export type Draft = {
   duplicate?: boolean;
   options?: Event[];
 };
-export function planDraft(data: unknown, calendar: boolean, now = Date.now()) {
+export function planDraft(data: unknown, calendar: boolean, now = Date.now(), previous?: Draft['item']) {
   if (calendar) return calendarPlan(data, now);
   const plan = taskPlan.parse(data);
   if (plan.action === 'clarify' || plan.action === 'finish') return plan;
-  const { title, scheduledAt, durationMin } = plan;
+  const { title, durationMin } = plan;
+  const scheduledAt =
+    plan.scheduledAt ??
+    (plan.action === 'correct' && previous && 'scheduledAt' in previous ? previous.scheduledAt : null);
   if (scheduledAt && Date.parse(scheduledAt) <= now) throw Error('Choose a future time.');
   return { action: 'review' as const, event: { title, scheduledAt, durationMin } };
 }

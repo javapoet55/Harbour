@@ -61,3 +61,15 @@ it('does not start voice when the shared allowance is exhausted', async () => {
   await expect(metered('owner', new AbortController(), start)).rejects.toThrow();
   expect(start).not.toHaveBeenCalled();
 });
+
+it('preserves the prior time for a task correction with no time change', () => {
+  const task = { title: 'Milk', scheduledAt: item.startAt, durationMin: 20 };
+  expect(
+    planDraft(
+      { action: 'correct', title: 'Almond milk', scheduledAt: null, durationMin: 20 },
+      false,
+      0,
+      task,
+    ),
+  ).toEqual({ action: 'review', event: { ...task, title: 'Almond milk' } });
+});
