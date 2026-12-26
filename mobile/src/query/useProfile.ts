@@ -62,34 +62,32 @@ export function useUpdateProfile() {
   });
 }
 
-/**
- * `synchronizeDeviceTimeZone()` (NexdoApp.swift:225-233) —
- * "Follow the device's location-based system zone, including daylight saving time."
- *
- * The rule, exactly:
- * 1. no signed-in profile → do nothing;
- * 2. the profile's zone already equals the device zone → **no request at all**;
- * 3. otherwise PATCH /api/settings with `{ timeZone }` alone, reload the profile, and verify the
- *    reloaded zone really is the device zone — a server that ignored the field is an error, not a
- *    success.
- *
- * Swift calls it from three places: `finishAuthentication()` (`:300`, after every sign-in),
- * `refresh()` (`:437`, when the app returns to the foreground), and `voiceTaskSession()` (`:472`,
- * Phase 9).
- */
-export async function synchronizeDeviceTimeZone(queryClient: QueryClient): Promise<void> {
-  const profile = queryClient.getQueryData<Profile | null>(queryKeys.me());
-  const owner = profile?.id;
-  if (!owner) return;
-
+/** Read the server again on resume. Other devices can change the account while this app sleeps. */
+export async function synchronizeDeviceTimeZone(queryClient: QueryClient, checkServer = false): Promise<void> {
+  const cached = queryClient.getQueryData<Profile | null>(queryKeys.me());
+  if (!cached?.id) return;
+  const owner = cached.id;
+  const current = () => queryClient.getQueryData<Profile | null>(queryKeys.me())?.id === owner;
   const zone = deviceTimeZone();
-  if (profile.timeZone === zone) return;
-
-  await endpoints.updateSettings({ timeZone: zone });
-  const reloaded = await reloadProfile(queryClient);
-  if (reloaded.id !== owner || reloaded.timeZone !== zone) {
-    throw new Error('The server returned an unexpected response. Please try again later.');
+  if (!zone) throw new Error(TIME_ZONE_SYNC_ERROR);
+  let profile = checkServer ? (await endpoints.me()).user : cached;
+  if (!current() || profile.id !== owner) return;
+  const needsWrite = profile.timeZone !== zone;
+  if (needsWrite) {
+    await endpoints.updateSettings({ timeZone: zone, expectedOwner: owner, previousZone: profile.timeZone });
+    if (!current()) return;
+    profile = (await endpoints.me()).user;
+    if (!current()) return;
+    if (profile.id !== owner || profile.timeZone !== zone) {
+      throw new Error('The server returned an unexpected response. Please try again later.');
+    }
   }
+  if (!needsWrite && cached.timeZone === zone) return;
+  queryClient.setQueryData(queryKeys.me(), profile);
+  useSession.getState().setProfile(profile);
+  bumpRevision();
+  void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all() });
+  refreshSupplementaryData(queryClient);
 }
 
 /** The failure `refresh()` surfaces when the sync throws (NexdoApp.swift:438). */

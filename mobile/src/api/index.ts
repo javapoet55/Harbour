@@ -265,7 +265,7 @@ export const endpoints = {
    * There is no /api/profile and no per-field endpoint: every setting on the screen goes to
    * PATCH /api/settings, whose schema (src/app/api/settings/route.ts:34-42) makes every key optional.
    */
-  updateSettings: (input: Partial<ProfileSettingsInput>, client: ApiClient = getApi()) =>
+  updateSettings: (input: Partial<ProfileSettingsInput> & { expectedOwner?: string; previousZone?: string }, client: ApiClient = getApi()) =>
     client.patch<SettingsResponse>('/api/settings', input, { timeoutMs: 15_000 }),
 
   /**
