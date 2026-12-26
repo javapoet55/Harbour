@@ -30,6 +30,15 @@ describe('profile settings persistence', () => {
     expect((await patch({ preference: { workStart: '18:00', workEnd: '09:00' } })).status).toBe(400);
     expect((await prisma.user.findUnique({ where: { id: owner } }))?.name).toBe('Updated Name');
   });
+  it('repairs the observed zone only for the same account and rejects stale writes', async () => {
+    const previousZone = 'Asia/Shanghai';
+    const timeZone = 'America/Los_Angeles';
+    await prisma.user.update({where:{id:owner},data:{timeZone:previousZone}});
+    expect((await patch({expectedOwner:other, previousZone, timeZone})).status).toBe(409);
+    expect((await patch({expectedOwner:owner, previousZone, timeZone})).status).toBe(200);
+    expect((await patch({expectedOwner:owner, previousZone, timeZone:'Europe/London'})).status).toBe(409);
+    expect((await (await GET()).json()).user.timeZone).toBe(timeZone);
+  });
   it('normalizes friendly phone input before persistence', async () => {
     expect((await patch({ preference: { phoneNumber: '(510) 555-1212' } })).status).toBe(200);
     const { user } = await (await GET()).json();

@@ -124,9 +124,13 @@ struct RootView: View {
         .alert("Unable to complete request", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
+            guard phase == .active, model.profile != nil else { return }
+            Task { await model.refresh(); model.refreshNextAction(); await moments.refresh() }
+        }
         .onChange(of: phase) { _, value in
             BugReportCoordinator.shared.configure(model: model, active: value == .active)
-            if value == .active && model.profile != nil { model.refreshNextAction(); Task { await model.refresh(); await moments.refresh() } }
+            if value == .active && model.profile != nil { Task { await model.refresh(); model.refreshNextAction(); await moments.refresh() } }
             else if value != .active { model.invalidateNextAction() }
         }
     }

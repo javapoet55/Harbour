@@ -105,9 +105,20 @@ describe('the device time-zone rule', () => {
 
     await synchronizeDeviceTimeZone(queryClient);
 
-    expect(mockUpdateSettings).toHaveBeenCalledWith({ timeZone: 'Asia/Kolkata' });
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ timeZone: 'Asia/Kolkata', expectedOwner: 'u1', previousZone: 'America/Los_Angeles' });
     expect(queryClient.getQueryData<Profile>(queryKeys.me())?.timeZone).toBe('Asia/Kolkata');
     expect(useSession.getState().profile?.timeZone).toBe('Asia/Kolkata');
+  });
+
+  it('repairs a remote change even if the cached time zone looks right', async () => {
+    const local = profile({timeZone: 'America/Los_Angeles'});
+    const client = makeClient(local);
+    mockDeviceZone.mockReturnValueOnce(local.timeZone);
+    mockMe.mockResolvedValueOnce({user:profile({timeZone:'Asia/Shanghai'})}).mockResolvedValueOnce({user:local});
+    await synchronizeDeviceTimeZone(client, true);
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      timeZone: local.timeZone, expectedOwner: local.id, previousZone: 'Asia/Shanghai',
+    });
   });
 
   it('does nothing at all when nobody is signed in', async () => {

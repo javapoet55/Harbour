@@ -290,11 +290,14 @@ final class AppModel: ObservableObject {
         rememberProfileName()
     }
     // Follow the device's location-based system zone, including daylight saving time.
-    func synchronizeDeviceTimeZone() async throws {
+    func synchronizeDeviceTimeZone(checkServer: Bool = false) async throws {
         guard let owner = profile?.id else { return }
         let deviceZone = TimeZone.autoupdatingCurrent.identifier
-        guard profile?.timeZone != deviceZone else { return }
-        let _: Ignore = try await api.request("/api/settings", method: "PATCH", body: JSONEncoder().encode(["timeZone": deviceZone]), timeout: 15)
+        // A different signed-in device may have changed the account while suspended.
+        if checkServer { try await reloadProfile() }
+        guard profile?.id == owner, let previous = profile?.timeZone else { throw APIError.signedOut }
+        guard previous != deviceZone else { return }
+        let _: Ignore = try await api.request("/api/settings", method: "PATCH", body: JSONEncoder().encode(["timeZone": deviceZone, "expectedOwner": owner, "previousZone": previous]), timeout: 15)
         guard profile?.id == owner else { throw APIError.signedOut }
         try await reloadProfile()
         guard profile?.id == owner, profile?.timeZone == deviceZone else { throw APIError.invalidResponse }
@@ -536,7 +539,7 @@ final class AppModel: ObservableObject {
 
     func refreshToday() async {
         guard !busy, let owner = profile?.id else { return }
-        do { try await synchronizeDeviceTimeZone() }
+        do { try await synchronizeDeviceTimeZone(checkServer: true) }
         catch { self.error = "Couldn’t synchronize your device time zone. Please reconnect and try again."; return }
         guard profile?.id == owner else { return }
         cancelScheduleReads()
@@ -641,7 +644,7 @@ final class AppModel: ObservableObject {
     }
     func refresh() async {
         guard !busy else { return }
-        do { try await synchronizeDeviceTimeZone() }
+        do { try await synchronizeDeviceTimeZone(checkServer: true) }
         catch { self.error = "Couldn’t synchronize your device time zone. Please reconnect and try again."; return }
         refreshSupplementaryData()
         await refreshTasks()

@@ -1,3 +1,4 @@
+import { deviceTimeZone } from '../src/lib/profileSettings';
 import { useNativePush } from '../src/lib/nativePush';
 import { focusManager, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
@@ -71,20 +72,20 @@ const ATTENTION_SHEET_OPTIONS = { ...SHEET_OPTIONS, sheetAllowedDetents: [0.63, 
 export default function RootLayout() {
   const [queryClient] = useState(createQueryClient);
 
-  // Refetch stale queries when the app returns to the foreground, and re-assert the device time zone.
-  //
-  // `RootView` does both on `scenePhase == .active` (ios/App/RootView.swift:66-69): `model.refresh()`
-  // (NexdoApp.swift:435-441) synchronizes the zone FIRST and abandons the refresh if that fails,
-  // reporting it through the app-wide alert (`RootView.swift:63-65`).
+  // Reconcile against a fresh profile before foreground refetches.
   useEffect(() => {
+    let generation = 0;
     const subscription = AppState.addEventListener('change', (state) => {
-      focusManager.setFocused(state === 'active');
-      if (state !== 'active' || useSession.getState().status !== 'signedIn') return;
-      synchronizeDeviceTimeZone(queryClient).catch(() => {
-        Alert.alert('Unable to complete request', TIME_ZONE_SYNC_ERROR);
-      });
+      const request = ++generation;
+      if (state !== 'active' || useSession.getState().status !== 'signedIn') {
+        focusManager.setFocused(state === 'active');
+        return;
+      }
+      void synchronizeDeviceTimeZone(queryClient, true).catch(() => {
+        if (generation === request) Alert.alert('Unable to complete request', TIME_ZONE_SYNC_ERROR);
+      }).finally(() => { if (generation === request) focusManager.setFocused(true); });
     });
-    return () => subscription.remove();
+    return () => { generation++; subscription.remove(); };
   }, [queryClient]);
 
   // Device-backed state the first render needs: the sign-in greeting, and the Appearance and App
@@ -139,6 +140,25 @@ export function RootNavigator() {
     if (profile) setProfile(profile);
     else if (profile === null) clear();
   }, [profile, setProfile, clear]);
+
+  const accountZone = profile?.timeZone;
+  const accountId = profile?.id;
+  // Session restoration does not go through the interactive sign-in mutation.
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    let syncing = false;
+    const check = () => {
+      if (syncing || AppState.currentState === 'background' || accountZone === deviceTimeZone()) return;
+      syncing = true;
+      void synchronizeDeviceTimeZone(queryClient).catch(() => {
+        if (active) Alert.alert('Unable to complete request', TIME_ZONE_SYNC_ERROR);
+      }).finally(() => { syncing = false; });
+    };
+    check();
+    const timer = setInterval(check, 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [accountId, accountZone, queryClient]);
 
   // Release the native splash once the launch is decided (signed in, signed out, or the error screen),
   // one frame late so the screen it reveals has already drawn. `hide()` is a no-op once hidden.

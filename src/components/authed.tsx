@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { AppShell } from './app-shell';
 import { NexdoLogo } from './nexdo-logo';
-import { readCachedProfile } from '@/lib/profile-cache';
+import { browserZone, fixedZone, reconcileZone } from '@/lib/browser-zone';
+import { readCachedProfile, writeCachedProfile } from '@/lib/profile-cache';
 
 export function Authed({ children }: { children: React.ReactNode }) {
   const [name, setName] = useState<string | null>(() => {
@@ -12,17 +13,38 @@ export function Authed({ children }: { children: React.ReactNode }) {
   });
   const [userId, setUserId] = useState('');
 
-  async function loadMe() {
-    const response = await fetch('/api/me', { cache: 'no-store' });
-    if (!response.ok) return;
-    const data = await response.json();
-    setName(data.user?.name ?? 'You');
-    setUserId(data.user?.id ?? '');
-  }
+  const [zoneWarning, warn] = useState('');
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadMe();
+    const controller = new AbortController();
+    const { signal } = controller;
+    let running = false;
+    let lastDevice: string | undefined;
+    async function loadMe() {
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        const response = await fetch('/api/me', { cache: 'no-store', signal });
+        if (!response.ok) return;
+        const { user } = await response.json();
+        if (signal.aborted || !user?.id || document.hidden) return;
+        setName(user.name ?? 'You');
+        setUserId(user.id);
+        const device = browserZone();
+        const zone = fixedZone(user.id) ?? device;
+        if (!zone) { warn('Device time zone unavailable. Check Settings.'); return; }
+        const changed = await reconcileZone(user, zone, signal);
+        if (signal.aborted) return;
+        lastDevice = device;
+        warn('');
+        if (changed) {
+          writeCachedProfile({ name: user.name, timeZone: zone });
+          window.dispatchEvent(new CustomEvent('harbor:zone-changed', { detail: zone }));
+        }
+      } catch {
+        if (!signal.aborted) { lastDevice = undefined; warn('Could not check your time zone. Reconnect to retry.'); }
+      } finally { running = false; }
+    }
     const tick = () => {
       void fetch('/api/notifications', {
         method: 'POST',
@@ -49,12 +71,20 @@ export function Authed({ children }: { children: React.ReactNode }) {
       if (next.name) setName(next.name);
     };
 
-    tick();
-    const id = window.setInterval(tick, 60_000);
+    void loadMe().then(() => { if (!signal.aborted) tick(); });
+    const id = window.setInterval(() => {
+      if (!document.hidden && (!lastDevice || browserZone() !== lastDevice)) void loadMe();
+      tick();
+    }, 60_000);
+    window.addEventListener('online', loadMe);
+    document.addEventListener('visibilitychange', loadMe);
     window.addEventListener('harbor:profile-updated', onProfileUpdated);
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', loadMe);
     return () => {
+      controller.abort();
+      document.removeEventListener('visibilitychange', loadMe);
+      window.removeEventListener('online', loadMe);
       window.clearInterval(id);
       window.removeEventListener('harbor:profile-updated', onProfileUpdated);
       window.removeEventListener('storage', onStorage);
@@ -62,5 +92,5 @@ export function Authed({ children }: { children: React.ReactNode }) {
     };
   }, []);
   if (!name) return <div className="nexdo-app-loading" role="status"><NexdoLogo priority /><p>Opening Nexdo…</p></div>;
-  return <AppShell userName={name} userId={userId}>{children}</AppShell>;
+  return <AppShell userName={name} userId={userId}>{zoneWarning && <p role="status">{zoneWarning}</p>}{children}</AppShell>;
 }

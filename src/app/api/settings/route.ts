@@ -36,6 +36,8 @@ const preferenceSchema = z.object({
   defaultCalendarId: z.string().min(1).nullable(), phoneNumber, personalizationEnabled: z.boolean(),
 }).partial();
 const settingsSchema = z.object({
+  expectedOwner: z.string().min(1).optional(),
+  previousZone: z.string().min(1).optional(),
   photo: z.string().max(350000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/).refine((value) => { const bytes = Buffer.from(value.split(",")[1], "base64"); return bytes.length <= 256000 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 && bytes[bytes.length - 2] === 255 && bytes[bytes.length - 1] === 217; }).nullable().optional(),
   name: z.string().trim().min(1).max(80).refine((name) => !/[\u0000-\u001F\u007F]/.test(name)).optional(),
   timeZone: z.string().trim().refine((zone) => { try { new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(); return Boolean(zone); } catch { return false; } }).optional(),
@@ -49,6 +51,19 @@ async function healthHandlerPATCH(req: Request) {
     const parsed = settingsSchema.safeParse(await req.json());
     if (!parsed.success) return NextResponse.json({ error: 'Enter valid profile, time zone, working hours, and preference values.' }, { status: 400 });
     const body = parsed.data;
+    if (body.expectedOwner && body.expectedOwner !== user.id)
+      return NextResponse.json({ error: 'Account changed. Refresh and try again.' }, { status: 409 });
+    if (body.previousZone !== undefined) {
+      // Automatic sync may only change the zone observed by this signed-in client.
+      if (!body.expectedOwner || !body.timeZone || Object.keys(body).length !== 3)
+        return NextResponse.json({ error: 'Invalid time zone update.' }, { status: 400 });
+      const result = await prisma.user.updateMany({
+        where: { id: user.id, timeZone: body.previousZone }, data: { timeZone: body.timeZone },
+      });
+      if (!result.count && user.timeZone !== body.timeZone)
+        return NextResponse.json({ error: 'Profile changed. Retry with a fresh profile.' }, { status: 409 });
+      return NextResponse.json({ ok: true });
+    }
     const savedProfile = await prisma.$transaction(async (tx) => {
       for (const [key, value] of Object.entries(body.nextAction ?? {})) {
         const memoryKey = key === 'enabled' ? 'preference:next_action_enabled' : 'preference:switching_threshold';
