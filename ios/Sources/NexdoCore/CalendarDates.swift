@@ -1,5 +1,33 @@
 import Foundation
 
+// Keep mutable Foundation formatters private to each rendering thread.
+enum CalendarText {
+    private static var cache: NSCache<NSString, DateFormatter> {
+        let dictionary = Thread.current.threadDictionary
+        let key = "com.nexdo.calendar.dateFormats"
+        if let value = dictionary[key] as? NSCache<NSString, DateFormatter> { return value }
+        let value = NSCache<NSString, DateFormatter>()
+        value.countLimit = 64
+        dictionary[key] = value
+        return value
+    }
+
+    static func string(_ date: Date, calendar: Calendar, pattern: String, localized: Bool = false) -> String {
+        let locale = Locale.current
+        let key = "\(locale.identifier)|\(calendar.identifier)|\(calendar.timeZone.identifier)|\(localized)|\(pattern)" as NSString
+        let formats = cache
+        if let existing = formats.object(forKey: key) { return existing.string(from: date) }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        if localized { formatter.setLocalizedDateFormatFromTemplate(pattern) }
+        else { formatter.dateFormat = pattern }
+        formats.setObject(formatter, forKey: key)
+        return formatter.string(from: date)
+    }
+}
+
 /// The manual editor uses elapsed minutes, even for a meeting that crosses midnight or a DST boundary.
 public struct ManualEventSchedule {
     public private(set) var start: Date
@@ -32,12 +60,8 @@ public struct EventDayCard {
         guard let start = ServerDate.parse(startAt), let end = ServerDate.parse(endAt), end >= start else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = zone
         func format(_ instant: Date, _ template: String) -> String {
-            formatter.setLocalizedDateFormatFromTemplate(template)
-            return formatter.string(from: instant)
+            CalendarText.string(instant, calendar: calendar, pattern: template, localized: true)
         }
         month = format(start, "MMM").uppercased()
         day = format(start, "d")

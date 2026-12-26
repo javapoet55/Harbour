@@ -1,7 +1,8 @@
+import { dateFormatter } from './date-formatter';
 export type DayAnchor = Date;
 
 function partsInZone(date: Date, timeZone: string) {
-  const fmt = new Intl.DateTimeFormat('en-US', {
+  const fmt = dateFormatter('en-US', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -83,7 +84,7 @@ export function rangeForNextNDays(n: number, timeZone: string, now = new Date())
 }
 
 export function formatTime(date: Date, timeZone: string) {
-  return new Intl.DateTimeFormat('en-US', {
+  return dateFormatter('en-US', {
     timeZone,
     hour: 'numeric',
     minute: '2-digit',
@@ -91,7 +92,7 @@ export function formatTime(date: Date, timeZone: string) {
 }
 
 export function formatDay(date: Date, timeZone: string) {
-  return new Intl.DateTimeFormat('en-US', {
+  return dateFormatter('en-US', {
     timeZone,
     weekday: 'long',
     month: 'long',
@@ -100,7 +101,7 @@ export function formatDay(date: Date, timeZone: string) {
 }
 
 export function weekdayName(ymdValue: string) {
-  return new Intl.DateTimeFormat('en-US', {
+  return dateFormatter('en-US', {
     weekday: 'long',
     timeZone: 'UTC',
   }).format(parseYmd(ymdValue));

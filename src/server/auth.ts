@@ -11,6 +11,7 @@ export async function login(email: string, password: string) {
   let normalized: string;
   try { normalized = normalizeEmail(email); } catch { return null; }
   const user = await prisma.user.findFirst({
+    omit: { photo: true },
     where: { OR: [{ email: normalized }, { email: normalized.toLowerCase() }], deletedAt: null },
   });
   if (!user || !user.passwordHash) return null;
@@ -28,7 +29,7 @@ export async function currentUser() {
   // every such cookie has expired: 14 days after this code first reached production.
   const user = await prisma.user.findFirst({
     where: { id: session.userId, deletedAt: null, emailVerifiedAt: { not: null } },
-    include: { preference: true },
+    omit: { photo: true }, include: { preference: true },
   });
   if (!user || (user.sessionsRevokedAt && session.issuedAt <= user.sessionsRevokedAt)) return null;
   return user;

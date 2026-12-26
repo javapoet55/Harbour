@@ -9,7 +9,7 @@ import { rangeQuery } from '@/lib/admin-api-paths';
 export default async function AdminUsersPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
   const params = await searchParams;
   const range = parseAdminDateRange(params.from, params.to);
-  const data = await adminData(`/api/admin/snapshot?${rangeQuery(range)}`, adminSnapshotSchema);
+  const data = await adminData(`/api/admin/snapshot?view=directory&${rangeQuery(range)}`, adminSnapshotSchema);
   const label = adminDateRangeLabel(range);
   return <>
     <PageHeading title="Users" description="View account activity, plan selections, AI usage, and voice minutes."><AdminDateRangeFilter key={`${range.from}-${range.to}`} from={range.from} to={range.to} today={new Date().toISOString().slice(0,10)} label={label}/></PageHeading>

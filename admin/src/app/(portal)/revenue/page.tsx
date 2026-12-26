@@ -4,7 +4,7 @@ import { adminSnapshotSchema } from '@/contract/snapshot';
 import { adminData } from '@/server/admin-data';
 
 export default async function AdminRevenuePage() {
-  const data = await adminData('/api/admin/snapshot?days=30', adminSnapshotSchema);
+  const data = await adminData('/api/admin/snapshot?view=metrics&days=30', adminSnapshotSchema);
   const paid = data.planCounts.PRO + data.planCounts.MAX;
   const planRows = [
     {label:'Nexdo Pro',value:data.planCounts.PRO,color:'#177cf6'},

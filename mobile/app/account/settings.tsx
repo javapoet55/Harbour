@@ -1,3 +1,4 @@
+import { useAvatar } from '../../src/query/useAvatar';
 import { useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -130,6 +131,7 @@ function SettingsScreen({
   loading: boolean;
   onRetry: () => void;
 }) {
+  const avatar = useAvatar(profile);
   // Pushed inside the account `.sheet`, so it takes the elevated palette too (style map section 3).
   const theme = useTheme({ elevated: true });
   const consent = useConsent();
@@ -403,7 +405,7 @@ function SettingsScreen({
         {/* 3. Profile picture (`:176-190`). */}
         <SettingsCard testID="settings-photo" title="Profile picture">
           <View style={styles.photoRow}>
-            <AccountAvatar name={name} photo={profile?.photo} size={76} />
+            <AccountAvatar name={name} photo={avatar} size={76} />
             <View style={styles.photoActions}>
               <Pressable
                 accessibilityLabel="Change photo"
@@ -417,7 +419,7 @@ function SettingsScreen({
                 <TaskSymbol color={theme.colors.actionForeground} name="photo" size={17} />
                 <Text style={[theme.typography.body, { color: theme.colors.actionForeground }]}>Change photo</Text>
               </Pressable>
-              {profile?.photo ? (
+              {avatar ? (
                 <Pressable
                   accessibilityLabel="Remove photo"
                   accessibilityRole="button"

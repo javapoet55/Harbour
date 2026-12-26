@@ -119,6 +119,14 @@ describe('backend responses satisfy the admin frontend contract', () => {
   it('snapshot for a range and for a day count', async () => {
     const snapshot = await contract(await snapshotGET(request(`/api/admin/snapshot?${range()}`)), adminSnapshotSchema);
     expect(snapshot.users.find((row: { id: string }) => row.id === userId)).toMatchObject({ plan: 'PRO', city: 'Chennai', aiActions: 1 });
+    const summary = await contract(await snapshotGET(request(`/api/admin/snapshot?${range()}&view=overview`)), adminSnapshotSchema);
+    expect(summary.metrics).toEqual(snapshot.metrics);
+    expect(summary.users.length).toBeLessThanOrEqual(6);
+    expect(summary.actionRecords).toEqual([]);
+    expect(summary.recentVoice).toEqual(snapshot.recentVoice);
+    const detail = await contract(await snapshotGET(request(`/api/admin/snapshot?${range()}&view=actions&page=0`)), adminSnapshotSchema);
+    expect(detail.detailCount).toBe(snapshot.metrics.aiActions);
+    expect(detail.actionRecords).toEqual(snapshot.actionRecords.slice(0,25));
     expect(snapshot.voiceRecords.length).toBeGreaterThan(0);
     expect(snapshot.actionRecords.length).toBeGreaterThan(0);
     await contract(await snapshotGET(request('/api/admin/snapshot?days=30')), adminSnapshotSchema);

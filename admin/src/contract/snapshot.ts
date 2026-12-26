@@ -26,6 +26,7 @@ export const adminSnapshotUserSchema = z.object({
 });
 
 export const adminSnapshotSchema = z.object({
+  detailCount: z.number().optional(),
   generatedAt: z.string(),
   rangeStart: z.string(),
   rangeEnd: z.string(),
