@@ -59,6 +59,7 @@ private struct BriefConversation: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var call = BriefCall()
     @State private var question = ""
+    @FocusState private var typing: Bool
     @State private var length = "standard"
     @State private var selected: Int?
 
@@ -74,6 +75,11 @@ private struct BriefConversation: View {
                 ZStack {
                     if let track = call.video {
                         SwiftUIVideoView(track).clipShape(RoundedRectangle(cornerRadius: 22))
+                    } else if call.ready {
+                        VStack(spacing: 12) {
+                            Image(systemName: "waveform.circle.fill").font(.system(size: 68)).foregroundStyle(.mint)
+                            Text("Live audio · Waiting for video").font(.subheadline)
+                        }
                     } else { ProgressView("Preparing your brief…") }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 ScrollView {
@@ -103,6 +109,7 @@ private struct BriefConversation: View {
                 if call.ready {
                     HStack {
                         TextField("When am I free?", text: $question).textFieldStyle(.roundedBorder)
+                            .focused($typing)
                             .onSubmit { send() }
                         Button("Send", systemImage: "paperplane.fill") { send() }.labelStyle(.iconOnly)
                     }
@@ -145,6 +152,7 @@ private struct BriefConversation: View {
     private func send() {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, call.ready else { return }
+        typing = false
         call.ask(String(text.prefix(450)))
         question = ""
     }
@@ -174,7 +182,9 @@ private struct BriefConversation: View {
 
     func start(model: AppModel, config: BriefConfiguration, length: String) {
         guard !active else { return }
-        let room = Room(delegate: self)
+        // Use a separate subscriber connection so Mira's video can negotiate
+        // independently of the microphone-only publishing connection.
+        let room = Room(delegate: self, roomOptions: RoomOptions(singlePeerConnection: false))
         self.room = room
         active = true
         notice = ""
@@ -185,6 +195,18 @@ private struct BriefConversation: View {
         idle = Task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard !Task.isCancelled, self.room === room else { return }
+                if video == nil {
+                    for participant in room.remoteParticipants.values {
+                        for case let publication as RemoteTrackPublication in participant.videoTracks {
+                            if let track = publication.track as? VideoTrack {
+                                video = track
+                            } else if !publication.isSubscribed {
+                                try? await publication.set(subscribed: true)
+                            }
+                        }
+                    }
+                }
                 if Date().timeIntervalSince(lastActivity) > 90 { stop("Call ended after 90 seconds of inactivity."); return }
             }
         }
@@ -302,7 +324,7 @@ private struct BriefConversation: View {
 
     func ask(_ text: String) {
         guard let room else { return }
-        lastActivity = Date(); caption = ""
+        lastActivity = Date(); caption = ""; notice = ""
         Task {
             do {
                 try await publish(["type": "session.output_audio.interrupt"], to: room)
@@ -358,6 +380,7 @@ private struct BriefConversation: View {
         case "session.input_transcript.delta": caption = ""; lastActivity = Date()
         case "session.output_transcript.delta":
             lastActivity = Date()
+            if notice == "I couldn’t check that. Please ask again." { notice = "" }
             caption = String((caption + (event["delta"] as? String ?? "")).suffix(200))
         case "session.closed": stop("Call ended.")
         case "error", "response.failed": notice = "I couldn’t check that. Please ask again."
@@ -388,6 +411,7 @@ private struct BriefConversation: View {
                         let result: BriefFacts = try await api.request("/api/live-brief", method:"POST", body: JSONSerialization.data(withJSONObject:body), timeout:15)
                         guard self.room === room else { return }
                         facts = result
+                        notice = ""
                         output = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
                     } catch APIError.signedOut { stop("Please sign in again."); return }
                     catch APIError.server(409, _) { stop("Account or time zone changed. Restart the brief."); return }
