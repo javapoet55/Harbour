@@ -27,7 +27,7 @@ export default function CalendarLayout() {
     >
       <Stack.Screen
         name="event/new"
-        options={{ presentation: 'modal', title: 'New Event', headerTitleAlign: 'center', headerLeft: closeButton() }}
+        options={{ presentation: 'modal', title: 'Create New Event', headerTitleAlign: 'center', headerLeft: closeButton() }}
       />
       <Stack.Screen name="event/[id]" options={{ presentation: 'modal', headerShown: false }} />
       <Stack.Screen name="event/edit" options={{ presentation: 'modal', headerShown: false }} />

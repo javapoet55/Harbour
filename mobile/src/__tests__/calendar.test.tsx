@@ -454,6 +454,7 @@ describe('Calendar event editor', () => {
     await wrap(<NewCalendarEvent />);
 
     expect(screen.getByLabelText('Event title')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Type Event Title here')).toBeTruthy();
     expect(screen.getByText('Wednesday, Sep 16, 2026')).toBeTruthy();
     expect(screen.getByTestId('event-start-value')).toHaveTextContent('10:00 AM');
     expect(screen.getByTestId('event-end-value')).toHaveTextContent('10:30 AM');
@@ -466,6 +467,19 @@ describe('Calendar event editor', () => {
     expect(screen.queryByText('All day')).toBeNull();
     expect(screen.queryByText('Attendees')).toBeNull();
     expect(screen.queryByText('Calendar')).toBeNull();
+  });
+
+  it('shows end time before the calendar and retains it when changing the end date', async () => {
+    await wrap(<NewCalendarEvent />);
+    await fireEvent.press(screen.getByTestId('event-end'));
+    const controls = screen.getAllByTestId(/^(event-minute-plus|calendar-month)$/);
+    expect(controls.map((node) => node.props.testID)).toEqual(['event-minute-plus', 'calendar-month']);
+    await fireEvent.press(screen.getByTestId('event-minute-plus'));
+    await fireEvent.press(screen.getByTestId('calendar-day-2026-09-17'));
+    await fireEvent.press(screen.getByTestId('event-picker-done'));
+    expect(screen.getByTestId('event-end-value')).toHaveTextContent('10:31 AM');
+    expect(screen.getByText('Sep 17, 2026')).toBeTruthy();
+    expect(screen.getByTestId('event-start-value')).toHaveTextContent('10:00 AM');
   });
 
   it('keeps the chosen duration when moving the start across midnight', async () => {
