@@ -16,7 +16,7 @@ The server URL is centralized in `App/NexdoApp.swift`. HTTPS is mandatory; there
 
 | Native surface | Existing authenticated server API | Scope |
 | --- | --- | --- |
-| Account access | `/api/auth/login`, `/api/auth/register`, `/api/auth/verify-email`, `/api/auth/verify-email/resend`, `/api/auth/password-reset/*`, `/api/auth/apple`, `/api/me`, `/api/auth/logout` | Email/password registration with a six-digit emailed verification code (24 hours) before the first session, password reset code (15 minutes), plus native Sign in with Apple; ephemeral cookie session |
+| Account access | `/api/auth/login`, `/api/auth/register`, `/api/auth/verify-email`, `/api/auth/verify-email/resend`, `/api/auth/password-reset/*`, `/api/auth/apple`, `/api/me`, `/api/auth/logout` | Email/password registration with a six-digit emailed verification code (24 hours) before the first session, password reset code (15 minutes), plus native Sign in with Apple; Keychain-backed cookie session |
 | Account deletion | `/api/account` | Permanent database deletion; stored Apple refresh authorization is revoked first |
 | Today / Calendar | `/api/agenda?days=3` | Server tasks/events/overdue; account timezone; multi-day event display |
 | Tasks | `/api/tasks`, `/api/tasks/[id]` | Search, open/done filter, create, edit title/notes/estimate, complete/restore |
@@ -30,7 +30,8 @@ Native controls provide Dynamic Type, standard navigation/sheets, system light/d
 ## Security and privacy boundaries
 
 - URLSession uses an ephemeral session, no disk response cache, standard TLS verification, and refuses redirects. The backend's HTTP-only session cookie is used without a new authentication bypass. Passwords are cleared from the sign-in form after an attempt and never persisted by the client.
-- Cold launches require signing in again. Keychain-backed session persistence and biometric unlock are intentionally not implemented yet.
+- After successful authentication, NexDo saves only the secure HTTP-only `harbor_session` cookie and its absolute expiry in the iOS Keychain. The record is specific to the API origin, available only while the device is unlocked, and does not sync. An empty marker in Application Support prevents automatic sign-in after a fresh install.
+- On launch, NexDo validates the saved session through `/api/me` before showing the account. A temporary connection or Keychain failure offers retry. Sign-out, session rejection, password changes and account deletion clear saved access. Server expiration and revocation rules still apply. Users upgrading from memory-only builds must sign in once.
 - AI sharing permission is per-session and can be withdrawn. No AI request occurs through this client before opt-in. Withdrawal does not delete data already processed; server retention/deletion must be documented separately.
 - No microphone, speech recognition, tracking, contacts, device calendar, or location permission is requested. No analytics SDK is added. Text chat is supported; voice is not yet ported.
 - PrivacyInfo.xcprivacy declares linked account identifiers and user content used for app functionality, no tracking, and the app-only UserDefaults reason used for the remembered first name. This is an initial declaration, not an App Store privacy-label audit of backend providers, retention, hosting logs, or future SDKs.

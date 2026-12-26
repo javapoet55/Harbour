@@ -27,7 +27,15 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 public actor APIClient {
     public let baseURL: URL
     private let session: URLSession
+    private let store: (any SessionStore)?
+    private var generation = 0
+
     public init(baseURL: URL, configuration: URLSessionConfiguration = .ephemeral) throws {
+        try self.init(baseURL: baseURL, configuration: configuration, store: nil)
+    }
+
+    init(baseURL: URL, configuration: URLSessionConfiguration = .ephemeral, store: (any SessionStore)?) throws {
+        self.store = store
         guard baseURL.scheme == "https", baseURL.host != nil, baseURL.user == nil, baseURL.password == nil,
               baseURL.query == nil, baseURL.fragment == nil, baseURL.path.isEmpty || baseURL.path == "/" else { throw APIError.insecureURL }
         self.baseURL = baseURL
@@ -48,10 +56,12 @@ public actor APIClient {
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let started = generation
         let (data, response) = try await session.data(for: request)
+        guard generation == started else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         if treatUnauthorizedAsSignedOut {
-            if response.statusCode == 401 { throw APIError.signedOut }
+            if response.statusCode == 401 { clearSession(); throw APIError.signedOut }
             // Older deployments redirect expired sessions. Recognize login, but
             // never follow the redirect or forward credentials to another host.
             if (300..<400).contains(response.statusCode),
@@ -59,6 +69,7 @@ public actor APIClient {
                let destination = URL(string: location, relativeTo: url)?.absoluteURL,
                destination.scheme == url.scheme, destination.host == url.host,
                destination.port == url.port, destination.path == "/login" {
+                clearSession()
                 throw APIError.signedOut
             }
         }
@@ -80,9 +91,11 @@ public actor APIClient {
         var request = URLRequest(url: url); request.httpMethod = method; request.timeoutInterval = timeout; request.httpBody = body
         request.setValue(expectedMimeType ?? "application/octet-stream", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let started = generation
         let (data, response) = try await session.data(for: request)
+        guard generation == started else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
-        if treatUnauthorizedAsSignedOut && response.statusCode == 401 { throw APIError.signedOut }
+        if treatUnauthorizedAsSignedOut && response.statusCode == 401 { clearSession(); throw APIError.signedOut }
         guard (200..<300).contains(response.statusCode) else {
             if let payload = try? JSONDecoder().decode(ServerError.self, from: data), !payload.error.isEmpty { throw APIError.server(response.statusCode, payload.error) }
             throw APIError.response(response.statusCode)
@@ -90,7 +103,31 @@ public actor APIClient {
         if let expectedMimeType, response.mimeType != expectedMimeType || data.isEmpty { throw APIError.invalidResponse }
         return data
     }
+    func restoreSession() throws -> Bool {
+        guard let data = try store?.read() else { return false }
+        guard let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
+              let cookie = saved.cookie(for: baseURL), let jar = session.configuration.httpCookieStorage else {
+            clearSession()
+            return false
+        }
+        jar.setCookie(cookie)
+        return true
+    }
+
+    func saveSession() throws {
+        guard let store else { return }
+        guard let saved = session.configuration.httpCookieStorage?.cookies(for: baseURL)?
+            .compactMap({ SavedSession($0, origin: baseURL) }).first else {
+            throw APIError.invalidResponse
+        }
+        try store.write(JSONEncoder().encode(saved))
+    }
+
+    func forgetSavedSession() { store?.remove() }
+
     public func clearSession() {
+        generation += 1
+        forgetSavedSession()
         session.configuration.httpCookieStorage?.cookies?.forEach { session.configuration.httpCookieStorage?.deleteCookie($0) }
     }
 }
