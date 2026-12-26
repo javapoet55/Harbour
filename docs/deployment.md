@@ -19,7 +19,8 @@
    - Preview every email with `npx tsx scripts/render-email-previews.ts`, which writes HTML and text to `output/email-previews/`. It never sends email.
    - Native Sign in with Apple requires `APPLE_CLIENT_ID=com.pinslots.nexdo`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, and the Sign in with Apple `.p8` contents in `APPLE_PRIVATE_KEY`. Keep the private key server-side only.
 4. Set `HARBOR_CRON_SECRET`, then point a cron job at `POST /api/notifications` with `Authorization: Bearer <HARBOR_CRON_SECRET>` and `{ "action": "tick" }` every minute. Do not rely on an open browser tab.
-   Point a second job at `POST /api/calendar/sync` with the same bearer token every 5–15 minutes. It incrementally syncs every connected calendar and refreshes continuous-replanning proposals.
+   Point a second job at `POST /api/calendar/sync` with the same bearer token every 5–15 minutes. It incrementally syncs every connected calendar, those waiting longest first, and refreshes continuous-replanning proposals that can have changed. One call works for up to four minutes and answers `remaining: true` if calendars are still waiting; they go first next time.
+   Point a third job at `POST /api/tasks/follow-ups/tick` with the same bearer token every minute. Saving a task no longer waits for its calendar write or the replan; this retries any that failed or were cut off by a restart. The worker below already calls it.
 5. Build with `npm run build` and start with `npm start`.
 6. Serve over HTTPS so the Web Speech API, notifications, and secure cookies work.
 
@@ -59,10 +60,15 @@ This repository change alone does not provision or activate that service.
 The same worker also synchronizes connected calendars on its own timer:
 `POST /api/calendar/sync` with the shared `HARBOR_CRON_SECRET`, once at start and
 then `CALENDAR_SYNC_INTERVAL_MS` after each run finishes. Runs never overlap, a
-slow or failed sync does not delay the Moments tick, and a sync that has not
-answered after min(interval, 5 minutes) is abandoned until the next run. Each run
+slow or failed sync does not delay the Moments tick. A run is a series of requests
+of up to 40 seconds each, repeated while the API answers `remaining: true`, and it
+stops after min(interval, 5 minutes); calendars not reached go first next run. Each run
 logs one line: `Calendar sync: ok, N connections, N errors, N ms` or
 `Calendar sync: failed (<reason>), …`; no ids, tokens, emails or provider messages.
+
+The worker also calls `POST /api/tasks/follow-ups/tick` every minute, which retries
+calendar writes and replans that did not finish after a task was saved. Deploy the
+backend first: its migrations add the table and columns this and the sync use.
 
 The worker also checks daily morning emails every minute on an independent timer.
 Deploy the backend and worker together; see [Morning summary delivery](morning-summary.md)

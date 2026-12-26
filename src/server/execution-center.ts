@@ -19,6 +19,8 @@ export const pageQuery = z.object({
     .enum(Object.keys(categories) as [Category, ...Category[]])
     .optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  /** Only the totals per category; `items` comes back empty. */
+  countsOnly: z.literal('1').optional(),
   analyticsDays: z.coerce.number().pipe(z.union([z.literal(7), z.literal(30), z.literal(90)])).optional(),
   cursor: z
     .string()
@@ -185,7 +187,7 @@ export async function executionPage(
       const totals = await tx.$queryRaw<
         { category: Category; n: bigint }[]
       >`${history} SELECT category, COUNT(*) AS n FROM history GROUP BY category`;
-      const rows = await tx.$queryRaw<Row[]>`${history} SELECT * FROM history
+      const rows = query.countsOnly ? [] : await tx.$queryRaw<Row[]>`${history} SELECT * FROM history
       ${conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty}
       ORDER BY "createdAt" DESC, id DESC LIMIT ${query.limit + 1}`;
       const analyticsRows = query.analyticsDays ? await tx.$queryRaw<AnalyticsGroup[]>`${history}

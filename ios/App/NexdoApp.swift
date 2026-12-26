@@ -190,6 +190,7 @@ final class AppModel: ObservableObject {
     private var supplementaryID: UUID?
     private var intelligenceRefresh: Task<Void, Never>?
     private var intelligenceID: UUID?
+    private var intelligenceLoadedAt: Date?
 
     init(api: APIClient = try! APIClient(baseURL: AppEnvironment.apiBaseURL)) {
         self.api = api
@@ -425,17 +426,37 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            if try await api.restoreSession() {
-                try await finishAuthentication(restoring: true)
-            }
+            if try await api.restoreSession() { try await loadProfile() }
         } catch APIError.signedOut {
             await reset()
         } catch {
             // Connectivity and locked Keychain errors must not sign the user out.
-            if profile == nil { startup = .retry; return }
-            self.error = error.localizedDescription
+            startup = .retry; return
         }
         startup = .ready
+        // The server has confirmed the account, so the app opens now. Tasks and the time zone follow in a
+        // task of their own: the caller belongs to the launch screen and is cancelled with it.
+        guard let owner = profile?.id else { return }
+        tasksLoading = true
+        Task { await finishRestoring(owner: owner) }
+    }
+
+    private func finishRestoring(owner: String) async {
+        do {
+            // The server files tasks under days in the account's zone, so a move comes first.
+            try await synchronizeDeviceTimeZone()
+        } catch APIError.signedOut {
+            if profile?.id == owner { await reset() }
+            return
+        } catch {
+            if profile?.id == owner { self.error = error.localizedDescription }
+        }
+        guard profile?.id == owner else { return }
+        do { try await load() }
+        catch APIError.signedOut { if profile?.id == owner { await reset() } }
+        catch { if profile?.id == owner { self.error = error.localizedDescription } }
+        // A read already under way answers for this one.
+        if taskLoadID == nil { tasksLoading = false }
     }
 
     func abandonRestore() async {
@@ -443,20 +464,23 @@ final class AppModel: ObservableObject {
         startup = .ready
     }
 
-    private func finishAuthentication(restoring: Bool = false) async throws {
-        let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
-        if !restoring {
+    private func finishAuthentication() async throws {
+        try await loadProfile {
             do { try await api.saveSession() }
             catch {
                 await api.forgetSavedSession()
                 self.error = "Signed in for now. NexDo couldn’t save your session in Keychain. You may need to sign in again after restarting."
             }
         }
+        try await synchronizeDeviceTimeZone()
+        try await load()
+    }
+    private func loadProfile(accepted: () async -> Void = {}) async throws {
+        let response: ProfileResponse = try await api.request("/api/me", timeout: 15)
+        await accepted()
         seenWellnessGuides.removeAll()
         profile = response.user
-        try await synchronizeDeviceTimeZone()
         rememberProfileName()
-        try await load()
     }
     private func rememberProfileName() {
         #if DEBUG
@@ -575,6 +599,12 @@ final class AppModel: ObservableObject {
 
     /// Calendar can refresh its analysis independently of slower optional services.
     /// Concurrent callers share a request; mutations cancel obsolete results.
+    /// For a screen coming back into view: only when the last analysis is missing or half a minute old.
+    func refreshScheduleIntelligenceIfStale() async {
+        if scheduleIntelligence != nil, let at = intelligenceLoadedAt, Date().timeIntervalSince(at) < 30 { return }
+        await refreshScheduleIntelligence()
+    }
+
     func refreshScheduleIntelligence() async {
         if let intelligenceRefresh { await intelligenceRefresh.value; return }
         guard let userID = profile?.id else { return }
@@ -597,6 +627,7 @@ final class AppModel: ObservableObject {
                 guard !Task.isCancelled, self.profile?.id == userID, self.intelligenceID == id, self.taskRevision == revision else { return }
                 guard value.today.day == ServerDate.day(ISO8601DateFormatter().string(from: Date()), timeZone: value.today.timeZone) else { throw APIError.invalidResponse }
                 self.scheduleIntelligence = value
+                self.intelligenceLoadedAt = Date()
             } catch {
                 guard !Task.isCancelled, self.profile?.id == userID, self.intelligenceID == id else { return }
                 if case APIError.signedOut = error {

@@ -2,6 +2,7 @@
 import { shoppingTripLink } from '@/lib/shopping-trip-link';
 import {TaskAgentCard} from './task-agent-card';
 import { scheduleFetch } from '@/lib/schedule-fetch';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
 
 import { useEffect, useMemo, useState } from 'react';
 import type { AgendaPayload } from '@/lib/types';
@@ -50,21 +51,16 @@ export function TodayBoard() {
       request = controller;
       scheduleFetch('/api/agenda?days=7', { signal: controller.signal, cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error('load'))))
-        .then((payload: AgendaPayload) => { if (!controller.signal.aborted) { setData(payload); setError(''); } })
+        .then((payload: AgendaPayload) => { if (!controller.signal.aborted) { setData((current) => (JSON.stringify(current) === JSON.stringify(payload) ? current : payload)); setError(''); } })
         .catch(() => { if (!controller.signal.aborted) setError('Could not load your day.'); });
     };
-    const resume = () => { if (document.visibilityState === 'visible') refresh(); };
-    refresh();
-    const interval = window.setInterval(resume, 60_000);
-    window.addEventListener('focus', resume);
+    // An unchanged agenda keeps its identity: what depends on it reloads only when something changed.
+    const stop = refreshWhileVisible(refresh, 60_000);
     window.addEventListener('harbor:tasks-updated', refresh);
-    document.addEventListener('visibilitychange', resume);
     return () => {
       request?.abort();
-      window.clearInterval(interval);
-      window.removeEventListener('focus', resume);
+      stop();
       window.removeEventListener('harbor:tasks-updated', refresh);
-      document.removeEventListener('visibilitychange', resume);
     };
   }, []);
 

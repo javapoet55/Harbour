@@ -8,6 +8,7 @@ import {
   Cloud, CloudRain, CloudSnow, CloudSun, PlayCircle, Search, Sparkles, Sun, Target,
 } from 'lucide-react';
 import { scheduleFetch } from '@/lib/schedule-fetch';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
 import type { AgendaEvent, AgendaPayload, AgendaTask } from '@/lib/types';
 import type { TodaySnapshotData } from '@/lib/schedule-intelligence';
 import { standardContains } from '@/lib/task-query';
@@ -71,12 +72,14 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
     } catch { /* The counts keep their last value; the lists come from the agenda. */ }
   }, []);
 
-  // The counts follow the agenda: whenever it reloads (an edit, a refresh, coming back to the tab) they reload too.
+  // The counts follow the agenda whenever it changes. Tasks outside its week are caught by an edit here, by
+  // coming back to the tab, or within five minutes.
   useEffect(() => {
     const controller = new AbortController();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadTasks(controller.signal);
-    return () => controller.abort();
+    const load = () => void loadTasks(controller.signal);
+    const stop = refreshWhileVisible(load, 300_000, { returnMs: 60_000 });
+    window.addEventListener('harbor:tasks-updated', load);
+    return () => { controller.abort(); stop(); window.removeEventListener('harbor:tasks-updated', load); };
   }, [data, loadTasks]);
 
   useEffect(() => {

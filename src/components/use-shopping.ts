@@ -19,10 +19,18 @@ async function post<T>(payload: unknown): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** A saved list in the server's order: newest date first, and a new list first among its date. */
+export function placed(lists: GroceryList[], value: GroceryList): GroceryList[] {
+  const index = lists.findIndex((list) => list.id === value.id);
+  const next = index === -1 ? [value, ...lists] : lists.map((list) => (list.id === value.id ? value : list));
+  return next.sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1));
+}
+
 /**
  * The signed-in customer's shopping lists and the writes the server accepts (POST /api/shopping). A write
  * names the list's id and the revision the customer last saw; the server answers 409 when the list changed
- * somewhere else. One write runs at a time.
+ * somewhere else. One write runs at a time. The web shows no item photos, so lists come without them
+ * (`imageRef` names each one and is sent back on a save).
  */
 export function useShopping() {
   const [lists, setLists] = useState<GroceryList[]>([]);
@@ -34,7 +42,7 @@ export function useShopping() {
 
   const refresh = useCallback(async () => {
     try {
-      const response = await fetch('/api/shopping', { cache: 'no-store' });
+      const response = await fetch('/api/shopping?view=light', { cache: 'no-store' });
       if (!response.ok) throw await failure(response);
       const body = (await response.json()) as { lists: GroceryList[] };
       setLists(body.lists);
@@ -52,11 +60,12 @@ export function useShopping() {
     setBusy(true);
     setError(null);
     try {
-      const result = await post<{ list?: GroceryList | null }>({ operation, input, ...(list ? { id: list.id, revision: list.revision } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+      const result = await post<{ list?: GroceryList | null }>({ operation, input, light: true, ...(list ? { id: list.id, revision: list.revision } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
       const value = result.list ?? null;
-      if (value) setLists((current) => [value, ...current.filter((item) => item.id !== value.id)]);
+      if (value) setLists((current) => placed(current, value));
       if (operation === 'delete' && list) setLists((current) => current.filter((item) => item.id !== list.id));
-      void refresh();
+      // Completing also finishes the old list; every other write is fully described by the answer.
+      if (operation === 'complete') void refresh();
       return { ok: true, list: value };
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : GENERIC);

@@ -91,6 +91,7 @@ export default function RootLayout() {
   // Device-backed state the first render needs: the sign-in greeting, and the Appearance and App
   // Voice choices, which are `@AppStorage` in Swift (ios/App/ProfileView.swift:127-128).
   useEffect(() => {
+    void useSession.getState().restore();
     void useLastSignedIn.getState().hydrate();
     void useAppearance.getState().hydrate();
     // Whether the first-install introduction was seen (RootView.swift:16); app/index.tsx waits for it.
@@ -127,12 +128,16 @@ export default function RootLayout() {
  * rather than `null` — and with `undefined` neither guard matched and the gate simply left the
  * signed-in screen on display. The store is the single source of truth here and `clear()` sets it
  * synchronously, so the switch to the auth group happens in the same tick.
+ *
+ * A returning person is let in at once from the remembered profile (`restore`) and `/api/me` checks the
+ * session behind it: no session still ends in `clear()` and sign-in, as a 401 from any screen does.
  */
 export function RootNavigator() {
   const theme = useTheme();
   const queryClient = useQueryClient();
-  const { data: profile, isPending: launchUndecided } = useMe();
+  const { data: profile, isPending, isError: unconfirmed, refetch: confirm } = useMe();
   const status = useSession((state) => state.status);
+  const launchUndecided = isPending && status === 'unknown';
   const setProfile = useSession((state) => state.setProfile);
   const clear = useSession((state) => state.clear);
 
@@ -140,6 +145,16 @@ export function RootNavigator() {
     if (profile) setProfile(profile);
     else if (profile === null) clear();
   }, [profile, setProfile, clear]);
+
+  // Let in from the remembered profile with no connection: keep asking until the server has confirmed it.
+  const awaitingServer = unconfirmed && status === 'signedIn' && profile === undefined;
+  useEffect(() => {
+    if (!awaitingServer) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void confirm();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [awaitingServer, confirm]);
 
   const accountZone = profile?.timeZone;
   const accountId = profile?.id;

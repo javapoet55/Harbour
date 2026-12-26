@@ -43,6 +43,7 @@ const reminderTicks = [
   ['Reminder tick', '/api/notifications', JSON.stringify({ action: 'tick' })],
   ['Reminder call tick', '/api/reminder-calls/tick', undefined],
   ['Onboarding email tick', '/api/onboarding/tick', undefined],
+  ['Task follow-up tick', '/api/tasks/follow-ups/tick', undefined],
 ];
 async function reminderTick() {
   if (reminderRunning || stopping) return;

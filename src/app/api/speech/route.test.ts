@@ -1,6 +1,7 @@
 import { voiceAllowanceResponse } from '@/server/voice/usage';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { requireUser } from '@/server/auth';
+import { refundAiQuota } from '@/server/ai-quota';
 import { POST } from './route';
 import { nexdoPersonality } from '@/server/assistant-personality';
 vi.mock('@/server/ai-quota', () => ({ takeAiQuota: vi.fn(), refundAiQuota: vi.fn() })); // The daily quota has its own tests.
@@ -79,4 +80,40 @@ it('does not start paid voice when the allowance lookup fails', async () => {
   const response = await POST(request('Hello'));
   expect(response.status).toBeGreaterThanOrEqual(500);
   expect(provider).not.toHaveBeenCalled();
+});
+
+const delta = (text: string) => `data: ${JSON.stringify({ type: 'speech.audio.delta', audio: Buffer.from(text).toString('base64') })}\n\n`;
+const finished = `data: ${JSON.stringify({ type: 'speech.audio.done', usage: { input_tokens: 1, output_tokens: 1 } })}\n\n`;
+function provider() {
+  let control!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start(value) { control = value; } });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { headers: { 'content-type': 'text/event-stream' } })));
+  const encoder = new TextEncoder();
+  return { send: (text: string) => control.enqueue(encoder.encode(text)), end: () => control.close() };
+}
+it('sends the first audio on before the provider has finished speaking', async () => {
+  vi.stubEnv('OPENAI_API_KEY', 'test-secret');
+  const speech = provider();
+  speech.send(delta('one'));
+  const response = await POST(request('Hello'));
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  expect(Buffer.from((await reader.read()).value!).toString()).toBe('one');
+  speech.send(delta('two') + finished); speech.end();
+  expect(Buffer.from((await reader.read()).value!).toString()).toBe('two');
+  expect((await reader.read()).done).toBe(true);
+});
+it('answers with an error and gives the reply back when no audio arrives', async () => {
+  vi.stubEnv('OPENAI_API_KEY', 'test-secret');
+  const speech = provider();
+  speech.send('data: {"type":"error"}\n\n'); speech.end();
+  expect((await POST(request('Hello'))).status).toBe(502);
+  expect(refundAiQuota).toHaveBeenCalledTimes(1);
+});
+it('breaks off, never ends normally, when the speech is cut short', async () => {
+  vi.stubEnv('OPENAI_API_KEY', 'test-secret');
+  const speech = provider();
+  speech.send(delta('one')); speech.end();
+  const response = await POST(request('Hello'));
+  await expect(response.arrayBuffer()).rejects.toThrow('Incomplete');
 });

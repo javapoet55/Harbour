@@ -45,6 +45,12 @@ describe('listInput', () => {
     expect(body.items[0]).toMatchObject({ id: 'a', brand: 'B', favorite: true, imageData: 'x', checked: false });
     expect('barcode' in body.items[0]).toBe(false);
     expect(listInput(list([item('b', 'Eggs')])).items[0].imageData).toBeNull();
+    // A photo or logo the server left out goes back by name, so a save keeps it.
+    const light = listInput(list([item('c', 'Rice', { imageRef: 'c' })], { logoRef: 'l1' }));
+    expect(light).toMatchObject({ logoRef: 'l1' });
+    expect(light).not.toHaveProperty('storeLogoData');
+    expect(light.items[0]).toMatchObject({ imageRef: 'c' });
+    expect(light.items[0]).not.toHaveProperty('imageData');
   });
 });
 
@@ -83,9 +89,10 @@ describe('icons and alternatives', () => {
     expect(isOriginalItem({ name: 'Oat Milk' }, { name: 'Milk' })).toBe(false);
   });
   it('replaces in place keeping quantity and checked state', () => {
-    const base = list([item('a', 'Milk', { quantity: '2', checked: true, imageData: 'img', brand: 'Old' })]);
+    const base = list([item('a', 'Milk', { quantity: '2', checked: true, imageRef: 'a', brand: 'Old' })]);
     const next = swapReplacing('a', alt({ facts: { source: 's', brand: 'Oatly', barcode: '123' } }), base)!;
     expect(next.items[0]).toMatchObject({ id: 'a', name: 'Oat Milk', quantity: '2', checked: true, brand: 'Oatly', barcode: '123', imageData: null });
+    expect(next.items[0].imageRef).toBeUndefined(); // The old product's photo must not stay on the new one.
     expect(swapReplacing('missing', alt(), base)).toBeNull();
   });
   it('adds an alternative once', () => {

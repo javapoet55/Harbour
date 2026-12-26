@@ -17,7 +17,11 @@ All routes except `/api/auth/login` require the `harbor_session` cookie.
 | GET/POST | `/api/planner/replan` | Preview or approve continuous replanning changes |
 | GET/DELETE | `/api/insights` | Consent-gated personalized predictions or telemetry erasure |
 | GET/POST | `/api/notifications` | History; `{ action: tick \| ack \| test }` |
-| POST | `/api/calendar/sync` | Idempotent external sync; cron bearer auth syncs all users and refreshes replans |
+| POST | `/api/calendar/sync` | Idempotent external sync; cron bearer auth syncs users’ calendars in batches (`remaining: true` when more are waiting) and refreshes replans |
+| POST | `/api/tasks/follow-ups/tick` | Cron bearer auth; retries calendar writes and replans left over from saved tasks |
+| GET | `/api/shopping` | Lists with photos inline. `?view=light` names photos and logos (`imageRef`, `logoRef`) instead, `?view=logos` names photos only, `?photos=<listId>` returns one list’s photos and logo |
+| POST | `/api/shopping` | `{ operation, id, revision, input, light? }`. `check` with `{ itemId, checked }` ticks one item and answers `{ ok, revision }`. A saved item may send `imageRef` in place of an unchanged photo |
+| POST | `/api/speech` | Spoken reply as `audio/mpeg`, streamed as it is generated |
 | GET/PATCH/DELETE | `/api/calendar/connections` | List, configure, or disconnect OAuth calendars |
 | GET | `/api/calendar/oauth/:provider/start` | Start Google or Microsoft OAuth |
 | GET | `/api/calendar/oauth/:provider/callback` | Complete calendar OAuth |

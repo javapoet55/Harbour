@@ -224,6 +224,26 @@ struct NexdoTabBar: View {
     }
 }
 
+/// The page that has just been opened fades and settles in.
+private struct TabArrival: ViewModifier {
+    let tab: NexdoTab
+    let animated: Bool
+    func body(content: Content) -> some View {
+        content.phaseAnimator([true, false], trigger: tab) { page, settled in
+            page.opacity(settled || !animated ? 1 : 0).scaleEffect(settled || !animated ? 1 : 0.985)
+        } animation: { settled in settled ? .snappy(duration: 0.28) : .linear(duration: 0.001) }
+    }
+}
+
+private struct IsShownTabKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    /// False on a tab that is kept in memory behind another, which should leave its loading until it is shown.
+    var isShownTab: Bool {
+        get { self[IsShownTabKey.self] }
+        set { self[IsShownTabKey.self] = newValue }
+    }
+}
+
 private struct NexdoTabShell: View {
     @Binding var selection: NexdoTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -232,36 +252,53 @@ private struct NexdoTabShell: View {
     @State private var showingAsk = false
     @State private var askPrompt = ""
     @State private var briefingDestination: NexdoTab?
-    @State private var briefingNavigationID = UUID()
+    @State private var pageIDs: [NexdoTab: UUID] = [:]
     @State private var showingPomodoro = false
     @State private var showingWellness = false
     @State private var wellnessChoice: NexdoTab?
     @ObservedObject private var pomodoroRoute = PomodoroNotificationRoute.shared
     private var activeTab: NexdoTab { showingAsk ? .askAI : selection }
+    /// Ask AI opens over Today and has no page of its own.
+    private var shownTab: NexdoTab { selection == .askAI ? .today : selection }
+
+    private func page<Content: View>(_ tab: NexdoTab, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .id(pageIDs[tab])
+            .environment(\.isShownTab, shownTab == tab)
+            .bugReportScreen(tab.rawValue)
+            .toolbar(.hidden, for: .tabBar)
+            .tag(tab)
+    }
+    /// Links lead to a tab's first screen, whatever was left open there. The tab bar returns to where it was.
+    private func openStart(of tab: NexdoTab) {
+        if tab != selection { pageIDs[tab] = UUID() }
+        selection = tab
+    }
+    private func endBriefing() {
+        // The tab was built for the briefing; next time it opens as usual.
+        if let tab = briefingDestination { pageIDs[tab] = UUID() }
+        briefingDestination = nil
+    }
 
     var body: some View {
         // Give navigation screens a physically smaller viewport. An outer
         // safeAreaInset is not reliably retained by pushed destinations.
         VStack(spacing: 0) {
-        ZStack {
-            Group {
-                switch selection {
-                case .today:
-                    TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
-                case .tasks: TasksView(briefingToday: briefingDestination == .tasks)
-                case .askAI: TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { selection = .calendar }, onPlanWeek: { askPrompt = $0; showingAsk = true })
-                case .calendar: CalendarView(briefingAppointmentsOnly: briefingDestination == .calendar)
-                case .listen:
-                    if let listen, listen.owner == model.profile?.id {
-                        ListenView(store: listen)
-                    } else { ProgressView() }
-                }
+        // A tab that has been opened stays in memory, so coming back shows it at once and where it was left.
+        // The system tab bar is hidden: `NexdoTabBar` below is the one people use.
+        TabView(selection: Binding(get: { shownTab }, set: { selection = $0 })) {
+            page(.today) {
+                TodayView(onAsk: { askPrompt = ""; showingAsk = true }, onCalendar: { openStart(of: .calendar) }, onPlanWeek: { askPrompt = $0; showingAsk = true })
             }
-            .id(selection)
-            .id(briefingNavigationID)
-            .bugReportScreen(selection.rawValue)
-            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            page(.tasks) { TasksView(briefingToday: briefingDestination == .tasks) }
+            page(.calendar) { CalendarView(briefingAppointmentsOnly: briefingDestination == .calendar) }
+            page(.listen) {
+                if let listen, listen.owner == model.profile?.id {
+                    ListenView(store: listen)
+                } else { ProgressView() }
+            }
         }
+        .modifier(TabArrival(tab: shownTab, animated: !reduceMotion))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .blur(radius: showingAsk ? 2 : 0)
@@ -272,7 +309,6 @@ private struct NexdoTabShell: View {
                 .presentationCornerRadius(28)
                 .presentationBackgroundInteraction(.disabled)
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selection)
             VStack(spacing: 0) {
                 if let listen, listen.owner == model.profile?.id {
                     ListenMiniPlayer(player: listen.player) {
@@ -283,7 +319,7 @@ private struct NexdoTabShell: View {
                 FocusSessionStrip()
                 NexdoTabBar(activeTab: activeTab, onSelect: { tab in
                     if tab == .askAI { showingAsk = true; return }
-                    if tab != selection { briefingDestination = nil }
+                    if tab != selection { endBriefing() }
                     if tab == .tasks && selection != .tasks { model.taskQuery.date = .today }
                     selection = tab
                 }, onWellness: { showingWellness = true })
@@ -304,7 +340,7 @@ private struct NexdoTabShell: View {
         }
         .onDisappear { listen?.end() }
         .onChange(of: selection) { _, tab in
-            if briefingDestination != tab { briefingDestination = nil }
+            if briefingDestination != tab { endBriefing() }
         }
         .onAppear { openPomodoroNotification() }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
@@ -313,15 +349,15 @@ private struct NexdoTabShell: View {
             wellnessChoice = nil
             switch choice {
             case .askAI: showingAsk = true
-            case .tasks: model.taskQuery.date = .today; selection = .tasks
-            case .today, .calendar, .listen: selection = choice
+            case .tasks: model.taskQuery.date = .today; openStart(of: .tasks)
+            case .today, .calendar, .listen: openStart(of: choice)
             }
         }) {
             WellnessChooserView { choice in wellnessChoice = choice; showingWellness = false }.bugReportScreen("wellness")
         }
         .fullScreenCover(isPresented: $showingPomodoro) {
             if let owner = model.profile?.id {
-                PomodoroView(api: model.momentAPI, owner: owner, onTasks: { selection = .tasks }).bugReportScreen("pomodoro")
+                PomodoroView(api: model.momentAPI, owner: owner, onTasks: { openStart(of: .tasks) }).bugReportScreen("pomodoro")
             }
         }
     }
@@ -331,8 +367,9 @@ private struct NexdoTabShell: View {
             // Clears any old search, status and priority filters.
             model.taskQuery.revealCreatedTask(timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
         }
+        endBriefing()
         briefingDestination = tab
-        briefingNavigationID = UUID()
+        pageIDs[tab] = UUID()
         selection = tab
         showingAsk = false
     }
@@ -1907,6 +1944,7 @@ struct TasksView: View {
     @EnvironmentObject private var moments: ImportantMomentsStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isShownTab) private var isShownTab
     @AppStorage("nexdo.taskDisplayOrders") private var displayOrders = Data()
     @State private var showingProjects = false
     @State private var adding = false
@@ -1958,6 +1996,10 @@ struct TasksView: View {
                     .padding(4)
                     .background(Color.nexdoIndigo.opacity(0.06), in: Capsule())
                     .onChange(of: showingProjects) { _, _ in searchFocused = false }
+                    .onChange(of: isShownTab) { _, shown in
+                        // An empty search is not waiting here on the way back.
+                        if !shown && model.taskQuery.search.isEmpty { searching = false; searchFocused = false }
+                    }
 
                     if showingProjects {
                         ProjectsView()

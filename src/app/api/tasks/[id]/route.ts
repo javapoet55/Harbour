@@ -7,10 +7,9 @@ import { NextResponse } from 'next/server';
 import type { Prisma } from '@/generated/prisma';
 import { requireUser } from '@/server/auth';
 import { completeTask, deleteTask, scheduleTask, startTask, updateTask, finishFocusWork } from '@/server/tasks';
-import { pushTaskToExternal } from '@/server/calendar-sync';
 import { jsonError } from '@/lib/http';
 import { zonedDateTime } from '@/lib/time';
-import { generateReplanProposal } from '@/server/replanner';
+import { followUpTaskChange } from '@/server/task-follow-ups';
 import { prisma } from '@/server/db';
 import { inc } from '@/lib/metrics';
 import { log } from '@/lib/logger';
@@ -57,14 +56,12 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
     }
     if (body.status === 'COMPLETED') {
       const task = await completeTask(user.id, id, body.allowScheduleConflict === true);
-      await pushTaskToExternal(user.id, id);
-      await generateReplanProposal(user.id);
+      await followUpTaskChange(user.id, { push: [id] });
       return NextResponse.json({ task });
     }
     if (body.status === 'CANCELLED') {
       const task = await deleteTask(user.id, id);
-      await pushTaskToExternal(user.id, id);
-      await generateReplanProposal(user.id);
+      await followUpTaskChange(user.id, { push: [id] });
       return NextResponse.json({ task });
     }
     if (body.status === 'IN_PROGRESS') {
@@ -99,13 +96,12 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
         });
       }
       const task = await startTask(user.id, id);
-      await generateReplanProposal(user.id);
+      await followUpTaskChange(user.id, {});
       return NextResponse.json({ task });
     }
     if (body.status === 'PLANNED') {
       const task = await updateTask(user.id, id, { status: 'PLANNED', completedAt: null });
-      await pushTaskToExternal(user.id, id);
-      await generateReplanProposal(user.id);
+      await followUpTaskChange(user.id, { push: [id] });
       return NextResponse.json({ task });
     }
     const data: Prisma.TaskUpdateInput = {};
@@ -156,8 +152,7 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
       const recurrence = { frequency: String(body.recurrence.frequency).toUpperCase(), interval: Math.max(1, Number(body.recurrence.interval) || 1), byWeekday: Array.isArray(body.recurrence.byWeekday) ? body.recurrence.byWeekday.join(',') : null, until: body.recurrence.until ? new Date(body.recurrence.until) : null, count: body.recurrence.count ? Math.max(1, Number(body.recurrence.count)) : null };
       await prisma.recurrenceRule.upsert({ where: { taskId: id }, update: recurrence, create: { taskId: id, ...recurrence } });
     }
-    if (task.startAt) await pushTaskToExternal(user.id, id);
-    await generateReplanProposal(user.id);
+    await followUpTaskChange(user.id, { push: task.startAt ? [id] : [] });
     return NextResponse.json({ task });
   } catch (err) {
     return jsonError(err);

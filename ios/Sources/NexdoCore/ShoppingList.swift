@@ -16,7 +16,12 @@ public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
     public var quantity:String = "1"
     public var size:String = ""
     public var notes:String = ""
-    public var imageData:String?
+    /// Changing the photo forgets the server's one, so a save sends the new photo, or its removal.
+    public var imageData:String? { didSet { imageRef = nil } }
+    /// Names a photo the server has. Lists arrive without photos, which are most of their size, and the open
+    /// list then loads its own. While this is set a save sends it instead of the photo, so a photo that has
+    /// not loaded or has not changed is kept.
+    public private(set) var imageRef:String?
     public var chosenOffer:ChosenShoppingOffer?
     public var brand:String?
     public var barcode:String?
@@ -26,7 +31,7 @@ public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
     public init(name:String = "",category:String = "Other",quantity:String = "1",size:String = "",notes:String = "") {
         self.name=name;self.category=category;self.quantity=quantity;self.size=size;self.notes=notes
     }
-    enum CodingKeys:String,CodingKey {case id,name,category,quantity,size,notes,checked,imageData,favorite,favoriteAlternatives,brand,barcode,chosenOffer}
+    enum CodingKeys:String,CodingKey {case id,name,category,quantity,size,notes,checked,imageData,imageRef,favorite,favoriteAlternatives,brand,barcode,chosenOffer}
     public func encode(to encoder:Encoder) throws {
         var c=encoder.container(keyedBy:CodingKeys.self)
         try c.encodeIfPresent(brand,forKey:.brand);try c.encodeIfPresent(barcode,forKey:.barcode)
@@ -34,8 +39,11 @@ public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
         try c.encode(id,forKey:.id);try c.encode(name,forKey:.name)
         try c.encode(category,forKey:.category);try c.encode(quantity,forKey:.quantity)
         try c.encode(size,forKey:.size);try c.encode(notes,forKey:.notes)
-        try c.encode(checked,forKey:.checked);try c.encode(imageData,forKey:.imageData)
+        try c.encode(checked,forKey:.checked);
+        if let imageRef {try c.encode(imageRef,forKey:.imageRef)} else {try c.encode(imageData,forKey:.imageData)}
     }
+    /// Puts the server's own photo in place, which is not a change to it.
+    fileprivate mutating func attach(_ photo:String) { let ref = imageRef; imageData = photo; imageRef = ref }
     /// Nutrition alternatives apply to food, not every item stored in a shopping list.
     public var supportsFoodAlternatives: Bool {
         let words = Set(name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
@@ -122,6 +130,29 @@ public struct GroceryList: Codable, Identifiable, Equatable, Sendable {
     public var storeZip:String?
     public var shareToken:String?
     public var items:[GroceryItem]
+    public var needsPhotos:Bool { items.contains { $0.imageRef != nil && $0.imageData == nil } }
+    /// The photos it holds, by the item ID the server names them with.
+    public var photos:[String:String] {
+        Dictionary(items.compactMap { item in item.imageRef.flatMap { ref in item.imageData.map { (ref, $0) } } }, uniquingKeysWith:{first,_ in first})
+    }
+    public func withPhotos(_ photos:[String:String])->GroceryList {
+        var next = self
+        for index in next.items.indices where next.items[index].imageData == nil {
+            if let ref = next.items[index].imageRef, let photo = photos[ref] { next.items[index].attach(photo) }
+        }
+        return next
+    }
+    /// The photos just sent for this saved list. The server keeps the order but gives new items new IDs.
+    public func withSentPhotos(_ sent:[GroceryItem])->GroceryList {
+        guard sent.count == items.count else { return self }
+        return withPhotos(Dictionary(zip(items, sent).compactMap { saved, item in saved.imageRef.flatMap { ref in item.imageData.map { (ref, $0) } } }, uniquingKeysWith:{first,_ in first}))
+    }
+    /// A saved list among the others in the server's order: newest date first, a new list first within its date.
+    public static func placed(_ value:GroceryList,in lists:[GroceryList])->[GroceryList] {
+        var next = lists
+        if let index = next.firstIndex(where:{$0.id == value.id}) { next[index] = value } else { next.insert(value, at:0) }
+        return next.enumerated().sorted { $0.element.date == $1.element.date ? $0.offset < $1.offset : $0.element.date > $1.element.date }.map(\.element)
+    }
     public var remaining:Int {items.filter{!$0.checked}.count}
     public var shareText:String {
         ([title,date]+items.map{"\($0.checked ? "✓":"○") \($0.name) — \($0.quantity) \($0.size)\($0.notes.isEmpty ? "":" · "+$0.notes)"}).joined(separator:"\n")

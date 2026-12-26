@@ -101,8 +101,12 @@ export async function observedFetch(input: Parameters<typeof fetch>[0], init?: R
   let response: Response | undefined;
   try { response = await observedHealthFetch(input, init); return response; }
   finally {
-    const usd=await recordApiReceipt(url.pathname, init, response, context?.feature ?? 'Background', context?.userId,
+    // Reads its own copy of the response, taken before this returns.
+    const receipt=recordApiReceipt(url.pathname, init, response, context?.feature ?? 'Background', context?.userId,
       context?.feature === 'Listen' && context.userId ? listenRequestId : undefined);
+    // Streamed speech reports its usage at the very end. Waiting for that would hold back all of the audio, so
+    // only a budgeted request, which must settle its cost, does.
+    const usd=!ticket && response?.headers.get('content-type')?.includes('text/event-stream') && url.pathname.endsWith('/audio/speech') ? undefined : await receipt;
     if(ticket){
       try {
         if(usd!==undefined) await settle(ticket,usd);

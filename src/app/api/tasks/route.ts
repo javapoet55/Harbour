@@ -11,8 +11,7 @@ import { scheduleDefaultReminders, scheduleRequestedReminder } from '@/server/re
 import { assertReminderCallsUsable } from '@/server/reminder-calls';
 import { prisma } from '@/server/db';
 import { zonedDateTime } from '@/lib/time';
-import { pushTaskToExternal } from '@/server/calendar-sync';
-import { generateReplanProposal } from '@/server/replanner';
+import { followUpTaskChange } from '@/server/task-follow-ups';
 import { taskTimelineCondition } from '@/lib/task-timeline';
 import { parseLifeReminder } from '@/lib/life-reminders';
 import { inc } from '@/lib/metrics';
@@ -102,12 +101,11 @@ async function healthHandlerPOST(req: Request) {
     // A call-only reminder has nothing for the pop-up scheduler to send.
     if (task.reminderAt) { if (task.notifyPush || task.critical) await scheduleRequestedReminder(user.id, task.id, task.reminderAt, task.critical); }
     else if (task.startAt) await scheduleDefaultReminders(user.id, task.id, task.dueAt ?? task.startAt, task.critical);
-    if (startAt && !intent.recognized) await pushTaskToExternal(user.id, task.id);
     if (intent.recognized) {
       inc('life_reminder_created');
       if (intent.recurrenceRule) inc('life_reminder_recurring_created');
     }
-    await generateReplanProposal(user.id);
+    await followUpTaskChange(user.id, { push: startAt && !intent.recognized ? [task.id] : [] });
     return NextResponse.json({ task });
   } catch (error) { return jsonError(error); }
 }

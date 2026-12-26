@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import type { NexdoTask } from '../api';
 import { useCoordinator } from '../actions/coordinator';
 import { createApiClient } from '../api/client';
@@ -219,5 +221,50 @@ describe('a session that ends while a sheet is presented', () => {
     await respondWith401();
 
     expect(mockDismissAll).not.toHaveBeenCalled();
+  });
+});
+
+/** A returning person sees the app at once; `/api/me` still decides whether they may stay. */
+describe('opening from the remembered profile', () => {
+  beforeEach(async () => {
+    useSession.getState().clear();
+    // As the last run left it: signed in, then the app closed.
+    useSession.getState().setProfile({ ...PROFILE, photo: 'data:image/jpeg;base64,x', preference: { phoneNumber: '+15550100', pushEnabled: true } as never });
+    useSession.setState({ status: 'unknown', profile: null });
+  });
+
+  it('keeps no email, phone number or photo on the phone', async () => {
+    const stored = String(await AsyncStorage.getItem('nexdo.lastProfile'));
+    expect(JSON.parse(stored)).toMatchObject({ id: 'u1', name: 'Ada Lovelace', timeZone: ZONE });
+    expect(stored).not.toMatch(/a@b\.c|15550100|base64/);
+  });
+
+  it('opens the tabs while /api/me is still being asked', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    mockMe.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await show(makeClient());
+    await act(() => useSession.getState().restore());
+    expect(screen.getByTestId('screen-(tabs)')).toBeTruthy();
+    // Nothing is scheduled or sent for an account the server has not confirmed.
+    expect(useCoordinator.getState().actions).toEqual([]);
+    await act(async () => answer({ user: PROFILE }));
+    await waitFor(() => expect(useSession.getState().profile?.email).toBe('a@b.c'));
+  });
+
+  it('goes to sign-in, and forgets the profile, when the session has ended', async () => {
+    mockMe.mockResolvedValue({ user: null });
+    await show(makeClient());
+    await waitFor(() => expect(screen.getByTestId('screen-(auth)')).toBeTruthy());
+    expect(screen.queryByTestId('screen-(tabs)')).toBeNull();
+    expect(await AsyncStorage.getItem('nexdo.lastProfile')).toBeNull();
+    // A slow read of storage cannot let them back in.
+    await act(() => useSession.getState().restore());
+    expect(useSession.getState().status).toBe('signedOut');
+  });
+
+  it('ignores a damaged entry', async () => {
+    await AsyncStorage.setItem('nexdo.lastProfile', '{"id":');
+    await useSession.getState().restore();
+    expect(useSession.getState().status).toBe('unknown');
   });
 });
