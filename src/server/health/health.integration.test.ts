@@ -2,7 +2,7 @@ import { it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/server/db';
 import { getHealth,incidentAction,updateRule,evaluateAlerts } from './service';
-import { healthContext,recordEvent,observedFetch } from './telemetry';
+import { healthContext,recordEvent,observedFetch,recordWebSession,release } from './telemetry';
 // recordEvent saves in the background and may still be retrying, so wait for the row itself.
 const written=(where:{traceId?:string;model?:string})=>vi.waitFor(()=>prisma.healthEvent.findFirstOrThrow({where}),{timeout:10_000,interval:20});
 it('persists sanitized correlated measurements and retrieves missing states honestly',async()=>{
@@ -43,4 +43,14 @@ it('derives Voice, Jobs and Security summaries from recent measurements', async 
   for(const name of ['Voice','Jobs','Security']) expect(data.sections.find(s=>s.name===name)?.status).toBe('Healthy');
   expect(data.sections.find(s=>s.name==='iOS')?.status).toBe('Unknown');
  } finally {await prisma.healthEvent.deleteMany({where:{traceId}});}
+});
+
+it('groups numeric client measurements by release and keeps them out of API latency',async()=>{
+  vi.stubEnv('NEXDO_HEALTH_ENABLED','true');
+  await recordWebSession({today:120,requests:8});
+  await recordWebSession({today:240,requests:12});
+  const data = await getHealth('1H');
+  expect(data.webPerformance).toContainEqual({name:release+'/today',samples:2,p50:120,p95:240});
+  expect(data.endpoints.some(row => row.name === 'today')).toBe(false);
+  vi.unstubAllEnvs();
 });

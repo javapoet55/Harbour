@@ -15,7 +15,8 @@ export function safeError(error: unknown) {
   const name = error instanceof Error ? error.name : '';
   return name === 'TimeoutError' || name === 'AbortError' ? 'TIMEOUT' : 'REQUEST_FAILED';
 }
-export type Measurement = { kind: 'api' | 'provider' | 'scheduler' | 'job'; service: string; operation: string; status: number; durationMs: number; model?: string; errorCode?: string; inputTokens?: number; outputTokens?: number; costUsd?: number };
+export const release = process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 12) || process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) || 'local';
+export type Measurement = { kind: 'web' | 'api' | 'provider' | 'scheduler' | 'job'; service: string; operation: string; status: number; durationMs: number; model?: string; errorCode?: string; inputTokens?: number; outputTokens?: number; costUsd?: number };
 let pending = 0;
 /** Saves one measurement after the response. A slow or unavailable database never holds a request back. */
 export async function recordEvent(event: Measurement | Promise<Measurement>) {
@@ -33,6 +34,22 @@ export async function recordEvent(event: Measurement | Promise<Measurement>) {
     finally { pending--; }
   })());
 }
+// All samples for one visible interval share a trace and one background write.
+export async function recordWebSession(values: Record<string, number | undefined>) {
+  if (process.env.NEXDO_HEALTH_ENABLED !== 'true' || pending >= 50) return;
+  const traceId = newTrace(), createdAt = new Date();
+  const data = Object.entries(values).flatMap(([operation, value]) => value === undefined ? [] : [{
+    id: randomUUID(), createdAt, traceId, feature: 'Web', kind: 'web', service: release,
+    operation, durationMs: value, status: 200,
+  }]);
+  pending++;
+  await finishInBackground((async () => {
+    try { await retryWrite(() => prisma.healthEvent.createMany({ data })); }
+    catch { inc('health.write_failures'); }
+    finally { pending--; }
+  })());
+}
+
 export function featureFor(route: string) {
   if (route.includes('/execute-email')) return 'Email Execute';
   if(route.includes('/api/listen/reader')) return 'Listen Quick Brief';
@@ -73,7 +90,7 @@ export function healthRoute<A extends unknown[]>(operation: string, handler: (..
         const headers = new Headers(response.headers); headers.set('X-Request-ID', traceId);
         return new Response(response.body, { status, statusText: response.statusText, headers });
       } catch (error) { errorCode = safeError(error); throw error; }
-      finally { await recordEvent({ kind: 'api', service: 'API', operation, status, durationMs: performance.now() - start, errorCode }); }
+      finally { await recordEvent({ kind: 'api', service: 'API', model: release, operation, status, durationMs: performance.now() - start, errorCode }); }
     });
   };
 }

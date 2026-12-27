@@ -1,4 +1,7 @@
 'use client';
+import { useContentTiming } from './performance-monitor';
+import { refreshWhileVisible } from '@/lib/visible-refresh';
+import { readProfile, sharedRead, routeReuseMs } from '@/lib/shared-read';
 import { VoiceAdd } from './voice-add';
 
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
@@ -61,6 +64,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   const [timeZone, setTimeZone] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  useContentTiming('tasks', !loading && !loadFailed);
   // Finished tasks arrive after the open ones. Nothing is counted from them until they have.
   const [history, setHistory] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -121,7 +125,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
       setLoading(false);
     };
     try {
-      const list = await loadTaskList({ signal, onActive: show });
+      const list = await loadTaskList({ signal, ttl: signal ? routeReuseMs : 0, onActive: show });
       show(list.tasks, list.timeZone);
       if (!signal?.aborted) setHistory(list.complete ? 'ready' : 'failed');
     } catch {
@@ -132,7 +136,7 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
   }, []);
   const loadFolders = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch('/api/projects', { cache: 'no-store', signal });
+      const response = await sharedRead('/api/projects', signal, signal ? routeReuseMs : 0);
       if (!response.ok) throw new Error('folders');
       const data = await response.json();
       if (signal?.aborted) return;
@@ -170,7 +174,11 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
     }
   }, []);
   // Reminders are part of the task list, so anything that reloads tasks refreshes their history too.
-  const reload = useCallback(async () => { await Promise.all([loadTasks(), loadFolders(), loadReminders()]); }, [loadTasks, loadFolders, loadReminders]);
+  const mounted = useRef(false);
+  const reload = useCallback(async () => {
+    // A completion animation or save can finish after navigation.
+    if (mounted.current) await Promise.all([loadTasks(), loadFolders(), loadReminders()]);
+  }, [loadTasks, loadFolders, loadReminders]);
   async function deleteReminder(reminder: ReminderItem) {
     setDeletingBusy(true);
     try {
@@ -189,28 +197,28 @@ export function TasksScreen({ initialTaskId }: { initialTaskId?: string } = {}) 
 
   useEffect(() => {
     const controller = new AbortController();
+    mounted.current = true;
     // The first loads, and the saved order from browser storage, arrive after the first frame.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadTasks(controller.signal);
     void loadFolders(controller.signal);
     void loadNotes(controller.signal);
     void loadReminders(controller.signal);
-    fetch('/api/me', { cache: 'no-store', signal: controller.signal })
+    readProfile(controller.signal)
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => { if (!controller.signal.aborted && data?.user?.id) setUserId(data.user.id); })
       .catch(() => { /* The timer and manual order wait for the account. */ });
     try { setOrders(parseTaskDisplayOrders(window.localStorage.getItem(TASK_DISPLAY_ORDERS_KEY))); } catch { /* Storage is optional. */ }
-    return () => controller.abort();
+    return () => { mounted.current = false; controller.abort(); };
   }, [loadTasks, loadFolders, loadNotes, loadReminders]);
 
   const idle = !creating && !quick && !noteSheet && !editingId && !editingReminder && !deletingReminder && !busy && !completingId && !dragging && !adding;
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === 'visible' && idle) void reload(); };
-    const interval = window.setInterval(refresh, 60_000);
-    window.addEventListener('focus', refresh);
+    if (!idle) return;
+    const stop = refreshWhileVisible(refresh, 60_000, { now: false, idleMs: 300_000 });
     window.addEventListener('harbor:tasks-updated', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); window.removeEventListener('harbor:tasks-updated', refresh); document.removeEventListener('visibilitychange', refresh); };
+    return () => { stop(); window.removeEventListener('harbor:tasks-updated', refresh); };
   }, [idle, reload]);
 
   useEffect(() => {

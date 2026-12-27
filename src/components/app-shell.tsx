@@ -1,4 +1,5 @@
 'use client';
+import { sessionChanged } from '@/lib/shared-read';
 
 import Link from 'next/link';
 import Image from 'next/image';
@@ -64,6 +65,7 @@ export function AppShell({
 
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST' });
+    sessionChanged();
     router.push('/login');
     router.refresh();
   }

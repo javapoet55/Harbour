@@ -1,6 +1,8 @@
 'use client';
+import { useContentTiming } from './performance-monitor';
 import { shoppingTripLink } from '@/lib/shopping-trip-link';
 import {TaskAgentCard} from './task-agent-card';
+import { routeReuseMs } from '@/lib/shared-read';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 import { refreshWhileVisible } from '@/lib/visible-refresh';
 
@@ -34,6 +36,7 @@ export function TodayBoard() {
   const [data, setData] = useState<AgendaPayload | null>(null);
   const router = useRouter();
   const snapshot = useTodaySnapshot(data);
+  useContentTiming('today', !!data);
   const [error, setError] = useState('');
   const [title, setTitle] = useState('');
   const [adding, setAdding] = useState(false);
@@ -61,16 +64,17 @@ export function TodayBoard() {
   useEffect(() => {
     let request: AbortController | undefined;
     const refresh = () => {
+      const ttl = request ? 0 : routeReuseMs;
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      scheduleFetch('/api/agenda?days=7', { signal: controller.signal, cache: 'no-store' })
+      scheduleFetch('/api/agenda?days=7', { signal: controller.signal, cache: 'no-store' }, ttl)
         .then((res) => (res.ok ? res.json() : Promise.reject(new Error('load'))))
         .then((payload: AgendaPayload) => { if (!controller.signal.aborted) { setData((current) => (JSON.stringify(current) === JSON.stringify(payload) ? current : payload)); setError(''); } })
         .catch(() => { if (!controller.signal.aborted) setError('Could not load your day.'); });
     };
     // An unchanged agenda keeps its identity: what depends on it reloads only when something changed.
-    const stop = refreshWhileVisible(refresh, 60_000);
+    const stop = refreshWhileVisible(refresh, 60_000, { idleMs: 300_000 });
     window.addEventListener('harbor:tasks-updated', refresh);
     return () => {
       request?.abort();

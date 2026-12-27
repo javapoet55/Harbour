@@ -1,3 +1,4 @@
+import { PerformanceMonitor } from '@/components/performance-monitor';
 import { ZoneRefresh } from '@/components/zone-refresh';
 import Script from 'next/script';
 import { headers } from 'next/headers';
@@ -34,7 +35,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html lang="en" className={`${geist.variable} h-full`}>
       {/* Extensions such as ClickUp add body attributes before React hydrates.
           Suppress only this element's mismatch; child hydration checks stay active. */}
-      <body className="min-h-full antialiased" suppressHydrationWarning><ZoneRefresh>{children}</ZoneRefresh><SupportChat /><Script src="/firebase-bridge.js" strategy="afterInteractive" nonce={nonce} /></body>
+      <body className="min-h-full antialiased" suppressHydrationWarning>{process.env.NEXDO_HEALTH_ENABLED === 'true' && <PerformanceMonitor />}<ZoneRefresh>{children}</ZoneRefresh><SupportChat /><Script src="/firebase-bridge.js" strategy="afterInteractive" nonce={nonce} /></body>
     </html>
   );
 }

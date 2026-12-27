@@ -70,6 +70,7 @@ struct ProjectsView: View {
         }
         .foregroundStyle(Color.nexdoInk).tint(ProjectStyle.accent)
         .task { await model.refreshProjects() }
+        .task { await model.requestTaskHistory() }
         .sheet(isPresented: $adding) { ProjectEditorView(project: nil) }
     }
 }

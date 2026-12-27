@@ -7,7 +7,7 @@ struct RootView: View {
     @StateObject private var moments: ImportantMomentsStore
     init() {
         let origin = AppEnvironment.apiBaseURL
-        let model = AppModel(api: try! APIClient(baseURL: origin, store: KeychainSessionStore(origin: origin)))
+        let model = AppModel(api: try! APIClient(baseURL: origin, store: KeychainSessionStore(origin: origin)), launchCache: LaunchCache())
         _model = State(initialValue: model)
         _moments = StateObject(wrappedValue: ImportantMomentsStore(api: model.momentAPI))
     }
@@ -97,6 +97,7 @@ struct RootView: View {
         .environment(model)
         .environmentObject(moments)
         .tint(.nexdoIndigo)
+        .onAppear { AppPerformance.first("launch") }
         .onAppear { BugReportCoordinator.shared.configure(model: model, active: phase == .active) }
         .task(id: PushContext(owner: model.profile?.id, enabled: model.profile?.preference?.pushEnabled, active: phase == .active)) {
             await ApplePushRegistration.shared.sync(profile: model.profile, api: model.momentAPI, active: phase == .active)
@@ -131,6 +132,8 @@ struct RootView: View {
             Task { await model.refresh(waitForTimeZone: true); model.refreshNextAction(); await moments.refresh() }
         }
         .onChange(of: phase) { _, value in
+            if value == .background { AppPerformance.background(model) }
+            if value == .active { AppPerformance.resume() }
             BugReportCoordinator.shared.configure(model: model, active: value == .active)
             if value == .active && model.profile != nil { Task { await model.refresh(waitForTimeZone: true); model.refreshNextAction(); await moments.refresh() } }
             else if value != .active { model.invalidateNextAction() }
@@ -170,6 +173,10 @@ struct RootView: View {
     private var authenticatedTabs: some View {
         NexdoTabShell(selection: $selectedTab)
             .id(model.profile?.id)
+            .onAppear { AppPerformance.first("authenticated") }
+            .onChange(of: !model.tasks.isEmpty || model.agenda?.events.isEmpty == false, initial: true) { _, populated in
+                if populated { AppPerformance.first("populated") }
+            }
             .modifier(AppReviewPromptModifier(busy: model.busy || model.error != nil || taskActions.route != nil))
     }
 }
@@ -321,6 +328,7 @@ private struct NexdoTabShell: View {
                 }
                 FocusSessionStrip()
                 NexdoTabBar(activeTab: activeTab, onSelect: { tab in
+                    if tab != activeTab { AppPerformance.selected(tab) }
                     if tab == .askAI { showingAsk = true; return }
                     if tab != selection { endBriefing() }
                     if tab == .tasks && selection != .tasks { model.taskQuery.date = .today }
@@ -342,6 +350,9 @@ private struct NexdoTabShell: View {
             if !allowed { listen?.player.withdrawArticlePermission() }
         }
         .onDisappear { listen?.end() }
+        .task(id: shownTab) {
+            if shownTab == .tasks { await model.requestTaskHistory() }
+        }
         .onChange(of: selection) { _, tab in
             if briefingDestination != tab { endBriefing() }
         }

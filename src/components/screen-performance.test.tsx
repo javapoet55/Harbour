@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { Authed } from './authed';
+import { invalidateReads } from '@/lib/shared-read';
+vi.mock('./app-shell', () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -24,16 +27,18 @@ const day = new Date().toISOString().slice(0, 10);
 const shift = (from: string, days: number) => new Date(Date.parse(from) + days * 86_400_000).toISOString().slice(0, 10);
 const tasks = Array.from({ length: 200 }, (_, i) => ({ id: 't' + i, title: 'Task ' + i, status: 'PLANNED', priority: 'NORMAL', durationMin: 30, startAt: null, dueAt: null, createdAt: '', subtasks: [] }));
 const done = { ...tasks[0], id: 'done', title: 'Sent the invoice', status: 'COMPLETED', completedAt: new Date().toISOString() };
+let stableHistory = false;
 let releaseHistory: (() => void) | undefined;
 beforeEach(() => {
+  invalidateReads();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  calls = []; wide = true; releaseHistory = undefined;
+  calls = []; wide = true; stableHistory = false; releaseHistory = undefined;
   vi.stubGlobal('matchMedia', () => ({ get matches() { return wide; }, addEventListener: (_: string, changed: () => void) => { turned = changed; }, removeEventListener: () => {} }));
   HTMLDialogElement.prototype.showModal = vi.fn(); HTMLDialogElement.prototype.close = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const url = new URL(input, 'http://localhost'); calls.push(url.pathname + url.search);
     if (url.pathname === '/api/tasks') {
-      const history = { total: 1, latest: done.completedAt, labels: 'x' + calls.length };
+      const history = { total: 1, latest: done.completedAt, labels: 'x' + (stableHistory ? 'same' : calls.length) };
       if (url.searchParams.get('scope') === 'history') { await new Promise<void>((resolve) => { releaseHistory = resolve; }); return Response.json({ tasks: [done], nextCursor: null, history }); }
       return Response.json(url.searchParams.get('scope') === 'active' ? { timeZone: 'UTC', tasks, history } : { timeZone: 'UTC', tasks: [...tasks, done] });
     }
@@ -120,4 +125,19 @@ it('builds only the Today layout on screen, so weather loads once', async () => 
   expect(document.querySelector('.mobile-day')).toBeTruthy();
   // Turning the screen back finds the dashboard as it was left.
   expect(document.querySelector('.md-dash')).toBeTruthy();
+});
+
+it('shares the authenticated profile and weather through five rounds of route remounts', async () => {
+  stableHistory = true;
+  for (let i = 0; i < 15; i++) {
+    await act(async () => root.render(<Authed key={i}>{[<TodayBoard key="day"/>, <TasksScreen key="tasks"/>, <CalendarScreen key="calendar"/>][i % 3]}</Authed>));
+    await act(async () => { releaseHistory?.(); releaseHistory = undefined; });
+  }
+  expect(calls.filter(path => path.startsWith('/api/tasks?scope=active'))).toHaveLength(1);
+  expect(calls.filter(path => path.startsWith('/api/tasks?scope=history'))).toHaveLength(1);
+  expect(calls.filter(path => path === '/api/projects')).toHaveLength(1);
+  expect(calls.filter(path => path.startsWith('/api/agenda?')).length).toBeLessThanOrEqual(2);
+  expect(calls.filter(path => path === '/api/me')).toHaveLength(1);
+  expect(calls.filter(path => path.startsWith('/api/notifications'))).toHaveLength(0);
+  expect(calls.filter(path => path.startsWith('/api/weather'))).toHaveLength(1);
 });

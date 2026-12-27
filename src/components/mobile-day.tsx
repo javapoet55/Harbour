@@ -1,4 +1,5 @@
 'use client';
+import { readProfile } from '@/lib/shared-read';
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -42,7 +43,7 @@ export function MobileDay({ data, tasks, completed, weather, snapshot, criticalF
     const clock = window.setInterval(() => setNow(Date.now()), 60_000);
     const cached = readCachedProfile();
     const refreshName = () => {
-      void fetch('/api/me', { cache: 'no-store' }).then((r) => r.json()).then((value) => { if (!cancelled) setName(value.user?.name?.split(' ')[0] ?? ''); }).catch(() => {});
+      void readProfile().then((r) => r.json()).then((value) => { if (!cancelled) setName(value.user?.name?.split(' ')[0] ?? ''); }).catch(() => {});
     };
     const onProfileUpdated = (event: Event) => {
       const detail = (event as CustomEvent<{ name?: string; timeZone?: string }>).detail;

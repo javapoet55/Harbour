@@ -20,6 +20,7 @@ enum AppEnvironment {
 @main
 struct NexdoApp: App {
     init() {
+        AppPerformance.start()
         AppReviewPromptStore.shared.recordFirstLaunch()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-reset-install-introduction") {
@@ -51,7 +52,20 @@ struct NexdoApp: App {
 final class AppModel {
     var profile: Profile? {
         didSet {
-            if let previous = oldValue?.id, previous != profile?.id { withdrawConsent() }
+            guard let oldValue else { return }
+            if oldValue.id != profile?.id {
+                clearLaunchData()
+                withdrawConsent()
+            } else if oldValue.timeZone != profile?.timeZone {
+                // Live task timestamps are absolute. Only the restored copy and
+                // the calendar projection depend on the prior local day.
+                launchCache?.clear()
+                hasActiveRows = false
+                if usingSnapshot { tasks = []; usingSnapshot = false }
+                cancelScheduleReads()
+                scheduleIntelligence = nil
+                agenda = nil
+            }
         }
     }
     // Each module's guide belongs to this sign-in, not to a presentation of Wellness.
@@ -134,7 +148,60 @@ final class AppModel {
 
     private struct EmptyResponse: Decodable, Sendable {}
 
-    var tasks: [NexdoTask] = [] { didSet { taskChanges.send(tasks) } }
+    var tasks: [NexdoTask] = [] { didSet { taskChanges.send(tasks); saveLaunchData() } }
+    @ObservationIgnored private let launchCache: LaunchCache?
+    @ObservationIgnored private var hasActiveRows = false
+    @ObservationIgnored private var usingSnapshot = false
+    @ObservationIgnored private var deferredHistory: TaskHistoryState?
+    @ObservationIgnored private var needsHistory = false
+    @ObservationIgnored private var projectRefresh: Task<Void, Never>?
+
+    private func clearLaunchData() {
+        projectRefresh?.cancel()
+        projectRefresh = nil
+        launchCache?.clear()
+        hasActiveRows = false
+        usingSnapshot = false
+        deferredHistory = nil
+        needsHistory = false
+        taskHistory = nil
+        taskHistoryKnown = false
+        taskHistoryPending = false
+        taskLoadID = nil
+        tasksLoading = false
+        taskRevision += 1
+        cancelScheduleReads()
+        scheduleIntelligence = nil
+        tasks = []
+        agenda = nil
+    }
+
+    private func saveLaunchData() {
+        guard let launchCache, hasActiveRows, let profile,
+              profile.timeZone == TimeZone.autoupdatingCurrent.identifier else { return }
+        let day = CalendarDates(timeZone: profile.timeZone).key(Date())
+        let current = agenda?.timeZone == profile.timeZone && agenda?.range.days.first == day
+        launchCache.save(LaunchSnapshot(owner: profile.id, origin: api.baseURL, zone: profile.timeZone,
+            day: day, tasks: tasks.filter { !$0.isDone && $0.status != "CANCELLED" }, agenda: current ? agenda : nil))
+    }
+
+    private func restoreLaunchData(_ saved: LaunchSnapshot?) {
+        guard let saved, let profile, saved.owner == profile.id, saved.origin == api.baseURL,
+              saved.zone == profile.timeZone, saved.zone == TimeZone.autoupdatingCurrent.identifier,
+              saved.day == CalendarDates(timeZone: saved.zone).key(Date()) else {
+            launchCache?.clear()
+            return
+        }
+        usingSnapshot = true
+        taskHistoryPending = true
+        tasks = saved.tasks
+        if let value = saved.agenda, value.timeZone == saved.zone, value.range.days.first == saved.day {
+            agendaWasRead = true
+            agenda = value
+            agendaWasRead = false
+        }
+        hasActiveRows = true
+    }
     /// Every assignment, equal or not, beginning with the current list.
     @ObservationIgnored let taskChanges = CurrentValueSubject<[NexdoTask], Never>([])
     /// Only open tasks are known so far this session: totals that include finished ones are not ready to show.
@@ -152,7 +219,7 @@ final class AppModel {
     var taskQuery = TaskQuery()
     var tasksLoading = false
     var tasksLoadFailed = false
-    var agenda: Agenda? { didSet { agendaChanges.send(agendaWasRead ? .read : .edited) } }
+    var agenda: Agenda? { didSet { agendaChanges.send(agendaWasRead ? .read : .edited); saveLaunchData() } }
     enum AgendaChange { case read, edited }
     @ObservationIgnored let agendaChanges = PassthroughSubject<AgendaChange, Never>()
     @ObservationIgnored private var agendaWasRead = false
@@ -216,7 +283,8 @@ final class AppModel {
         refreshNextAction()
     }
 
-    init(api: APIClient = try! APIClient(baseURL: AppEnvironment.apiBaseURL)) {
+    init(api: APIClient = try! APIClient(baseURL: AppEnvironment.apiBaseURL), launchCache: LaunchCache? = nil) {
+        self.launchCache = launchCache
         self.api = api
     }
     private struct Ignore: Decodable, Sendable {}
@@ -326,9 +394,21 @@ final class AppModel {
         try Task.checkCancellation()
         guard profile?.id == owner, let previous = profile?.timeZone else { throw APIError.signedOut }
         guard previous != deviceZone else { return }
-        let _: Ignore = try await api.request("/api/settings", method: "PATCH", body: JSONEncoder().encode(["timeZone": deviceZone, "expectedOwner": owner, "previousZone": previous]), timeout: 15)
+        struct ZoneReceipt: Decodable, Sendable { var profile: Profile? }
+        let revision = profileRevision
+        let receipt: ZoneReceipt = try await api.request("/api/settings", method: "PATCH", body: JSONEncoder().encode(["timeZone": deviceZone, "expectedOwner": owner, "previousZone": previous]), timeout: 15)
         guard profile?.id == owner else { throw APIError.signedOut }
-        try await reloadProfile()
+        if var saved = receipt.profile, revision == profileRevision, profile?.timeZone == previous {
+            guard saved.id == owner, saved.timeZone == deviceZone else { throw APIError.invalidResponse }
+            saved.photo = profile?.photo
+            saved.nextAction = profile?.nextAction
+            saved.shoppingAgentEnabled = profile?.shoppingAgentEnabled
+            profileRevision += 1
+            profile = saved
+            rememberProfileName()
+        } else {
+            try await reloadProfile() // Backward-compatible server or overlapping settings write.
+        }
         guard profile?.id == owner, profile?.timeZone == deviceZone else { throw APIError.invalidResponse }
     }
     func saveProfileSettings(_ input: ProfileSettingsInput) async throws {
@@ -469,7 +549,11 @@ final class AppModel {
         busy = true
         defer { busy = false }
         do {
-            if try await api.restoreSession() { try await loadProfile() }
+            if try await api.restoreSession() {
+                async let cached = launchCache?.read()
+                try await loadProfile()
+                restoreLaunchData(await cached)
+            } else { launchCache?.clear() }
         } catch APIError.signedOut {
             await reset()
         } catch {
@@ -492,10 +576,14 @@ final class AppModel {
             if profile?.id == owner { await reset() }
             return
         } catch {
+            // Retain the server zone on failure. Never restore a snapshot for another zone.
             if profile?.id == owner { self.error = error.localizedDescription }
         }
         guard profile?.id == owner else { return }
-        do { try await load() }
+        do {
+            refreshSupplementaryData()
+            try await loadTasks(deferHistory: true)
+        }
         catch APIError.signedOut { if profile?.id == owner { await reset() } }
         catch { if profile?.id == owner { self.error = error.localizedDescription } }
         // A read already under way answers for this one.
@@ -545,8 +633,9 @@ final class AppModel {
 
     /// Open tasks first, shown at once; then finished ones, unless those already held are still right. Until the new
     /// history is ready the previous one stays in the list.
-    private func loadTasks() async throws {
+    private func loadTasks(deferHistory: Bool = false) async throws {
         guard taskLoadID == nil else { return }
+        let deferUntilRequested = deferredHistory != nil
         let requestID = UUID()
         let userID = profile?.id
         var revision = taskRevision
@@ -560,25 +649,41 @@ final class AppModel {
         do {
             for _ in 0..<3 {
                 revision = taskRevision
-                let response: TasksResponse = try await api.request("/api/tasks?scope=active", timeout: 15)
+                let previous = tasks
+                let keys = previous.lazy.compactMap(\.syncVersion).prefix(160).joined(separator: ",")
+                let response: TasksResponse = try await api.request("/api/tasks?scope=active", timeout: 15,
+                    taskVersions: keys.isEmpty ? "initial" : keys)
                 // A response captured before a save must not erase the returned task.
-                guard wanted(), revision == taskRevision else { return }
+                guard wanted() else { return }
+                if revision != taskRevision {
+                    if taskHistoryPending && !taskHistoryKnown { continue }
+                    return
+                }
+                let active = try response.activeRows(reusing: previous)
+                usingSnapshot = false
+                hasActiveRows = true
+                deferredHistory = nil
                 guard let state = response.history else {
                     // An older server answers with the complete list.
                     taskHistory = nil
-                    showTasks(response.tasks)
+                    showTasks(active)
                     return
                 }
                 if let saved = taskHistory, saved.state == state {
-                    showTasks(TaskList.merged(active: response.tasks, history: saved.tasks))
+                    showTasks(TaskList.merged(active: active, history: saved.tasks))
                     return
                 }
                 taskHistoryPending = !taskHistoryKnown
-                tasks = TaskList.merged(active: response.tasks, history: TaskList.finished(tasks))
-                guard let history = try await readTaskHistory(active: Set(response.tasks.map(\.id)), state: state, wanted: wanted) else { return }
+                tasks = TaskList.merged(active: active, history: TaskList.finished(tasks))
+                if (deferHistory || deferUntilRequested) && !needsHistory {
+                    if state.total == 0 { showTasks(active) }
+                    else { deferredHistory = state }
+                    return
+                }
+                guard let history = try await readTaskHistory(active: Set(active.map(\.id)), state: state, wanted: wanted) else { return }
                 taskHistory = history
                 if revision == taskRevision {
-                    showTasks(TaskList.merged(active: response.tasks, history: history.tasks))
+                    showTasks(TaskList.merged(active: active, history: history.tasks))
                     return
                 }
                 // A save overtook the history. The list already shows it; only a first history is still missing.
@@ -591,6 +696,30 @@ final class AppModel {
             throw error
         }
     }
+    // The Tasks tab can arrive before or after the active response.
+    func requestTaskHistory() async {
+        needsHistory = true
+        guard let state = deferredHistory, taskLoadID == nil, let owner = profile?.id else { return }
+        let id = UUID(), revision = taskRevision
+        taskLoadID = id
+        tasksLoading = true
+        defer { if taskLoadID == id { taskLoadID = nil; tasksLoading = false } }
+        func wanted() -> Bool { profile?.id == owner && taskLoadID == id }
+        do {
+            let active = tasks.filter { !$0.isDone && $0.status != "CANCELLED" }
+            guard let history = try await readTaskHistory(active: Set(active.map(\.id)), state: state, wanted: wanted), wanted() else { return }
+            if revision != taskRevision {
+                taskLoadID = nil
+                try await loadTasks()
+                return
+            }
+            taskHistory = history
+            deferredHistory = nil
+            showTasks(TaskList.merged(active: active, history: history.tasks))
+        } catch APIError.signedOut { if wanted() { await reset() } }
+        catch { if wanted() && !Task.isCancelled { tasksLoadFailed = true } }
+    }
+
     private func showTasks(_ complete: [NexdoTask]) {
         taskHistoryKnown = true
         taskHistoryPending = false
@@ -716,11 +845,21 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var scheduleReads = 0
+    func takeScheduleReads() -> Int {
+        defer { scheduleReads = 0 }
+        return scheduleReads
+    }
+
     private func refreshAgenda(userID: String, requestID: UUID, settling: Bool) async {
         if settling { do { try await Task.sleep(for: .seconds(Self.settling)) } catch { return } }
         let revision = taskRevision
-        if let value: Agenda = try? await api.request("/api/agenda?days=5", timeout: 15),
+        scheduleReads += 1
+        let previous = agenda
+        if let value: Agenda = try? await api.request("/api/agenda?days=5", timeout: 15,
+            agendaVersion: previous?.syncVersion ?? "initial", unchanged: previous),
            !Task.isCancelled, supplementaryID == requestID, profile?.id == userID, taskRevision == revision {
+            if let version = value.syncVersion, previous?.syncVersion == version { return }
             agendaWasRead = true
             agenda = value
             agendaWasRead = false
@@ -820,9 +959,10 @@ final class AppModel {
     func refresh(waitForTimeZone: Bool = false) async {
         guard !busy, profile != nil else { return }
         refreshScheduleAfterTimeZoneSync(checkServer: true)
-        let pending = timeZoneRefresh
+        let owner = profile?.id
+        if waitForTimeZone { await timeZoneRefresh?.value }
+        guard profile?.id == owner else { return }
         await refreshTasks()
-        if waitForTimeZone { await pending?.value }
     }
     func schedulingWarnings(start: Date, end: Date, kind: String, repeatFrequency: String = "none", repeatUntil: Date = Date(), weekdays: [Int] = []) async throws -> [String] {
         struct Result: Decodable, Sendable { let warnings: [String] }
@@ -1322,6 +1462,8 @@ final class AppModel {
         contextID = nil
     }
     func reset() async {
+        launchCache?.clear()
+        projectRefresh?.cancel()
         if let owner = profile?.id { BriefAlert.clear(owner) }
         BriefAlertRoute.shared.destination = nil
         timeZoneRefresh?.cancel(); timeZoneRefresh = nil
@@ -1385,6 +1527,8 @@ final class AppModel {
 
 extension AppModel {
     func refreshProjects() async {
+        projectRefresh?.cancel()
+        projectRefresh = nil
         guard let userID = profile?.id else { return }
         let id = UUID(); projectLoadID = id
         let revision = projectRevision
@@ -1424,7 +1568,7 @@ extension AppModel {
         projectRevision += 1; taskRevision += 1
         unassignedTaskCount += projects.first(where: { $0.id == project.id })?.totalTaskCount ?? 0
         projects.removeAll { $0.id == project.id }
-        func unassign(_ task: NexdoTask) -> NexdoTask { var result = task; if result.projectId == project.id { result.projectId = nil }; return result }
+        func unassign(_ task: NexdoTask) -> NexdoTask { var result = task; if result.projectId == project.id { result.projectId = nil; result.syncVersion = nil }; return result }
         tasks = tasks.map(unassign)
         if let old = agenda { agenda = Agenda(timeZone: old.timeZone, range: old.range, tasks: old.tasks.map(unassign), events: old.events, overdue: old.overdue.map(unassign)) }
         invalidateScheduleIntelligence()
@@ -1443,7 +1587,14 @@ extension AppModel {
             if let old = change.old { apply(old, delta: -1) }
             apply(change.new, delta: 1)
         }
-        Task { await refreshProjects() }
+        projectRefresh?.cancel()
+        let revision = projectRevision
+        projectRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(Self.settling)) } catch { return }
+            guard let self, !Task.isCancelled, self.projectRevision == revision else { return }
+            self.projectRefresh = nil
+            await self.refreshProjects()
+        }
     }
 }
 

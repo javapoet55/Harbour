@@ -1,3 +1,4 @@
+import { sharedRead, sessionGeneration } from './shared-read';
 import type { AgendaTask } from './types';
 
 /** Where finished tasks stand on the server: how many, when one last changed, and the names they show. */
@@ -10,11 +11,12 @@ export type TaskListResult = {
 };
 
 // Kept for the life of the page. `labels` belongs to one account, so another account never reuses it.
+let generation = -1;
 let held: { state: HistoryState; tasks: AgendaTask[] } | null = null;
 let seen = new Map<string, { json: string; task: AgendaTask }>();
 
-async function get(query: string, signal?: AbortSignal) {
-  const response = await fetch(`/api/tasks?${query}`, { cache: 'no-store', signal });
+async function get(query: string, signal?: AbortSignal, ttl = 0) {
+  const response = await sharedRead(`/api/tasks?${query}`, signal, ttl);
   if (!response.ok) throw new Error('tasks');
   return response.json();
 }
@@ -80,8 +82,9 @@ async function finishedTasks(now: HistoryState, active: AgendaTask[], signal?: A
  * Loads every task, open ones first. `onActive` is called with those while finished tasks are still on the
  * way, only when none are known yet. Finished tasks are kept, and later loads fetch just what changed.
  */
-export async function loadTaskList({ signal, onActive }: { signal?: AbortSignal; onActive?: (tasks: AgendaTask[], timeZone?: string) => void } = {}): Promise<TaskListResult> {
-  const data = await get('scope=active', signal);
+export async function loadTaskList({ signal, onActive, ttl }: { ttl?: number; signal?: AbortSignal; onActive?: (tasks: AgendaTask[], timeZone?: string) => void } = {}): Promise<TaskListResult> {
+  if (generation !== sessionGeneration()) { clearTaskHistory(); generation = sessionGeneration(); }
+  const data = await get('scope=active', signal, ttl);
   const timeZone: string | undefined = data.timeZone;
   const active = unchanged(Array.isArray(data.tasks) ? data.tasks : []);
   if (!data.history) return { tasks: active, timeZone, complete: true };

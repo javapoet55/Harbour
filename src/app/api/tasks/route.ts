@@ -1,3 +1,4 @@
+import { activeDelta } from '@/server/active-delta';
 import { createHash } from 'node:crypto';
 import { validateTaskDates } from '@/lib/task-input';
 import { healthRoute } from '@/server/health/telemetry';
@@ -48,6 +49,11 @@ async function healthHandlerGET(req: Request) {
     include: taskListInclude,
     orderBy: [{ status: 'asc' }, { dueAt: 'asc' }],
   });
+  const versions = req.headers?.get('x-nexdo-task-versions');
+  if (history && versions) {
+    return NextResponse.json({ ...activeDelta(user.id, tasks, versions), history, timeZone: user.timeZone },
+      { headers: { 'Cache-Control': 'private, no-store', Vary: 'X-Nexdo-Task-Versions' } });
+  }
   return NextResponse.json({ tasks, timeZone: user.timeZone, ...(history ? { history } : {}) });
 }
 

@@ -42,3 +42,10 @@ enum UISceneActivationState { case foregroundActive, background }
     var connectedScenes: [UIScene] = []
 }
 #endif
+#if os(macOS)
+enum BriefAlert { static func clear(_ owner: String) {} }
+@MainActor final class BriefAlertRoute {
+    static let shared = BriefAlertRoute()
+    var destination: String?
+}
+#endif

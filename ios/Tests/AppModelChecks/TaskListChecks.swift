@@ -266,6 +266,7 @@ private final class ServerProtocol: URLProtocol, @unchecked Sendable {
         try await until("analysis") { !model.intelligenceLoading }
         try await Task.sleep(for: .milliseconds(700))
         print("  completing five in a row: \(server.count("GET /api/schedule-intelligence")) analysis, \(server.count("GET /api/agenda")) agenda, \(server.count("GET /api/tasks")) task reads")
+        expect(server.count("GET /api/projects") == 1, "Expected one folder refresh: \(server.requests)")
         expect(server.count("GET /api/schedule-intelligence") == 1 && server.count("GET /api/agenda") == 1 && server.count("GET /api/tasks") == 0, "\(server.requests)")
         expect(model.scheduleIntelligence?.today.tasks == 1 && model.agenda?.tasks.map(\.id) == ["rest"], "The last completion is missing from the result")
         expect(ids(model) == server.complete, "\(ids(model)) is not \(server.complete)")

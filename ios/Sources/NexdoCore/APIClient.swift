@@ -29,6 +29,11 @@ public actor APIClient {
     private let session: URLSession
     private let store: (any SessionStore)?
     private var generation = 0
+    private var requestCount = 0
+    public func takeRequestCount() -> Int {
+        defer { requestCount = 0 }
+        return requestCount
+    }
 
     public init(baseURL: URL, configuration: URLSessionConfiguration = .ephemeral) throws {
         try self.init(baseURL: baseURL, configuration: configuration, store: nil)
@@ -47,7 +52,7 @@ public actor APIClient {
         config.httpShouldSetCookies = true
         self.session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
-    public func request<T: Decodable & Sendable>(_ path: String, method: String = "GET", body: Data? = nil, treatUnauthorizedAsSignedOut: Bool = true, timeout: TimeInterval = 60, contentType: String = "application/json", recover: (@Sendable (Int, Data) -> T?)? = nil) async throws -> T {
+    public func request<T: Decodable & Sendable>(_ path: String, method: String = "GET", body: Data? = nil, treatUnauthorizedAsSignedOut: Bool = true, timeout: TimeInterval = 60, contentType: String = "application/json", taskVersions: String? = nil, agendaVersion: String? = nil, unchanged: T? = nil, recover: (@Sendable (Int, Data) -> T?)? = nil) async throws -> T {
         guard path.hasPrefix("/api/"), let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
               url.host == baseURL.host, url.scheme == "https" else { throw APIError.insecureURL }
         var request = URLRequest(url: url)
@@ -56,10 +61,14 @@ public actor APIClient {
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        if let taskVersions { request.setValue(taskVersions, forHTTPHeaderField: "X-Nexdo-Task-Versions") }
+        if let agendaVersion { request.setValue(agendaVersion, forHTTPHeaderField: "X-Nexdo-Agenda-Version") }
         let started = generation
+        requestCount += 1
         let (data, response) = try await session.data(for: request)
         guard generation == started else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if response.statusCode == 304, agendaVersion != nil, let unchanged { return unchanged }
         if treatUnauthorizedAsSignedOut {
             if response.statusCode == 401 { clearSession(); throw APIError.signedOut }
             // Older deployments redirect expired sessions. Recognize login, but
@@ -92,6 +101,7 @@ public actor APIClient {
         request.setValue(expectedMimeType ?? "application/octet-stream", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         let started = generation
+        requestCount += 1
         let (data, response) = try await session.data(for: request)
         guard generation == started else { throw CancellationError() }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }

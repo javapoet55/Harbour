@@ -1,4 +1,5 @@
 'use client';
+import { sessionChanged } from '@/lib/shared-read';
 
 import { FormEvent, Suspense, useState } from 'react';
 import Image from 'next/image';
@@ -40,6 +41,7 @@ function LoginForm() {
         setError('Those credentials were not accepted.');
         return;
       }
+      sessionChanged();
       router.push(emailTask && emailTask.length <= 100 ? '/execution-center/email?task=' + encodeURIComponent(emailTask) : params.get('executeEmail') === '1' ? '/execution-center/email' : /^[a-f0-9]{64}$/.test(trip) ? '/shopping/agent?list='+trip : agent ? '/shopping/agent' : '/');
       router.refresh();
     } catch {
