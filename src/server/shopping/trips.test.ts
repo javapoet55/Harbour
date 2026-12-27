@@ -1,0 +1,87 @@
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { prisma } from '@/server/db';
+import { mobileSnapshot, shoppingAction, watchTrip } from './service';
+import { family, insights } from './trips';
+
+const [a, b] = [randomUUID(), randomUUID()];
+beforeAll(async () => {
+  for (const id of [a, b])
+    await prisma.user.create({
+      data: { id, name: id, email: id + '@example.com', passwordHash: '', emailVerifiedAt: new Date() },
+    });
+});
+afterAll(async () => {
+  await prisma.user.deleteMany({ where: { id: { in: [a, b] } } });
+});
+const input = {
+  title: 'Trip',
+  date: '2026-12-26',
+  weekly: false,
+  timeZone: 'America/Los_Angeles',
+  budgetCents: 2500,
+  items: [
+    { id: randomUUID(), name: 'Milk', priceCents: 500, quantity: '2', checked: true },
+    { id: randomUUID(), name: 'Rice', checked: false },
+  ],
+};
+async function create() {
+  const r = await shoppingAction(a, { operation: 'create', input });
+  if (!('list' in r) || !r.list) throw Error();
+  return r.list;
+}
+it('keeps links private, requires acceptance, protects owner settings and rejects stale and revoked writes', async () => {
+  const { id } = await create();
+  await shoppingAction(a, { id, operation: 'share' });
+  await family(a, id, { action: 'invite', email: b + '@example.com', role: 'view' });
+  expect((await mobileSnapshot(b)).invites).toHaveLength(1);
+  expect(await watchTrip(b, id, -1)).toEqual({ removed: true });
+  await family(b, id, { action: 'accept' });
+  const view = (await mobileSnapshot(b)).lists[0];
+  expect(view.shareToken).toBeNull();
+  await expect(shoppingAction(b, { operation: 'save', id, input: view, revision: view.revision })).rejects.toThrow();
+  await family(a, id, { action: 'role', target: b, role: 'edit' });
+  const editor = (await mobileSnapshot(b)).lists[0];
+  const change = {
+    operation: 'save',
+    id,
+    revision: editor.revision,
+    input: { ...editor, title: 'Changed', items: [...editor.items, { id: randomUUID(), name: 'Eggs' }] },
+  };
+  await expect(shoppingAction(b, change)).resolves.toMatchObject({
+    list: { title: 'Trip', shareToken: null, changes: [{ message: 'added Eggs' }] },
+  });
+  await expect(shoppingAction(b, change)).rejects.toThrow();
+  await expect(shoppingAction(b, { operation: 'delete', id })).rejects.toThrow();
+  await family(a, id, { action: 'remove', target: b });
+  expect(await watchTrip(b, id, -1)).toEqual({ removed: true });
+  await expect(shoppingAction(b, change)).rejects.toThrow();
+});
+it('replays offline checks without duplicates, rejects changed products and keeps other rows', async () => {
+  const { id, items } = await create();
+  const patch = { id, operation: 'cart', input: [{ ...items[1], original: '1', newQuantity: '3', checked: true }] };
+  await shoppingAction(a, { id, operation: 'check', revision: 0, input: { itemId: items[0].id, checked: false } });
+  for (let i = 0; i < 2; i++)
+    await expect(shoppingAction(a, patch)).resolves.toMatchObject({
+      list: { revision: 2, items: [{ checked: false }, { quantity: '3', checked: true }] },
+    });
+  await expect(
+    shoppingAction(a, {
+      ...patch,
+      input: [{ ...patch.input[0], original: '3', newQuantity: '4', checkChanged: false, checked: false }],
+    }),
+  ).resolves.toMatchObject({ list: { items: [{ checked: false }, { checked: true, quantity: '4' }] } });
+  await expect(shoppingAction(a, { ...patch, input: [{ ...patch.input[0], name: 'Other' }] })).rejects.toThrow();
+});
+it('carries only unchecked items and recommends only real purchases with previous prices', async () => {
+  const { id } = await create();
+  const done = await shoppingAction(a, { operation: 'complete', id, revision: 0, input: { carry: true } });
+  if (!('list' in done) || !done.list) throw Error();
+  expect(done.list.items.map((i) => i.name)).toEqual(['Rice']);
+  expect((await insights(a, done.list.id)).suggestions.map((i) => i.name)).toEqual(['Milk']);
+  const fresh = await create();
+  const stats = await insights(a, fresh.id);
+  expect(stats.estimates[fresh.items[0].id]).toBe(500);
+  expect(stats.suggestions).toEqual([]);
+  expect(stats.spending).toBe(1000);
+});
