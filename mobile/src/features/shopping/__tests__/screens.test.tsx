@@ -883,7 +883,7 @@ describe('Add by Voice: the microphone permission', () => {
 describe('Mobile shopping trips',()=>{
   it.each([
     ['trip-family','Invite a NexDo member'],
-    ['trip-recipes','Review ingredients'],
+    ['trip-recipes','Generate ingredients'],
     ['trip-buy','Due only · 0'],
     ['shopping-start','Keep screen awake'],
   ])('opens %s without writing to the list',async(id,title)=>{
@@ -949,15 +949,22 @@ it('requires permission and review before adding recipe ingredients',async()=>{
   mockPost.mockResolvedValueOnce({list:list({items:[...list().items,rice],revision:8})});
   await render(<DetailWithQueries/>);
   await fireEvent.press(screen.getByTestId('trip-recipes'));
-  await fireEvent.changeText(screen.getByPlaceholderText('Dish name, recipe text or public URL'),'Chicken biryani');
-  await fireEvent.press(screen.getByText('Review ingredients'));
+  await fireEvent.changeText(screen.getByPlaceholderText('Dish name, recipe text or public URL'),'Chicken curry');
+  await fireEvent.press(screen.getByText('−'));
+  await fireEvent.changeText(screen.getByPlaceholderText('Cuisine or region (optional)'),'Kerala');
+  await fireEvent.changeText(screen.getByPlaceholderText('Dietary preferences (optional)'),'Dairy-free');
   expect(post).not.toHaveBeenCalled();
-  await fireEvent.press(screen.getByText('Allow AI sharing for this session'));
-  await fireEvent(screen.getByLabelText('Share this recipe'),'valueChange',true);
-  await fireEvent.press(screen.getByText('Review ingredients'));
+  expect(screen.getByText(/share this dish/)).toBeTruthy();
+  await fireEvent.press(screen.getByText('Generate ingredients'));
   await waitFor(()=>expect(screen.getByText('Add 1 to list')).toBeTruthy());
   expect(mockPost).not.toHaveBeenCalled();
-  expect(post).toHaveBeenCalledWith('/api/shopping/recommendations',expect.objectContaining({servings:4,consent:true}));
+  expect(post).toHaveBeenCalledWith('/api/shopping/recommendations',expect.objectContaining({prompt:'Chicken curry',servings:3,consent:true,cuisine:'Kerala',dietary:'Dairy-free'}),expect.any(Object));
+  expect(useConsent.getState().ai).toBe(false);
+  await fireEvent.changeText(screen.getByLabelText('Rice quantity'),'3');
+  await fireEvent.press(screen.getByText('＋'));
+  expect(screen.getByLabelText('Rice quantity').props.value).toBe('4');
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(mockPost).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByText('Add 1 to list'));
   expect(mockPost).toHaveBeenCalledWith(expect.objectContaining({operation:'save',revision:7,input:expect.objectContaining({items:expect.arrayContaining([expect.objectContaining({name:'Rice'})])})}));
  }finally{

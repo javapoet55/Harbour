@@ -55,3 +55,19 @@ it('requires explicit consent before extracting recipe links',async()=>{
  expect(result.status).toBe(403);
  expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it('previews Chicken curry for 3 servings with regional and dietary preferences and skips existing groceries', async () => {
+  const ingredients = [
+    {name:'Chicken',quantity:600,size:'g'}, {name:'Onion',quantity:2,size:''},
+    {name:'Coconut milk',quantity:1,size:'cup'}, {name:'onion',quantity:1,size:''},
+  ];
+  fetchMock.mockResolvedValue(Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({ingredients})}]}]}));
+  const recipe = {prompt:'Chicken curry',servings:3,cuisine:'Kerala',dietary:'Dairy-free'};
+  const response = await POST(request({...input,...recipe,consent:true,itemNames:[' COCONUT   milk ']}));
+  expect(response.status).toBe(200);
+  expect(JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).input)).toEqual(recipe);
+  expect(await response.json()).toMatchObject({
+    alreadyListed:['Coconut milk'],
+    items:[{name:'Chicken',quantity:'600',size:'g'},{name:'Onion',quantity:'3'}],
+  });
+});
