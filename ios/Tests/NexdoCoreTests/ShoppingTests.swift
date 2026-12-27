@@ -108,3 +108,31 @@ import Testing
     scale.record(id: "onion", quantity: "to taste", servings: 3)
     #expect(scale.quantity(id: "onion", servings: 6) == nil)
 }
+
+@Test func shoppingEditorUnitPrices() {
+    #expect(GroceryItem.unitPrice("4.99") == 499)
+    #expect(GroceryItem.unitPrice("7,5") == 750)
+    #expect(GroceryItem.unitPrice(".05") == 5)
+    #expect(GroceryItem.unitPrice("0") == 0)
+    #expect(GroceryItem.unitPrice("999999.99") == 99999999)
+    for invalid in ["", ".", "-1", "1.234", "1,2.3", "1e3", "1000000", "abc"] {
+        #expect(GroceryItem.unitPrice(invalid) == nil)
+    }
+}
+
+@Test func shoppingEditorCategoryChanges() {
+    var items = [GroceryItem(name:"Dal"), GroceryItem(name:"Beans"), GroceryItem(name:"Milk",category:"Dairy & Eggs")]
+    let defaults = GroceryItem.categoryOptions(items)
+    var draft = ShoppingCategoryDraft()
+    #expect(draft.edit(" all ", replacing:nil, defaults:defaults) == nil)
+    #expect(draft.edit(" pantry ", replacing:nil, defaults:defaults) == nil)
+    #expect(draft.edit("Dry", replacing:"Other", defaults:defaults) == "Dry")
+    #expect(draft.edit("Pulses", replacing:"Dry", defaults:defaults) == "Pulses")
+    #expect(draft.edit(" Lentils ", replacing:nil, defaults:defaults) == "Lentils")
+    #expect(items[1].category == "Other")
+    var edited = items[0]
+    edited.category = "Lentils"
+    draft.apply(edited, to:&items)
+    #expect(items.map(\.category) == ["Lentils", "Pulses", "Dairy & Eggs"])
+    #expect(GroceryItem.categoryOptions(items, startingWith:["Dairy & Eggs"]) == ["Dairy & Eggs", "Lentils", "Pulses"])
+}

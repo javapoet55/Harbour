@@ -350,7 +350,7 @@ struct TripTools: View {
         }
       }
     }
-    ForEach(order, id: \.self) { category in
+    ForEach(GroceryItem.categoryOptions(items, startingWith: order), id: \.self) { category in
       let group = items.filter { !$0.checked && $0.category == category }
       if !group.isEmpty {
         Section {

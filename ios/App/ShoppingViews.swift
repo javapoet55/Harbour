@@ -252,7 +252,7 @@ struct ShoppingDetail:View {
     init(store:ShoppingStore,initial:GroceryList,openSettings:Bool=false){self.store=store;_list=State(initialValue:initial);_settings=State(initialValue:openSettings)}
     private var attachedStoreName: String { (list.storeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private var readOnly:Bool {list.completedAt != nil || list.role=="view" || list.offline==true || pendingCart}
-    private var visibleCategories:[String] {GroceryItem.categories.filter{category in list.items.contains{$0.category==category}}}
+    private var visibleCategories:[String] {GroceryItem.categoryOptions(list.items).filter{category in list.items.contains{$0.category==category}}}
     private var visibleItems:[GroceryItem] {selectedCategory == "All" ? list.items:list.items.filter{$0.category==selectedCategory}}
     var body:some View {
         List {
@@ -400,10 +400,14 @@ struct ShoppingDetail:View {
                     if owner{Button("Delete list",role:.destructive){deleting=true}}
                 }label:{Image(systemName:"ellipsis")}.accessibilityLabel("List options")}
             }
-            .sheet(item:$item){value in ShoppingItemEditor(store:store,initial:value){updated in var next=list;if let index=next.items.firstIndex(where:{$0.id==updated.id}){next.items[index]=updated}else{next.items.append(updated)};save(next)}}
+            .sheet(item:$item){value in
+                ShoppingItemEditor(store:store,initial:value,categories:GroceryItem.categoryOptions(list.items),onSave:saveEditedItem)
+            }
             .sheet(isPresented:$cameraAdd){
-                ShoppingItemEditor(store:store,initial:GroceryItem(name:quick.trimmingCharacters(in:.whitespacesAndNewlines)),launchCamera:true){updated in
-                    var next=list;next.items.append(updated);selectedCategory="All";quick="";save(next)
+                ShoppingItemEditor(store:store,initial:GroceryItem(name:quick.trimmingCharacters(in:.whitespacesAndNewlines)),launchCamera:true,categories:GroceryItem.categoryOptions(list.items)){updated, draft in
+                    quick=""
+                    selectedCategory="All"
+                    saveEditedItem(updated, draft)
                 }
             }
             .sheet(isPresented:$voice){ShoppingVoiceView(store:store){items in var next=list;next.items.append(contentsOf:items);save(next)}}
@@ -523,6 +527,12 @@ struct ShoppingDetail:View {
             if let revision=await store.check(original,itemID:row.id,checked:checked){list.revision=revision;error=nil}
             else {list=original;error=store.error}
         }
+    }
+    private func saveEditedItem(_ updated: GroceryItem, _ draft: ShoppingCategoryDraft) {
+        var next = list
+        draft.apply(updated, to: &next.items)
+        if selectedCategory != "All" { selectedCategory = updated.category }
+        save(next)
     }
     private func delete(_ row:GroceryItem){var next=list;next.items.removeAll{$0.id==row.id};if selectedCategory != "All" && !next.items.contains(where:{$0.category==selectedCategory}){selectedCategory="All"};save(next)}
     private func persistAlternative(_ next: GroceryList) async -> Bool {
@@ -1027,6 +1037,7 @@ private struct GroceryRow:View {
 /// Keep grocery artwork in its original colors, independent of button tint.
 struct GroceryArtwork:View {
     let item:GroceryItem
+    var artworkSize: CGFloat? = nil
     private var words:Set<String> {Set(item.name.lowercased().split{!$0.isLetter}.map(String.init))}
     private var asset:String? {
         if !words.isDisjoint(with:["onion","onions"]){return "grocery-onion"}
@@ -1059,9 +1070,9 @@ struct GroceryArtwork:View {
     }
     var body:some View {
         Group {
-            if let encoded=item.imageData,let data=Data(base64Encoded:encoded),let photo=UIImage(data:data){Image(uiImage:photo).resizable().scaledToFill().frame(width:40,height:44).clipShape(RoundedRectangle(cornerRadius:8))}
+            if let encoded=item.imageData,let data=Data(base64Encoded:encoded),let photo=UIImage(data:data){Image(uiImage:photo).resizable().scaledToFill().frame(width:artworkSize ?? 40,height:artworkSize ?? 44).clipShape(RoundedRectangle(cornerRadius:8))}
             else if let asset {Image(asset).renderingMode(.original).resizable().scaledToFit()}
-            else {Text(fallback).font(.system(size:29))}
-        }.frame(width:40,height:44).accessibilityHidden(true)
+            else {Text(fallback).font(.system(size:(artworkSize ?? 40) * 0.725))}
+        }.frame(width:artworkSize ?? 40,height:artworkSize ?? 44).accessibilityHidden(true)
     }
 }
