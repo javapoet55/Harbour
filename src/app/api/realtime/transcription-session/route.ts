@@ -13,8 +13,12 @@ const headers = { 'Cache-Control': 'private, no-store' };
 async function healthHandlerPOST(req: Request) {
   try {
     const user = await requireUser();
-    if (!allowUnscreenedMedia) return mediaRefusal();
     const consent = await req.json().catch(() => null);
+    if (!allowUnscreenedMedia) {
+      return consent?.scope === 'shopping'
+        ? mediaRefusal('Update NexDo for on-device shopping dictation. For now, tap the text field and use your keyboard microphone or type your items.')
+        : mediaRefusal();
+    }
     if (consent?.consent !== true) return Response.json({ error: 'Allow voice sharing before starting.' }, { status: 400, headers });
     const key = process.env.OPENAI_API_KEY;
     if (!key) return Response.json({ error: 'Live transcription is not configured yet. You can still type your question.' }, { status: 503, headers });

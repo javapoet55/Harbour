@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>NexDo transcribes your task on this iPhone. With your permission, OpenAI interprets the text and speaks the reply.</string>
+    <string>NexDo transcribes shopping lists and tasks on this iPhone. Shopping audio stays on your device. With your permission, OpenAI can interpret task text and speak replies.</string>
     <key>UIBackgroundModes</key>
     <array><string>audio</string></array>
     <key>NSMotionUsageDescription</key>
