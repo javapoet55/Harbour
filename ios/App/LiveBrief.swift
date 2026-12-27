@@ -6,7 +6,8 @@ import UserNotifications
 private struct BriefConfiguration: Decodable, Sendable {
     let enabled: Bool
     let persona, owner: String
-    var name: String { persona.capitalized }
+    var isMeera: Bool { persona.lowercased() == "mira" || persona.lowercased() == "meera" }
+    var name: String { isMeera ? "Meera" : persona.capitalized }
 }
 
 private struct BriefFacts: Codable, Sendable {
@@ -87,6 +88,53 @@ private struct BriefReminders: View {
     }
 }
 
+private struct BriefCardLabel: View {
+    let config: BriefConfiguration
+    let evening: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            if config.isMeera {
+                Image("meera-thumbnail")
+                    .resizable().scaledToFill()
+                    .frame(width: 104, height: 59)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+                    }
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "waveform.circle.fill").font(.largeTitle)
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Talk to \(config.name)").font(.headline)
+                    Text(evening ? "Review today and prepare for tomorrow" : "Plan your day or the week ahead")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.92))
+                    Text("Your Executive Personal Assistant")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.86))
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(12)
+        .foregroundStyle(.white)
+        .background(LinearGradient(colors: [Color(red: 0.1, green: 0.17, blue: 0.34), .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
 struct LiveBriefEntry: View {
     @Environment(AppModel.self) private var model
     @State private var config: BriefConfiguration?
@@ -110,20 +158,9 @@ struct LiveBriefEntry: View {
                     mode = Calendar.current.component(.hour, from: Date()) >= 17 ? "evening" : "morning"
                     presenting = true
                 } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "waveform.circle.fill").font(.largeTitle)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Talk to \(config.name)").font(.headline)
-                            TimelineView(.periodic(from: .now, by: 60)) { tick in
-                                Text(Calendar.current.component(.hour, from: tick.date) >= 17
-                                     ? "Review today and prepare for tomorrow" : "Plan your day or the week ahead").font(.subheadline)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
+                    TimelineView(.periodic(from: .now, by: 60)) { tick in
+                        BriefCardLabel(config: config, evening: Calendar.current.component(.hour, from: tick.date) >= 17)
                     }
-                    .padding().foregroundStyle(.white)
-                    .background(LinearGradient(colors: [Color(red: 0.1, green: 0.17, blue: 0.34), .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
                 }
                 .buttonStyle(.plain)
                 .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config, mode: mode).environment(model) }
