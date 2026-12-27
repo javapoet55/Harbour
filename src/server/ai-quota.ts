@@ -1,3 +1,4 @@
+import { fromZonedTime } from 'date-fns-tz';
 import { prisma } from '@/server/db';
 import { log } from '@/lib/logger';
 import { AI_FEATURE_LABELS, aiQuotaBody } from '@/lib/ai-quota-message';
@@ -18,6 +19,10 @@ export type AiFeature = keyof typeof AI_FEATURES;
 export function aiDailyLimit(feature?: AiFeature) {
   if (feature === 'listen') return 3;
   if (feature === 'assistant') return 25;
+  if (feature === 'live_brief') {
+    const live = Number(process.env.NUANCE_LIVE_DAILY_LIMIT);
+    if (Number.isInteger(live) && live > 0 && live <= 1_000_000) return live;
+  }
   const value = Number(process.env.AI_DAILY_LIMIT ?? '10');
   return Number.isInteger(value) && value > 0 ? value : 10;
 }
@@ -29,10 +34,16 @@ export function quotaDay(timeZone: string, now = new Date()) {
     .formatToParts(at).map((p) => [p.type, p.value]));
   const p = parts(now);
   const day = `${p.year}-${p.month}-${p.day}`;
-  // Seconds left until local midnight; a DST change on that night shifts it by at most an hour.
-  const elapsed = Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second);
-  const resetsAt = new Date(Math.floor(now.getTime() / 1000) * 1000 + (86_400 - elapsed) * 1000);
+  // Resolve tomorrow's local midnight with its own UTC offset, including DST transitions.
+  const tomorrow = new Date(Date.parse(day + 'T00:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+  const resetsAt = fromZonedTime(tomorrow + 'T00:00:00', zone);
   return { day, resetsAt };
+}
+
+// Only a server-side grant can set this per-account, per-day row. It is never a billable feature.
+const bonusKey = 'live_brief_bonus';
+function effectiveLimit(feature: AiFeature, bonus = 0) {
+  return aiDailyLimit(feature) + (feature === 'live_brief' ? Math.max(0, bonus) : 0);
 }
 
 export class AiQuotaError extends Error {
@@ -44,12 +55,19 @@ export class AiQuotaError extends Error {
  * If the quota store cannot be reached the request is refused rather than allowed (fail closed).
  */
 export async function takeAiQuota(user: { id: string; timeZone?: string | null }, feature: AiFeature, now = new Date()) {
-  const limit = aiDailyLimit(feature);
+  let limit = aiDailyLimit(feature);
   const { day, resetsAt } = quotaDay(user.timeZone || 'UTC', now);
   const where = { userId_feature_day: { userId: user.id, feature, day } };
   let taken: number;
   try {
     taken = await prisma.$transaction(async (tx) => {
+      if (feature === 'live_brief') {
+        const bonus = await tx.aiDailyUsage.findUnique({
+          where: { userId_feature_day: { userId: user.id, day, feature: bonusKey } },
+          select: { count: true },
+        });
+        limit = effectiveLimit(feature, bonus?.count);
+      }
       await tx.aiDailyUsage.upsert({ where, create: { userId: user.id, feature, day, count: 0 }, update: {} });
       return (await tx.aiDailyUsage.updateMany({ where: { userId: user.id, feature, day, count: { lt: limit } }, data: { count: { increment: 1 } } })).count;
     });
@@ -79,7 +97,7 @@ export async function aiQuotaStatus(user: { id: string; timeZone?: string | null
   return {
     day, limit, resetsAt: resetsAt.toISOString(),
     features: (Object.keys(AI_FEATURES) as AiFeature[]).map((feature) => {
-      const featureLimit = aiDailyLimit(feature);
+      const featureLimit = effectiveLimit(feature, used.get(bonusKey));
       const count = used.get(feature) ?? 0;
       return { feature, label: AI_FEATURE_LABELS[feature], limit: featureLimit, used: count, remaining: Math.max(0, featureLimit - count) };
     }),

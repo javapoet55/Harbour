@@ -16,6 +16,10 @@ vi.mock('@/server/db', () => {
       if (where.count.gt !== undefined && !(n > where.count.gt)) return { count: 0 };
       store.rows.set(k, n + (data.count.increment ?? 0) - (data.count.decrement ?? 0)); return { count: 1 };
     }),
+    findUnique: vi.fn(async ({ where }: { where: { userId_feature_day: { userId: string; feature: string; day: string } } }) => {
+      const count = store.rows.get(key(where.userId_feature_day));
+      return count === undefined ? null : { count };
+    }),
     findMany: vi.fn(async ({ where }: { where: { userId: string; day: string } }) => [...store.rows].filter(([k]) => k.startsWith(`${where.userId}|`) && k.endsWith(`|${where.day}`)).map(([k, count]) => ({ feature: k.split('|')[1], count }))),
   };
   return { prisma: { aiDailyUsage, $transaction: async (fn: (tx: unknown) => unknown) => fn({ aiDailyUsage }) } };
@@ -29,6 +33,27 @@ const NOON = new Date('2026-11-21T20:00:00Z'); // 12:00 PM in Los Angeles
 beforeEach(() => { store.rows.clear(); store.down = false; delete process.env.AI_DAILY_LIMIT; });
 
 describe('daily AI quota', () => {
+  it('scopes a demo grant to one account, one local day and live briefs only', async () => {
+    vi.stubEnv('NUANCE_LIVE_DAILY_LIMIT', '12');
+    try {
+      store.rows.set('u1|live_brief_bonus|2026-11-21', 10);
+      const status = async (who = user, at = NOON) =>
+        (await aiQuotaStatus(who, at)).features.find(f => f.feature === 'live_brief');
+      expect(await status()).toMatchObject({ remaining: 22, limit: 22 });
+      expect(await status({ ...user, id: 'other' })).toMatchObject({ remaining: 12 });
+      expect(await status(user, new Date('2026-11-22T08:00:00Z'))).toMatchObject({ remaining: 12 });
+      expect((await aiQuotaStatus(user, NOON)).features.find(f => f.feature === 'dictation')?.limit).toBe(10);
+      for (let i = 0; i < 22; i++) await takeAiQuota(user, 'live_brief', NOON);
+      await expect(takeAiQuota(user, 'live_brief', NOON)).rejects.toMatchObject({ limit: 22 });
+      expect(await status()).toMatchObject({ remaining: 0 });
+      await refundAiQuota(user, 'live_brief', NOON);
+      expect(await status()).toMatchObject({ remaining: 1 });
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('shows the actual next Pacific midnight when clocks change', () => {
+    expect(quotaDay(user.timeZone, new Date('2026-03-08T08:30:00Z')).resetsAt.toISOString()).toBe('2026-03-09T07:00:00.000Z');
+    expect(quotaDay(user.timeZone, new Date('2026-11-01T07:30:00Z')).resetsAt.toISOString()).toBe('2026-11-02T08:00:00.000Z');
+  });
   it('allows 25 Ask NexDo questions per local day, then refuses with the reset time', async () => {
     for (let i = 0; i < 25; i++) await takeAiQuota(user, 'assistant', NOON);
     const refused = await takeAiQuota(user, 'assistant', NOON).catch((e) => e);
