@@ -71,3 +71,25 @@ it('previews Chicken curry for 3 servings with regional and dietary preferences 
     items:[{name:'Chicken',quantity:'600',size:'g'},{name:'Onion',quantity:'3'}],
   });
 });
+
+it('recognizes all 14 saved ingredients when Chicken curry is generated again for three', async () => {
+  const itemNames = ['chicken thighs', 'Onion', 'garlic cloves', 'ginger', 'tomato paste',
+    'coconut milk', 'curry powder', 'ground cumin', 'ground coriander', 'turmeric',
+    'vegetable oil', 'salt', 'black pepper', 'fresh cilantro'];
+  const ingredients = ['Chicken thigh', 'onions', 'Garlic', 'fresh ginger root', 'tomato paste',
+    'coconut milk', 'curry powder', 'cumin', 'coriander powder', 'turmeric powder',
+    'vegetable oil', 'salt', 'ground black pepper', 'cilantro', 'clove of garlic']
+    .map(name => ({name, quantity:3, size:'cloves'}));
+  fetchMock.mockResolvedValue(Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({ingredients})}]}]}));
+  const response = await POST(request({...input, prompt:'Chicken curry', servings:3, consent:true, itemNames}));
+  expect(await response.json()).toEqual({alreadyListed:itemNames, items:[]});
+});
+
+it('keeps distinct forms and genuinely missing groceries selectable', async () => {
+  const names = ['garlic powder','coriander seeds','dried cilantro','chicken breast','coconut cream'];
+  const ingredients = names.map(name => ({name, quantity:1, size:'tsp'}));
+  fetchMock.mockResolvedValue(Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({ingredients})}]}]}));
+  const response = await POST(request({...input, prompt:'Chicken curry', servings:3, consent:true,
+    itemNames:['garlic cloves','ground coriander','fresh cilantro','chicken thighs','coconut milk']}));
+  expect(await response.json()).toMatchObject({alreadyListed:[],items:names.map(name=>({name}))});
+});
