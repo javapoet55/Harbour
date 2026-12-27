@@ -53,6 +53,7 @@ import * as Crypto from 'expo-crypto';
 
 import type { GroceryItem, GroceryList } from '../../../api/shopping';
 import { ApiError } from '../../../api/client';
+import { completionSummary, ShoppingCompletionView } from '../CompletionView';
 import { shoppingStore } from '../store';
 import { shoppingApi } from '../../../api/shopping';
 import { VOICE_MESSAGES } from '../voice';
@@ -441,6 +442,21 @@ describe('List detail', () => {
     await waitFor(() => expect(screen.getByTestId('list-counts').props.children).toBe('1 added · 1 item'));
   });
 
+  it.each([
+    [19, 11, 'Your 8 remaining items are ready for next time.'],
+    [2, 1, 'Your 1 remaining item is ready for next time.'],
+  ] as const)('summarizes %i items with %i purchased using the finished list', async (total, purchased, message) => {
+    const items = Array.from({ length: total }, (_, i) => ({ checked: i < purchased }));
+    const summary = completionSummary({ title: 'Groceries', items }, { completedAt: '2026-12-26T22:00:00Z' });
+    await render(<ShoppingCompletionView summary={summary} onDone={jest.fn()} onUseAgain={jest.fn()} />);
+    expect(screen.getByText('Groceries')).toBeTruthy();
+    expect(screen.getByTestId('metric-purchased')).toHaveTextContent(String(purchased) + 'Purchased');
+    expect(screen.getByTestId('metric-total')).toHaveTextContent(String(total) + 'Total items');
+    expect(screen.getByTestId('metric-saved')).toHaveTextContent(String(total - purchased) + 'Saved');
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.getByText('Use This List Again')).toBeTruthy();
+  });
+
   it('asks with the singular when one item is left', async () => {
     load([list({ items: [item(), item({ id: 'banana', name: 'bananas', checked: true })] })]);
     mockParams = { id: 'l1' };
@@ -467,13 +483,12 @@ describe('List detail', () => {
     });
     await waitFor(() => expect(screen.getByTestId('shopping-completion')).toBeTruthy());
     expect(mockPost.mock.calls[0][0]).toMatchObject({ operation: 'complete', id: 'l1', revision: 7 });
-    expect(screen.getByText('Great job for saving a branch on a tree!')).toBeTruthy();
-    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByText('ONE LIST. No Paper.')).toBeTruthy();
     expect(screen.getByTestId('completion-list-name').props.children).toBe('Parity Shopping List');
     expect(screen.getByTestId('metric-purchased')).toHaveTextContent('0Purchased');
     expect(screen.getByTestId('metric-total')).toHaveTextContent('2Total items');
     expect(screen.getByTestId('metric-saved')).toHaveTextContent('2Saved');
-    expect(screen.getByText('Your unchecked items are safely kept in this list.')).toBeTruthy();
+    expect(screen.getByText('Your 2 remaining items are ready for next time.')).toBeTruthy();
     expect(screen.getByText('View Next Shopping List')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('shopping-completion-use-again'));
     expect(screen.queryByTestId('shopping-completion')).toBeNull();
@@ -491,7 +506,7 @@ describe('List detail', () => {
     await fireEvent.press(screen.getByTestId('shopping-complete-trip'));
     await waitFor(() => expect(screen.getByTestId('shopping-completion')).toBeTruthy());
     expect(alert).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('metric-saved')).toBeNull();
+    expect(screen.getByTestId('metric-saved')).toHaveTextContent('0Saved');
     expect(screen.getByText('Everything on your list is taken care of.')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('shopping-completion-use-again'));
     await waitFor(() => expect(screen.getByTestId('new-list-sheet')).toBeTruthy());
