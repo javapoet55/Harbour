@@ -9,13 +9,19 @@ import { logoForSave } from './listLogo';
 /** `GroceryItem.categories` (ShoppingList.swift:28), in Swift's section order. */
 export const CATEGORIES = ['Produce', 'Dairy & Eggs', 'Meat & Seafood', 'Bakery', 'Pantry', 'Frozen', 'Drinks', 'Household', 'Other'] as const;
 
+/** Nutrition suggestions store their attribution as a standalone line in the notes field. */
+export function listNotes(notes: string): string {
+  return notes.split(/[\r\n]+/).map((line) => line.trim())
+    .filter((line) => line && line.toLowerCase() !== 'suggested by nexdo').join('\n');
+}
+
 /** A keyboard may supply trailing punctuation when the user dictates a search. */
 export function searchItems(items: GroceryItem[], query: string): GroceryItem[] {
   const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const terms = normalize(query).split(/[\s\p{P}]+/u).filter(Boolean);
   if (terms.length === 0) return items;
   return items.filter((item) => {
-    const text = normalize([item.name, item.brand, item.category, item.notes].join(' '));
+    const text = normalize([item.name, item.brand, item.category, listNotes(item.notes)].join(' '));
     return terms.every((term) => text.includes(term));
   });
 }

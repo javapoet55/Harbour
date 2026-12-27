@@ -500,8 +500,14 @@ export default function ShoppingDetailScreen() {
               {visibleItems.map((row, index) => (
                 <SwipeToDelete disabled={readOnly} key={row.id} onDelete={() => deleteRow(row)} testID={`grocery-row-${row.id}`}>
                   <View style={styles.itemRow}>
-                    <GroceryRow readOnly={readOnly} row={row} onToggle={() => void toggle(row)} onEdit={() => setItem(row)} onAlternatives={() => setAlternativesFor(row)} />
-                    {row.priceCents!=null&&!list.completedAt&&<Pressable onPress={()=>open('Budget & cart')} accessibilityRole="button" style={{paddingVertical:8}}><Text style={{color:theme.colors.link}}>{'$'+(row.priceCents/100).toFixed(2)+' each'}</Text></Pressable>}
+                    <GroceryRow
+                      readOnly={readOnly}
+                      row={row}
+                      onToggle={() => void toggle(row)}
+                      onEdit={() => setItem(row)}
+                      onAlternatives={() => setAlternativesFor(row)}
+                      onPrice={list.completedAt ? undefined : () => open('Budget & cart')}
+                    />
                     <OfferBadge itemId={row.id} chosen={row.chosenOffer} name={row.name} matches={snapshot?.matches} onPress={() => openOffers(row.id)} />
                   </View>
                   {index < visibleItems.length - 1 ? (
