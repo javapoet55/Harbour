@@ -1,5 +1,5 @@
-import {ingredientKey} from './ingredient-key';
-import {randomUUID} from 'node:crypto';
+import {ingredientKey, listedIngredients} from './ingredient-key';
+import {createHash, randomUUID} from 'node:crypto';
 import {fetchArticle} from '@/server/listen-article';
 import {categoryFor} from '@/server/shopping/domain';
 import { blockedInput, blockedResponse } from '@/lib/prompt-policy';
@@ -13,7 +13,14 @@ import { blockedAssistantTurn, detectPolicyViolation } from '@/lib/llm-guard';
 const headers = { 'Cache-Control': 'private, no-store' };
 const inputSchema = z.object({ dietary:z.string().trim().max(200).optional(), cuisine:z.string().trim().max(100).optional(), consent:z.boolean().optional(),servings:z.number().int().min(1).max(12).optional(), prompt: z.string().trim().min(1).max(4000), listName: z.string().max(200), itemNames: z.array(z.string().max(120)).max(500) });
 const answerSchema = z.object({ summary: z.string().min(1).max(1500), suggestions: z.array(z.string().min(1).max(600)).min(1).max(8) });
-const attempts = new Map<string, { start: number; count: number; busy: boolean }>();
+type Usage = {
+  start: number;
+  count: number;
+  busy: boolean;
+  lastRecipe?: { key: string; ingredients: string[] };
+};
+const attempts = new Map<string, Usage>();
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 async function recommend(req: Request) {
   let charged: { id: string; timeZone?: string | null } | null = null;
   try {
@@ -28,8 +35,21 @@ async function recommend(req: Request) {
     if(recipe && !parsed.data.consent)return Response.json({error:'Allow recipe sharing before continuing.'},{status:403,headers});
     const now = Date.now();
     for (const [id, usage] of attempts) if (now - usage.start > 3600000 && !usage.busy) attempts.delete(id);
-    const usage = attempts.get(user.id) ?? { start: now, count: 0, busy: false };
+    const usage: Usage = attempts.get(user.id) ?? { start: now, count: 0, busy: false };
     if (usage.busy || usage.count >= 30) return Response.json({ error: 'Please wait before requesting more recommendations.' }, { status: 429, headers });
+    // Within the current per-user hour, a completed recipe should not turn into
+    // a different shopping list. Keep only fingerprints, never prompts or quantities.
+    const { prompt, cuisine, dietary, listName, itemNames } = parsed.data;
+    const recipeKey = recipe && !/^https?:\/\//i.test(prompt)
+      ? digest(JSON.stringify([prompt.toLowerCase(), recipe, cuisine, dietary, listName])) : null;
+    const existing = listedIngredients(itemNames);
+    if (recipeKey && usage.lastRecipe?.key === recipeKey) {
+      const byDigest = new Map([...existing].map(([key, saved]) => [digest(key), saved]));
+      const matches = usage.lastRecipe.ingredients.map(key => byDigest.get(key));
+      if (matches.every(Boolean)) {
+        return Response.json({alreadyListed:[...new Set(matches)], items:[]}, {headers});
+      }
+    }
     await takeAiQuota(user, 'shopping_suggestions'); charged = user;
     usage.count++; usage.busy = true; attempts.set(user.id, usage);
     try {
@@ -61,20 +81,23 @@ async function recommend(req: Request) {
         const {ingredients}=z.object({ingredients:z.array(z.object({name:z.string().trim().min(1).max(120),quantity:z.number().positive().max(10000),size:z.string().trim().max(80)})).max(60)}).parse(JSON.parse(text));
         if(blockedInput(ingredients))return blockedResponse();
         const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
-        const existing = new Map(parsed.data.itemNames.map(item => [ingredientKey(item), item.trim()]));
+
         const alreadyListed = new Map<string,string>();
         const unique=new Map<string,typeof ingredients[number]>();
         for(const i of ingredients){
           const name = ingredientKey(i.name);
           const saved = existing.get(name);
           if (saved !== undefined) {
-            alreadyListed.set(name, normalize(saved) === normalize(i.name) ? i.name : saved);
+            alreadyListed.set(ingredientKey(saved), normalize(saved) === normalize(i.name) ? i.name : saved);
             continue;
           }
           const key=JSON.stringify([name,normalize(i.size)]);
           const old=unique.get(key);
           if(old)old.quantity+=i.quantity;
           else unique.set(key,i);
+        }
+        if (recipeKey && ingredients.length) {
+          usage.lastRecipe = {key: recipeKey, ingredients: ingredients.map(i => digest(ingredientKey(i.name)))};
         }
         return Response.json({alreadyListed:[...alreadyListed.values()],items:Array.from(unique.values(),i=>({...i,id:randomUUID(),quantity:String(+i.quantity.toFixed(4)),category:categoryFor(i.name),notes:'',checked:false}))},{headers});
       }

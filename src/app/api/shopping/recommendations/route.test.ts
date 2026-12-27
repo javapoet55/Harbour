@@ -93,3 +93,20 @@ it('keeps distinct forms and genuinely missing groceries selectable', async () =
     itemNames:['garlic cloves','ground coriander','fresh cilantro','chicken thighs','coconut milk']}));
   expect(await response.json()).toMatchObject({alreadyListed:[],items:names.map(name=>({name}))});
 });
+
+it('reuses a fully listed recipe only for the same user, list and request, checking the current list each time', async () => {
+  const dish = {...input, prompt:'Chicken curry', servings:3, consent:true, itemNames:['chicken thighs','tomato paste']};
+  const ingredients = ['chicken','tomato paste','garlic'].map(name=>({name,quantity:1,size:''}));
+  fetchMock.mockImplementation(async()=>Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({ingredients})}]}]}));
+  const first = await POST(request(dish));
+  expect(await first.json()).toMatchObject({alreadyListed:dish.itemNames,items:[{name:'garlic'}]});
+  const full = {...dish,itemNames:[...dish.itemNames,'garlic cloves']};
+  expect(await (await POST(request(full))).json()).toEqual({alreadyListed:full.itemNames,items:[]});
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await POST(request(dish));
+  await POST(request({...full,dietary:'no dairy'}));
+  await POST(request({...full,listName:'Other'}));
+  auth.requireUser.mockResolvedValue({id:crypto.randomUUID()});
+  await POST(request({...full,listName:'Other'}));
+  expect(fetchMock).toHaveBeenCalledTimes(5);
+});
