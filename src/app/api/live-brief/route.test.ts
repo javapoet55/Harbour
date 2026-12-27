@@ -171,6 +171,19 @@ describe('live brief', () => {
       await prisma.task.deleteMany({ where: { userId: owner, title } });
     }
   });
+  it('switches from overlaps to overdue cards with the current total', async () => {
+    const title = 'Past deadline';
+    await prisma.task.create({ data: { userId: owner, title, status: 'PLANNED', dueAt: new Date(+time - 60000) } });
+    try {
+      const conflicts = await liveFacts(owner, zone, { kind: 'conflicts' }, time);
+      expect(conflicts).toMatchObject({ heading: 'Overlaps', total: 1 });
+      const overdue = await liveFacts(owner, zone, { kind: 'overdue' }, time);
+      expect(overdue).toMatchObject({ heading: 'Overdue', total: 1, cards: [{ title }] });
+      expect(overdue.cards[0].detail).toContain('Due ');
+    } finally {
+      await prisma.task.deleteMany({ where: { userId: owner, title } });
+    }
+  });
   it('places the UTC boundary in the correct day and detects conflicts', async () => {
     const facts = (kind: 'schedule' | 'conflicts' | 'free_time' | 'brief', date: string) =>
       liveFacts(owner, zone, { kind, date }, time);
@@ -246,7 +259,8 @@ describe('live brief', () => {
   const create = { kind: 'task', action: 'create', title: 'Review budget' };
   it('offers only proposal and read tools on iPhone, never a confirmation tool', async () => {
     await post({ supportsChanges: true });
-    const tools = JSON.parse(remote.mock.calls[0][1].body).interface_setup.delegation.responses.tools;
+    const { tools, instructions } = JSON.parse(remote.mock.calls[0][1].body).interface_setup.delegation.responses;
+    expect(instructions).toContain('read_schedule kind overdue');
     expect(tools.map((t: { name: string }) => t.name)).toEqual(['read_schedule', 'propose_change']);
     const tool = { name: 'propose_change', arguments: create };
     expect((await post({ tool })).status).toBe(400);

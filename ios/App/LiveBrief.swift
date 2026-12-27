@@ -18,6 +18,9 @@ private struct BriefConfiguration: Decodable, Sendable {
 private struct BriefFacts: Codable, Sendable {
     struct Card: Codable, Sendable { let title, detail: String }
     let heading, localNow, timeZone: String
+    var cardHeading: String {
+        ["Overdue", "Overlaps", "Open tasks", "Matches"].contains(heading) ? "\(heading) (\(total))" : heading
+    }
     let cards: [Card]
     let warnings: [String]
     let total: Int
@@ -261,7 +264,8 @@ private struct BriefConversation: View {
                     Text(call.caption.isEmpty ? "Interrupt anytime or type a question." : call.caption)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let facts = call.facts {
-                        Text("\(facts.heading) · \(facts.timeZone)").font(.caption).foregroundStyle(.secondary)
+                        Text("\(facts.cardHeading) · \(facts.timeZone)").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("brief.cards.heading")
                         ForEach(facts.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
                         ScrollView(.horizontal) {
                             HStack {
@@ -453,6 +457,9 @@ private struct ChangeReply: Decodable, Sendable {
     private var parts: [String] = []
     private var pending: [String: [[String: Any]]] = [:]
     private var handled = Set<String>()
+    private var delegations: [String: BriefTurn] = [:]
+    private var overdueRead: Task<BriefFacts, Error>?
+    private var cardFallback: Task<Void, Never>?
     private var turn = BriefTurn()
     private var work: Task<Void, Never>?
     private var receivingSpeech = false
@@ -461,6 +468,11 @@ private struct ChangeReply: Decodable, Sendable {
     // Transcript fragments can arrive while a lookup is in flight. Finish the
     // tool exchange even if a new utterance starts, or Nuance waits for its result.
     private func nextTurn() {
+        cardFallback?.cancel()
+        cardFallback = nil
+        overdueRead = nil
+        facts = nil
+        caption = ""
         turn = BriefTurn()
         receivingSpeech = false
     }
@@ -589,7 +601,7 @@ private struct ChangeReply: Decodable, Sendable {
         active = false; ready = false; muted = false; toggling = false; admitted = false
         caption = ""; notice = message; conversation = ""
         work?.cancel(); work = nil
-        pending.removeAll(); nextTurn(); parts.removeAll(); handled.removeAll()
+        pending.removeAll(); delegations.removeAll(); nextTurn(); parts.removeAll(); handled.removeAll()
         if let previous {
             Task {
                 _ = try? await previous.localParticipant.setMicrophone(enabled: false)
@@ -630,7 +642,8 @@ private struct ChangeReply: Decodable, Sendable {
     func ask(_ text: String) {
         guard let room else { return }
         nextTurn()
-        lastActivity = Date(); caption = ""; notice = ""
+        finishQuestion(text)
+        lastActivity = Date(); notice = ""
         Task {
             do {
                 try await stopSpeech(in: room)
@@ -692,13 +705,14 @@ private struct ChangeReply: Decodable, Sendable {
             if !receivingSpeech {
                 nextTurn()
                 receivingSpeech = true
-                caption = ""
             }
+            turn.appendInput(event["delta"] as? String ?? "")
             lastActivity = Date()
         case "session.input_transcript.done":
             // A correction is still the same question.
             if !receivingSpeech, !(event["replaces_event_id"] is String) { nextTurn() }
             receivingSpeech = false
+            finishQuestion(event["text"] as? String ?? event["transcript"] as? String)
             lastActivity = Date()
         case "session.output_transcript.delta":
             lastActivity = Date()
@@ -713,14 +727,17 @@ private struct ChangeReply: Decodable, Sendable {
             notice = "I couldn’t check that. Please ask again."
         case "response.event":
             guard let id = event["delegation_id"] as? String, let inner = event["event"] as? [String: Any] else { return }
+            // A delegation can finish after the next utterance has started.
+            if delegations[id] == nil { delegations[id] = turn }
             if inner["type"] as? String == "response.output_item.done",
                let item = inner["item"] as? [String: Any], item["type"] as? String == "function_call",
                let key = item["call_id"] as? String, handled.insert(key).inserted {
                 pending[id, default: []].append(item)
             }
-            if inner["type"] as? String == "response.completed", let calls = pending.removeValue(forKey: id) {
+            if inner["type"] as? String == "response.completed" {
+                guard let question = delegations.removeValue(forKey: id),
+                      let calls = pending.removeValue(forKey: id) else { return }
                 let previous = work
-                let question = turn
                 work = Task {
                     await previous?.value
                     guard !Task.isCancelled, self.room === room else { return }
@@ -747,9 +764,7 @@ private struct ChangeReply: Decodable, Sendable {
                 }
                 guard self.room === room else { return }
                 review = nil; saving = false; notice = result.message
-                if result.saved == true { facts = nil }
                 nextTurn()
-                caption = ""
                 try? await publish(["type": "response.create", "response": [
                     "instructions": "Report this NexDo result once. Do not call tools. " + result.message
                 ]], to: room)
@@ -762,6 +777,37 @@ private struct ChangeReply: Decodable, Sendable {
         }
     }
 
+    private func finishQuestion(_ text: String?) {
+        turn.finalizeInput(text)
+        cardFallback?.cancel()
+        let question = turn
+        guard question.asksOverdue, let api, let zone = session?.facts.timeZone else { return }
+        if facts?.heading != "Overdue" { facts = nil }
+        // Meera can speak a count from the opening brief without delegating a read.
+        // Populate the cards silently, sharing the same request with a delegated read.
+        cardFallback = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+                guard question === turn, facts == nil else { return }
+                let result = try await readFacts(["kind": "overdue"], question: question, api: api, zone: zone)
+                guard !Task.isCancelled, question === turn, facts == nil else { return }
+                facts = result
+            } catch { /* A missing card must never trigger an extra spoken reply. */ }
+        }
+    }
+
+    private func readFacts(_ args: [String: Any], question: BriefTurn, api: APIClient, zone: String) async throws -> BriefFacts {
+        let share = question === turn && args["kind"] as? String == "overdue" && args["query"] == nil
+        if share, let overdueRead { return try await overdueRead.value }
+        let body: [String: Any] = ["owner":owner, "consent":true, "timeZone":zone, "tool":["name":"read_schedule","arguments":args]]
+        let data = try JSONSerialization.data(withJSONObject: body)
+        let request = Task<BriefFacts, Error> {
+            try await api.request("/api/live-brief", method:"POST", body: data, timeout:15)
+        }
+        if share { overdueRead = request }
+        return try await request.value
+    }
+
     private func answer(_ calls: [[String: Any]], question: BriefTurn, room: Room) async {
         guard let api, let zone = session?.facts.timeZone else { return }
         let shouldSpeak = question.claimReply()
@@ -771,7 +817,8 @@ private struct ChangeReply: Decodable, Sendable {
                 guard self.room === room, let id = item["call_id"] as? String else { return }
                 var output = #"{"error":{"message":"Schedule unavailable. Do not guess."}}"#
                 if let name = item["name"] as? String, ["read_schedule", "propose_change"].contains(name), let raw = item["arguments"] as? String,
-                   let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+                   let original = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+                    let args = name == "read_schedule" ? question.readArguments(original) : original
                     let key = try BriefTurn.key(["name": name, "arguments": args])
                     if let cached = question[key] {
                         output = cached
@@ -797,17 +844,19 @@ private struct ChangeReply: Decodable, Sendable {
                         output = String(decoding: try JSONEncoder().encode(["message": message]), as: UTF8.self)
                         question[key] = output
                     } else {
-                        let body: [String: Any] = ["owner":owner, "consent":true, "timeZone":zone, "tool":["name":"read_schedule","arguments":args]]
                         do {
-                            let result: BriefFacts = try await api.request("/api/live-brief", method:"POST", body: JSONSerialization.data(withJSONObject:body), timeout:15)
+                            let result = try await readFacts(args, question: question, api: api, zone: zone)
                             guard self.room === room else { return }
                             try Task.checkCancellation()
-                            if question === turn { facts = result; notice = "" }
+                            if question === turn && (!question.asksOverdue || result.heading == "Overdue") {
+                                facts = result
+                                notice = ""
+                            }
                             output = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
                             question[key] = output
                         } catch APIError.signedOut { stop("Please sign in again."); return }
                         catch APIError.server(409, _) { stop("Account or time zone changed. Restart the brief."); return }
-                        catch { if !Task.isCancelled { notice = "Schedule unavailable. Please try again." } }
+                        catch { if !Task.isCancelled, question === turn { notice = "Schedule unavailable. Please try again." } }
                     }
                 }
                 try Task.checkCancellation()
