@@ -61,6 +61,13 @@ public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
         let foods: Set<String> = ["mango", "mangoes", "tofu", "snack", "snacks", "fruit", "vegetable", "vegetables", "apple", "apples", "banana", "bananas", "orange", "oranges", "tomato", "tomatoes", "potato", "potatoes", "onion", "onions", "carrot", "carrots", "avocado", "avocados", "spinach", "lettuce", "broccoli", "berry", "berries", "strawberries", "grapes", "lemon", "lime", "pepper", "peppers", "milk", "egg", "eggs", "cheese", "yogurt", "butter", "bread", "bagel", "bagels", "tortilla", "rice", "pasta", "flour", "sugar", "salt", "olive", "canola", "sauce", "beans", "lentils", "cereal", "oats", "honey", "chicken", "beef", "pork", "salmon", "fish", "shrimp", "turkey", "coffee", "tea", "juice", "soda", "water", "nuts", "almonds", "chocolate", "chips", "crackers", "cookies", "soup"]
         return !words.isDisjoint(with: foods)
     }
+    /// Nutrition suggestions store their attribution as a standalone line in the notes field.
+    public var listNotes: String {
+        notes.split(whereSeparator: { $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0.lowercased() != "suggested by nexdo" }
+            .joined(separator: "\n")
+    }
     public var amountLabel:String {
         guard !size.isEmpty else{return quantity}
         if size.first?.isNumber == true{return quantity == "1" ? size:quantity+" × "+size}
@@ -211,7 +218,7 @@ public extension GroceryList {
         let terms = query.split { $0.isWhitespace || $0.isPunctuation }.map(String.init)
         guard !terms.isEmpty else { return items }
         return items.filter { item in
-            let text = [item.name, item.brand ?? "", item.category, item.notes].joined(separator: " ")
+            let text = [item.name, item.brand ?? "", item.category, item.listNotes].joined(separator: " ")
             return terms.allSatisfy { text.localizedStandardContains($0) }
         }
     }

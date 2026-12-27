@@ -11,7 +11,7 @@ import { withAlpha } from '../../components/SignInBackdrop';
 import { Text } from '../../components/Text';
 import { brand, isAndroid, linearGradientStops, useTheme } from '../../theme';
 import { systemColors, type IconName } from '../moments/components';
-import { amountLabel, artworkFor, supportsFoodAlternatives, type GroceryAsset } from './model';
+import { amountLabel, artworkFor, listNotes, supportsFoodAlternatives, type GroceryAsset } from './model';
 
 /** The five bundled illustrations (ios/Media.xcassets/grocery-*.imageset), downscaled from 1254 px to 256 px: they draw at 44 dp, 176 px even at xxxhdpi. */
 export const GROCERY_ASSETS: Record<GroceryAsset, ImageSourcePropType> = {
@@ -113,24 +113,24 @@ export function ShoppingIcon() {
   );
 }
 
-/**
- * `GroceryRow` (ios/App/ShoppingViews.swift:612-642): a square checkbox, the artwork and text as an
- * edit button, and a blue star that opens Item Alternatives — three separate targets. Shopping Detail
- * passes `readOnly: false` even for a completed list (`:274`); saving one creates a new list (`:365-373`).
- */
+/** The price opens Budget & cart independently of the edit, checkbox and alternatives targets. */
 export function GroceryRow({
   row,
   readOnly = false,
   onToggle,
   onEdit,
   onAlternatives,
+  onPrice,
 }: {
   row: GroceryItem;
   readOnly?: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onAlternatives: () => void;
+  onPrice?: () => void;
 }) {
+  const notes = listNotes(row.notes);
+  const amount = amountLabel(row);
   const theme = useTheme();
   return (
     <View style={styles.row}>
@@ -146,20 +146,38 @@ export function GroceryRow({
       >
         <Ionicons name={row.checked ? 'checkbox' : 'square-outline'} size={22} color={row.checked ? brand.nexdoBlue : withAlpha(theme.colors.secondary, 0.65)} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${row.name}`} disabled={readOnly} onPress={onEdit} style={styles.rowBody} testID={`grocery-edit-${row.id}`}>
-        <GroceryArtwork item={row} />
-        <View style={styles.rowText}>
-          <Text style={[styles.name, { color: theme.colors.ink, textDecorationLine: row.checked ? 'line-through' : 'none' }]}>{row.name}</Text>
-          <Text style={[styles.caption, { color: theme.colors.secondary }]} testID={`grocery-amount-${row.id}`}>
-            {amountLabel(row)}
-          </Text>
-          {row.notes !== '' ? (
-            <Text numberOfLines={1} style={[styles.caption2, { color: theme.colors.secondaryLabel }]}>
-              {row.notes}
-            </Text>
-          ) : null}
+      <View style={styles.rowBody}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${row.name}`}
+          accessibilityValue={{ text: [amount, notes].filter(Boolean).join(', ') }}
+          disabled={readOnly}
+          onPress={onEdit}
+          style={StyleSheet.absoluteFill}
+          testID={`grocery-edit-${row.id}`}
+        />
+        <View pointerEvents="none">
+          <GroceryArtwork item={row} />
         </View>
-      </Pressable>
+        <View style={styles.rowText} pointerEvents="box-none">
+          <Text accessible={false} pointerEvents="none" style={[styles.name, { color: theme.colors.ink, textDecorationLine: row.checked ? 'line-through' : 'none' }]}>{row.name}</Text>
+          <View style={styles.amountLine} pointerEvents="box-none" testID={`grocery-details-${row.id}`}>
+            <Text accessible={false} pointerEvents="none" style={[styles.caption, { color: theme.colors.secondary }]} testID={`grocery-amount-${row.id}`}>
+              {amount}
+            </Text>
+            {row.priceCents != null && onPrice && (
+              <Pressable accessibilityRole="button" accessibilityHint="Opens Budget & cart" onPress={onPrice} hitSlop={4}>
+                <Text style={[styles.caption, { color: theme.colors.link }]}>{`$${(row.priceCents / 100).toFixed(2)} each`}</Text>
+              </Pressable>
+            )}
+          </View>
+          {notes !== '' && (
+            <Text accessible={false} pointerEvents="none" numberOfLines={1} style={[styles.caption2, { color: theme.colors.secondaryLabel }]}>
+              {notes}
+            </Text>
+          )}
+        </View>
+      </View>
       {/* Food only (`if row.supportsFoodAlternatives`, ShoppingViews.swift:855). */}
       {supportsFoodAlternatives(row) ? (
         <Pressable
@@ -396,6 +414,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 5 },
   rowBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
   rowText: { flex: 1, gap: 3 },
+  amountLine: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 12, rowGap: 3 },
   // `.subheadline.weight(.semibold)`, `.caption`, `.caption2`
   name: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   caption: { fontSize: 12, lineHeight: 16 },

@@ -11,6 +11,29 @@ import XCTest
         XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 15))
     }
     func openList(){app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Weekly Shopping List")).firstMatch.tap();XCTAssertTrue(app.navigationBars["Shopping List"].waitForExistence(timeout:5))}
+    func testUnitPriceOpensBudgetAndItemStillOpensEditor() {
+        app.terminate()
+        app.launchArguments.append("-shopping-unit-price-preview")
+        app.launch()
+        XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 15))
+        openList()
+        let edit = app.buttons["Edit Bananas"]
+        let price = app.buttons["$4.99 each"]
+        reveal(price)
+        XCTAssertTrue(price.isHittable)
+        XCTAssertEqual(edit.value as? String, "6")
+        XCTAssertFalse(app.staticTexts["Suggested by NexDo"].exists)
+        XCTAssertEqual(app.buttons["Edit Tomatoes"].value as? String, "4, Organic")
+        XCTAssertGreaterThan(price.frame.minX, edit.frame.minX)
+        XCTAssertLessThanOrEqual(price.frame.maxY, edit.frame.maxY + 1)
+        price.tap()
+        XCTAssertTrue(app.navigationBars["Budget & cart"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertTrue(app.navigationBars["Edit Item"].waitForExistence(timeout: 5))
+    }
+
     func testSearchFiltersTheListAndPreservesQuickAdd() {
         openList()
         let draft = app.textFields["shopping-quick-add"]

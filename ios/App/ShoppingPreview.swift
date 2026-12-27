@@ -18,6 +18,11 @@ final class ShoppingPreviewProtocol:URLProtocol,@unchecked Sendable {
             .init(name:"Milk",category:"Dairy & Eggs",size:"1 gallon"),
             .init(name:"Eggs",category:"Dairy & Eggs",size:"1 dozen"),
             .init(name:"Rice",category:"Pantry",size:"5 kg")]
+        if ProcessInfo.processInfo.arguments.contains("-shopping-unit-price-preview") {
+            items[0].priceCents = 499
+            items[0].notes = "Suggested by NexDo"
+            items[1].priceCents = 249
+        }
         if ProcessInfo.processInfo.arguments.contains("-shopping-bread-preview") { items[3] = .init(name: "Bread", category: "Bakery", quantity: "1", size: "packet") }
         if ProcessInfo.processInfo.arguments.contains("-shopping-photo-preview") {
             items[0].imageData=UIImage(named:"grocery-banana")?.pngData()?.base64EncodedString()
