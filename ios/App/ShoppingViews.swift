@@ -623,74 +623,133 @@ private struct ShoppingCompletionSummary:Identifiable {
     let nextListReady:Bool
 }
 
-private struct ShoppingCompletionView:View {
-    let summary:ShoppingCompletionSummary
-    let onDone:()->Void
-    let onUseAgain:()->Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct ShoppingCompletionView: View {
+    let summary: ShoppingCompletionSummary
+    let onDone: () -> Void
+    let onUseAgain: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body:some View {
-        ZStack {
-            TodayBackdrop()
-            Circle().fill(Color.nexdoBlue.opacity(0.08)).frame(width:300,height:300).blur(radius:2).offset(x:-155,y:-310)
-            Circle().fill(Color.pink.opacity(0.08)).frame(width:260,height:260).blur(radius:2).offset(x:170,y:-220)
-            VStack(spacing:0) {
-                Spacer(minLength:44)
-                ZStack {
-                    Circle().fill(NexdoTheme.gradient).frame(width:132,height:132)
-                        .shadow(color:Color.nexdoIndigo.opacity(0.24),radius:24,y:12)
-                    Circle().fill(Color.white.opacity(0.94)).frame(width:108,height:108)
-                    Circle().stroke(Color.white.opacity(0.42),lineWidth:2).frame(width:116,height:116)
-                    Image(systemName:"tree.fill").font(.system(size:52,weight:.semibold)).foregroundStyle(Color.green)
-                }
-                .accessibilityHidden(true)
-                .padding(.bottom,28)
+    private var dark: Bool { scheme == .dark }
+    private var canvas: Color { dark ? Color(red: 0.05, green: 0.10, blue: 0.07) : Color(red: 1, green: 0.99, blue: 0.96) }
+    private var forest: Color { dark ? Color.mint : Color(red: 0.01, green: 0.23, blue: 0.05) }
+    private var card: Color { dark ? Color(uiColor: .secondarySystemBackground) : .white }
+    private var caption: Color { dark ? .secondary : Color(red: 0.31, green: 0.34, blue: 0.46) }
 
-                Text("Great job for saving a branch on a tree!")
-                    .font(.system(size:32,weight:.bold,design:.rounded)).foregroundStyle(Color.nexdoInk)
-                    .multilineTextAlignment(.center).padding(.horizontal,28)
-                Text("Completed").font(.title3.weight(.semibold)).foregroundStyle(Color.nexdoIndigo).padding(.top,10)
-                Text(summary.listName).font(.subheadline).foregroundStyle(Color.nexdoSecondary).padding(.top,5)
-
-                HStack(spacing:0) {
-                    metric(value:"\(summary.purchased)",label:"Purchased",icon:"checkmark.circle.fill",color:.green)
-                    Divider().frame(height:62)
-                    metric(value:"\(summary.total)",label:"Total items",icon:"basket.fill",color:.nexdoBlue)
-                    if summary.remaining > 0 {
-                        Divider().frame(height:62)
-                        metric(value:"\(summary.remaining)",label:"Saved",icon:"bookmark.fill",color:.orange)
-                    }
-                }
-                .padding(.vertical,20)
-                .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:24,style:.continuous))
-                .overlay(RoundedRectangle(cornerRadius:24,style:.continuous).stroke(Color.nexdoIndigo.opacity(0.10)))
-                .shadow(color:Color.nexdoInk.opacity(0.07),radius:18,y:8)
-                .padding(.horizontal,24).padding(.top,30)
-
-                Text(summary.remaining == 0 ? "Everything on your list is taken care of.":"Your unchecked items are safely kept in this list.")
-                    .font(.subheadline).foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
-                    .padding(.horizontal,38).padding(.top,18)
-
-                Spacer(minLength:32)
-
-                VStack(spacing:12) {
-                    Button(action:onDone){Text("Done").font(.headline).foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:54).background(NexdoTheme.gradient,in:RoundedRectangle(cornerRadius:18,style:.continuous))}
-                        .buttonStyle(.plain).accessibilityIdentifier("shopping-completion-done")
-                    Button(action:onUseAgain){Label(summary.nextListReady ? "View Next Shopping List":"Use This List Again",systemImage:"arrow.counterclockwise").font(.headline).foregroundStyle(Color.nexdoIndigo).frame(maxWidth:.infinity,minHeight:54).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:18,style:.continuous)).overlay(RoundedRectangle(cornerRadius:18,style:.continuous).stroke(Color.nexdoIndigo.opacity(0.18)))}
-                        .buttonStyle(.plain).accessibilityIdentifier("shopping-completion-use-again")
-                }.padding(.horizontal,24).padding(.bottom,28)
-            }
-            if !reduceMotion {MomentConfetti()}
+    private var reminder: String {
+        switch summary.remaining {
+        case 0: "Everything on your list is taken care of."
+        case 1: "Your 1 remaining item is ready for next time."
+        default: "Your \(summary.remaining) remaining items are ready for next time."
         }
-        .ignoresSafeArea(edges:.bottom)
     }
 
-    private func metric(value:String,label:String,icon:String,color:Color)->some View {
-        VStack(spacing:5) {
-            Image(systemName:icon).font(.headline).foregroundStyle(color)
-            Text(value).font(.title2.bold()).foregroundStyle(Color.nexdoInk)
-            Text(label).font(.caption).foregroundStyle(Color.nexdoSecondary).lineLimit(1).minimumScaleFactor(0.75)
-        }.frame(maxWidth:.infinity)
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(geometry.size.width, 560)
+            let compact = geometry.size.height < 760
+            ScrollView {
+                VStack(spacing: 0) {
+                    Image("shopping-completion-tree")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: min(width * 0.86, max(150, geometry.size.height * (compact ? 0.35 : 0.41))))
+                        .clipped()
+                        .opacity(dark ? 0.6 : 1)
+                        .overlay(LinearGradient(colors: [.clear, canvas], startPoint: UnitPoint(x: 0.5, y: 0.83), endPoint: .bottom))
+                        .accessibilityHidden(true)
+
+                    HStack(spacing: 9) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+                        Text(summary.listName).foregroundStyle(forest)
+                    }
+                    .font(.title2.bold())
+                    .padding(.horizontal, 18)
+                    .padding(.top, 6)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Shopping complete, \(summary.listName)")
+
+                    Text("ONE LIST. No Paper.")
+                        .font(.largeTitle.weight(.heavy))
+                        .foregroundStyle(forest)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, compact ? 12 : 18)
+
+                    metrics
+                    Text(reminder)
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(caption)
+                        .padding(.horizontal, 38)
+                        .padding(.top, compact ? 12 : 20)
+
+                    Spacer(minLength: compact ? 18 : 30)
+                    actions
+                }
+                .multilineTextAlignment(.center)
+                .frame(width: width)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+        }
+        .background(canvas.ignoresSafeArea())
+        .overlay { MomentConfetti() }
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private var metrics: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            metric(summary.purchased, "Purchased", "checkmark.circle.fill", .green)
+            Divider()
+            metric(summary.total, "Total items", "basket.fill", .nexdoBlue)
+            Divider()
+            metric(summary.remaining, "Saved", "bookmark.fill", dark ? .purple : Color(red: 0.44, green: 0.21, blue: 0.93))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 16)
+        .background(card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.09), radius: 12, y: 5)
+        .padding(.horizontal, 16)
+    }
+
+    private func metric(_ value: Int, _ label: String, _ icon: String, _ color: Color) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.title).foregroundStyle(color).accessibilityHidden(true)
+            Text(String(value)).font(.title.bold()).foregroundStyle(Color.nexdoInk)
+            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(caption)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(value) \(label)")
+    }
+
+    private var actions: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return VStack(spacing: 12) {
+            Button(action: onDone) {
+                Text("Done")
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(Color(red: 0, green: 0.34, blue: 0.07), in: shape)
+            }
+            .accessibilityIdentifier("shopping-completion-done")
+            Button(action: onUseAgain) {
+                Label(summary.nextListReady ? "View Next Shopping List" : "Use This List Again", systemImage: "arrow.counterclockwise")
+                    .foregroundStyle(forest)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(card, in: shape)
+                    .overlay(shape.stroke(.secondary.opacity(0.3)))
+            }
+            .accessibilityIdentifier("shopping-completion-use-again")
+        }
+        .font(.title3.bold())
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 18)
     }
 }
 
