@@ -174,3 +174,15 @@ it('ticks one item with the same ownership, conflict and completion rules as a s
  await shoppingAction(owner,{operation:'complete',id:list.id,revision:1});
  await expect(tick(owner,2)).rejects.toThrow('Copy this completed list');
 });
+
+it('reloads edited shopping artwork, custom category and price for the list owner', async () => {
+ const original = input();
+ const list = logoList(await shoppingAction(owner, {operation:'create', input:original}));
+ const edited = { ...original.items[0], id:list.items[0].id, name:'Toor dhal', brand:'Example Foods',
+  category:'Pulses', priceCents:499, imageData:photo };
+ await shoppingAction(owner, {operation:'save', id:list.id, revision:0, input:{...original,items:[edited]}});
+ const reopened = (await shoppingLists(owner)).find(value => value.id === list.id);
+ expect(reopened?.items).toMatchObject([{name:edited.name,brand:edited.brand,category:'Pulses',priceCents:499,imageData:photo}]);
+ expect(await shoppingPhotos(owner,list.id)).toMatchObject({items:[{id:edited.id,imageData:photo}]});
+ await expect(shoppingPhotos(other,list.id)).rejects.toThrow('not found');
+});
