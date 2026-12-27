@@ -318,6 +318,31 @@ import XCTest
         XCTAssertFalse(app.buttons["Check Bananas"].exists)
         XCTAssertTrue(app.buttons["Add groceries by voice"].exists)
     }
+    func testShoppingCompletionShowsFinishedTripAndReturnsToLists() {
+        openList()
+        app.buttons["Check Bananas"].tap()
+        XCTAssertTrue(app.buttons["Uncheck Bananas"].waitForExistence(timeout: 5))
+        app.buttons["List options"].tap()
+        let complete = app.buttons["shopping-complete-trip"]
+        if complete.waitForExistence(timeout: 2) {
+            complete.tap()
+        } else {
+            app.menuItems["Complete Shopping"].tap()
+        }
+        let confirm = app.buttons["Complete Shopping"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["ONE LIST. No Paper."].waitForExistence(timeout: 8))
+        for label in ["1 Purchased", "6 Total items", "5 Saved", "Your 5 remaining items are ready for next time."] {
+            XCTAssertTrue(app.descendants(matching: .any)[label].exists, label)
+        }
+        XCTAssertTrue(app.buttons["shopping-completion-use-again"].exists)
+        let done = app.buttons["shopping-completion-done"]
+        if !done.isHittable { reveal(done) }
+        done.tap()
+        XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 5))
+    }
+
     func testCopyFromDetailOpensNewUncheckedList() {
         openList()
         app.buttons["Check Bananas"].tap()
