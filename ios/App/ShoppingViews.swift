@@ -381,6 +381,10 @@ struct ShoppingDetail:View {
                     if owner {
                     Button { sharing = true } label: { Label("Share list", systemImage: "square.and.arrow.up") }
                     Button("List settings"){settings=true}.disabled(readOnly)
+                    if showsOffersMenuItem {
+                        Button("Offers", systemImage: "tag") { shortcutOffers = true }
+                            .accessibilityIdentifier("shopping-shortcut-offers")
+                    }
                     Button("Schedule Email"){shortcutEmail=true}.disabled(readOnly).accessibilityIdentifier("shopping-shortcut-email")
                     Button("Complete Shopping"){finish()}.disabled(readOnly || pendingCart).accessibilityIdentifier("shopping-complete-trip")
                     }
@@ -460,8 +464,8 @@ struct ShoppingDetail:View {
         }.padding(.horizontal,16).padding(.vertical,10)
             .background(.ultraThinMaterial).overlay(alignment:.top){Divider().opacity(0.5)}
     }
-    private var showsOffersShortcut:Bool {
-        // Once the snapshot loads, show the shortcut for every store: the offers screen itself
+    private var showsOffersMenuItem:Bool {
+        // Once the snapshot loads, show the menu item for every store: the offers screen itself
         // explains the status for stores and locations the backend does not cover.
         if offers != nil { return true }
         let storeWords = (list.storeName ?? "").lowercased().split { !$0.isLetter && !$0.isNumber }
@@ -473,13 +477,6 @@ struct ShoppingDetail:View {
             if list.completedAt==nil {
                 Button{panel = .again}label:{shortcutCard("Buy again",icon:"arrow.clockwise",color:.nexdoIndigo)}.disabled(readOnly)
                 Button{panel = .recipe}label:{shortcutCard("Recipes",icon:"fork.knife",color:.nexdoBlue)}.disabled(readOnly)
-            }
-            if owner && showsOffersShortcut {
-                Button {shortcutOffers=true} label: {
-                    shortcutCard("Offers" + (offers.map { " (\($0.matches.count))" } ?? ""),icon:"tag",color:.nexdoIndigo)
-                }.accessibilityIdentifier("shopping-shortcut-offers")
-            }
-            if list.completedAt==nil{
                 Button{panel = .family}label:{shortcutCard("Family" + (list.members.map{" · "+String($0.filter(\.accepted).count)} ?? ""),icon:"person.2.fill",color:.nexdoBlue)}
             }
         }.buttonStyle(.plain)
@@ -494,7 +491,7 @@ struct ShoppingDetail:View {
             }
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.nexdoInk)
                 .lineLimit(shortcutTypeSize.isAccessibilitySize ? nil:1).minimumScaleFactor(0.8)
-        }.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+        }.padding(10).frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
             .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:18))
             .accessibilityElement(children:.combine)
     }
