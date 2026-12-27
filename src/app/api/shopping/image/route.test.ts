@@ -43,3 +43,35 @@ it('refunds invalid image responses',async()=>{
 it('keeps provider diagnostics and credentials out of errors',async()=>{
  upstream.mockResolvedValue(new Response('secret',{status:500}));const response=await POST(request());expect(response.status).toBe(502);expect(await response.text()).not.toContain('secret');
 });
+
+const oats = () => new Request('https://test/api/shopping/image', {
+ method:'POST',body:JSON.stringify({name:'Oats',details:'',consent:true})
+});
+async function artwork() {
+ const jpeg=await sharp({create:{width:64,height:64,channels:3,background:'white'}}).jpeg().toBuffer();
+ return Response.json({data:[{b64_json:jpeg.toString('base64')}]});
+}
+it.each(['','gpt-image-1.5','gpt-image-1.5-2025-12-16','gpt-image-1','chatgpt-image-latest'])('migrates %s for Oats without a brand',async model=>{
+ vi.stubEnv('OPENAI_IMAGE_MODEL',model);
+ upstream.mockResolvedValueOnce(await artwork());
+ expect((await POST(oats())).status).toBe(200);
+ const body=JSON.parse(upstream.mock.calls[0][1].body);
+ expect(body.model).toBe('gpt-image-2.6-flare');
+ expect(body.prompt).toContain('{"name":"Oats"}');
+ expect(upstream).toHaveBeenCalledTimes(1);
+});
+it('falls back once on explicit model unavailability',async()=>{
+ vi.stubEnv('OPENAI_IMAGE_MODEL','');
+ upstream.mockResolvedValueOnce(Response.json({error:{code:'model_not_found'}},{status:404})).mockResolvedValueOnce(await artwork());
+ expect((await POST(oats())).status).toBe(200);
+ expect(upstream.mock.calls.map(call=>JSON.parse(call[1].body).model)).toEqual(['gpt-image-2.6-flare','gpt-image-2']);
+});
+it.each([400,403,429,503])('keeps a current override and never retries other failures (%i)',async status=>{
+ vi.stubEnv('OPENAI_IMAGE_MODEL','gpt-image-2.6-sunburst');
+ vi.mocked(refundAiQuota).mockClear();
+ upstream.mockResolvedValueOnce(Response.json({error:{code:'content_policy_violation'}},{status}));
+ expect((await POST(oats())).status).toBe(502);
+ expect(JSON.parse(upstream.mock.calls[0][1].body).model).toBe('gpt-image-2.6-sunburst');
+ expect(upstream).toHaveBeenCalledTimes(1);
+ expect(refundAiQuota).toHaveBeenCalledTimes(1);
+});

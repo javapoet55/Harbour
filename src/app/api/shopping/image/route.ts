@@ -9,6 +9,14 @@ import {jsonError} from '@/lib/http';
 export const runtime='nodejs';
 const attempts=new Map<string,{start:number,count:number,busy:boolean}>();
 const headers={'Cache-Control':'private, no-store'};
+const defaultModel = 'gpt-image-2.6-flare';
+function shoppingModel() {
+ const configured = process.env.OPENAI_IMAGE_MODEL?.trim();
+ // Older deployments can still pin a retired model or dated snapshot.
+ return !configured || /^(?:gpt-image-1(?:\.5|-mini)?(?:-\d{4}-\d{2}-\d{2})?|chatgpt-image-latest|dall-e-[23])$/i.test(configured)
+  ? defaultModel : configured;
+}
+
 // The shopping item schema allows 90,000 base64 characters. Normalize the
 // provider’s default PNG or JPEG before transferring it to the phone.
 async function shoppingJPEG(input: Buffer) {
@@ -36,11 +44,12 @@ async function healthHandlerPOST(req:Request){
   usage.count++;usage.busy=true;attempts.set(user.id,usage);
   try {
    const {name, brand, details} = parsed.data;
-   const response = await observedFetch('https://api.openai.com/v1/images/generations', {
-    method:'POST', signal:AbortSignal.any([req.signal,AbortSignal.timeout(130000)]),
+   const signal = AbortSignal.any([req.signal,AbortSignal.timeout(130000)]);
+   const generate = (model:string) => observedFetch('https://api.openai.com/v1/images/generations', {
+    method:'POST', signal,
     headers:{Authorization:`Bearer ${process.env.OPENAI_API_KEY}`,'Content-Type':'application/json'},
     body:JSON.stringify({
-     model:process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-1.5', n:1, size:'1024x1024', quality:'low',
+     model, n:1, size:'1024x1024', quality:'low',
      prompt: 'Create a clear, realistic shopping thumbnail of the named item. ' +
       (brand ? 'Use the specified brand and its recognizable packaging. ' : 'Use unbranded packaging or show the loose item. ') +
       'Show one complete product centered on a white background, with no people, captions or watermarks. ' +
@@ -48,9 +57,20 @@ async function healthHandlerPOST(req:Request){
       JSON.stringify({name, brand:brand || undefined, details:details || undefined})
     })
    });
+   const model = shoppingModel();
+   let response = await generate(model);
+   // Only retry an explicit model rejection. A timeout may already have incurred a charge.
+   if (response.status === 400 || response.status === 404) {
+    const failure = await response.json().catch(() => null);
+    if (['model_not_found','model_deprecated','unsupported_model'].includes(failure?.error?.code)) {
+     response = await generate(model === defaultModel ? 'gpt-image-2' : defaultModel);
+    }
+   }
    if (!response.ok) {
+    console.warn('Shopping image generation rejected', {status: response.status, requestId: response.headers.get('x-request-id')});
     await refundAiQuota(user,'shopping_image');
-    const error = response.status === 429 ? 'The image service is at capacity. Try again later.'
+    const error = response.status === 400 ? 'The image service rejected the request. Check the item name and optional details.'
+     : response.status === 429 ? 'The image service is at capacity. Try again later.'
      : [401,403,404].includes(response.status) ? 'Image generation is unavailable. Check the server’s image model access.'
      : 'Could not generate the image. Try again or choose a photo.';
     return Response.json({error},{status:502,headers});
