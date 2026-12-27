@@ -48,7 +48,7 @@ public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
         if let imageRef {try c.encode(imageRef,forKey:.imageRef)} else {try c.encode(imageData,forKey:.imageData)}
     }
     /// Puts the server's own photo in place, which is not a change to it.
-    fileprivate mutating func attach(_ photo:String) { let ref = imageRef; imageData = photo; imageRef = ref }
+    mutating func attach(_ photo:String) { let ref = imageRef; imageData = photo; imageRef = ref }
     /// Nutrition alternatives apply to food, not every item stored in a shopping list.
     public var supportsFoodAlternatives: Bool {
         let words = Set(name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
@@ -243,5 +243,57 @@ public struct RecipeScale: Sendable {
         guard let amount = amounts[id] else { return nil }
         let value = max(0.0001, (amount * Double(servings) * 10000).rounded() / 10000)
         return value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...4)))
+    }
+}
+
+extension GroceryItem {
+    static func categoryOptions(_ items: [Self], startingWith defaults: [String] = categories) -> [String] {
+        var seen = Set(defaults)
+        return defaults + items.map(\.category).filter { seen.insert($0).inserted }
+    }
+
+    static func unitPrice(_ input: String) -> Int? {
+        let parts = input.replacingOccurrences(of: ",", with: ".").split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), parts.contains(where: { !$0.isEmpty }),
+              parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+              let dollars = Int("0" + parts[0]), dollars <= 999999 else { return nil }
+        let fraction = parts.count == 2 ? String(parts[1]) : ""
+        guard fraction.count <= 2, let cents = Int((fraction + "00").prefix(2)) else { return nil }
+        return dollars * 100 + cents
+    }
+}
+
+struct ShoppingCategoryDraft {
+    private(set) var renames: [String: String] = [:]
+    private var additions: [String] = []
+
+    func choices(_ defaults: [String]) -> [String] {
+        defaults.map { renames[$0] ?? $0 } + additions
+    }
+
+    mutating func edit(_ input: String, replacing old: String?, defaults: [String]) -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.utf16.count <= 80, !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              name.lowercased() != "all",
+              !choices(defaults).contains(where: { $0 != old && $0.lowercased() == name.lowercased() }) else { return nil }
+        if let old, let index = additions.firstIndex(of: old) {
+            additions[index] = name
+        } else if let old, let source = defaults.first(where: { (renames[$0] ?? $0) == old }) {
+            renames[source] = name
+        } else {
+            additions.append(name)
+        }
+        return name
+    }
+
+    func apply(_ item: GroceryItem, to items: inout [GroceryItem]) {
+        for index in items.indices {
+            if let name = renames[items[index].category] { items[index].category = name }
+        }
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items[index] = item
+        } else {
+            items.append(item)
+        }
     }
 }

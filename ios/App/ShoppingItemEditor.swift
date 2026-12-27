@@ -7,7 +7,59 @@ struct ShoppingItemEditor:View {
     @Environment(\.dismiss) private var dismiss
     @State var initial:GroceryItem
     var launchCamera=false
-    let onSave:(GroceryItem)->Void
+    let categories: [String]
+    let onSave: (GroceryItem, ShoppingCategoryDraft) -> Void
+    @ScaledMetric(relativeTo: .body) private var nameSize: CGFloat = 17 * 1.2
+    @State private var categoryDraft = ShoppingCategoryDraft()
+    @State private var categoryName = ""
+    @State private var renaming: String?
+    @State private var editingCategory = false
+    @State private var priceInput: String?
+    private var price: String {
+        priceInput ?? initial.priceCents.map { String(format: "%d.%02d", $0 / 100, $0 % 100) } ?? ""
+    }
+    private var invalidPrice: Bool { !price.isEmpty && GroceryItem.unitPrice(price) == nil }
+
+    private var categoryRow: some View {
+        Menu {
+            Picker("Category", selection: $initial.category) {
+                ForEach(categoryDraft.choices(categories), id: \.self) { Text($0) }
+            }
+            Divider()
+            Button("Add category", systemImage: "plus") {
+                renaming = nil
+                categoryName = ""
+                editingCategory = true
+            }
+            Button("Rename category", systemImage: "pencil") {
+                renaming = initial.category
+                categoryName = initial.category
+                editingCategory = true
+            }
+        } label: {
+            HStack {
+                Text("Category").foregroundStyle(.primary)
+                Spacer()
+                Text(initial.category)
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+        }
+        .alert(renaming == nil ? "Add category" : "Rename category", isPresented: $editingCategory) {
+            TextField("Category name", text: $categoryName)
+            Button("Cancel", role: .cancel) {}
+            Button(renaming == nil ? "Add" : "Rename") {
+                if let name = categoryDraft.edit(categoryName, replacing: renaming, defaults: categories) {
+                    initial.category = name
+                    error = nil
+                } else {
+                    error = "Choose a unique category name of 1–80 characters. All is reserved."
+                }
+            }
+        } message: {
+            Text(renaming == nil ? "Save this item to use the new category." : "Saving will rename this category for every item on this list.")
+        }
+    }
+
     @State private var selectedPhoto:PhotosPickerItem?
     @State private var camera=false
     @State private var didLaunchCamera=false
@@ -24,6 +76,12 @@ struct ShoppingItemEditor:View {
     @State private var imageExpanded=false
     @State private var previewPhoto:ShoppingPhotoPreviewImage?
     @State private var generation=UUID()
+    private var loadedPhoto: String? {
+        guard initial.imageData == nil, let ref = initial.imageRef else { return nil }
+        return store.lists.lazy.compactMap { list in
+            list.items.first(where: { $0.id == ref })?.imageData
+        }.first
+    }
     private var photo:UIImage? {
         guard let value=initial.imageData,let data=Data(base64Encoded:value) else{return nil}
         return UIImage(data:data)
@@ -35,11 +93,24 @@ struct ShoppingItemEditor:View {
                 if let error {Text(error).foregroundStyle(.red)}
                 Section {
                     TextField("Item name",text:$initial.name)
+                        .font(.system(size: nameSize, weight: .bold))
                         .textInputAutocapitalization(.sentences)
                         .foregroundStyle(Color.nexdoBlue)
-                    Picker("Category",selection:$initial.category){ForEach(GroceryItem.categories,id:\.self){Text($0)}}
+                    categoryRow
                     HStack{Text("Quantity");TextField("1",text:$initial.quantity).multilineTextAlignment(.trailing).keyboardType(.decimalPad)}
                     TextField("Size, e.g. 1 gallon or 500 g",text:$initial.size)
+                    HStack {
+                        Text("Unit price ($)")
+                        TextField("Optional", text: Binding(get: { price }, set: { priceInput = $0 }))
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityLabel("Unit price in dollars")
+                            .accessibilityIdentifier("shopping.item.price")
+                    }
+                    if invalidPrice {
+                        Text("Enter $0–$999,999.99 with up to two decimal places and no grouping separators.")
+                            .font(.caption).foregroundStyle(.red)
+                    }
                     TextField("Brand",text:Binding(get:{initial.brand ?? ""},set:{initial.brand=$0.isEmpty ? nil : $0}))
                         .foregroundStyle(Color.nexdoBlue)
                         .accessibilityIdentifier("shopping.item.brand")
@@ -48,14 +119,7 @@ struct ShoppingItemEditor:View {
                 }
                 Section {
                     DisclosureGroup("Item Image",isExpanded:$imageExpanded) {
-                        if let photo {
-                            Button { previewPhoto=ShoppingPhotoPreviewImage(image:photo) } label: {
-                                Image(uiImage:photo).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:200)
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                                .accessibilityLabel("Enlarge item image")
-                                .accessibilityHint("Opens a full-screen photo with zoom controls")
-                                .accessibilityIdentifier("shopping.photo.preview")
+                        if photo != nil {
                             Button("Remove Image",role:.destructive){initial.imageData=nil;recognitionJPEG=nil;recognitionNotice=nil;error=nil}
                             Button("Fill details from photo with AI"){requestRecognition()}
                                 .accessibilityIdentifier("shopping.photo.identify")
@@ -69,8 +133,22 @@ struct ShoppingItemEditor:View {
                         if !UIImagePickerController.isSourceTypeAvailable(.camera){Text("Camera is available on a supported device.").font(.caption).foregroundStyle(.secondary)}
                         TextField("Describe the image (optional)",text:$imageDetails,axis:.vertical)
                         Toggle("Allow AI image generation",isOn:$aiConsent)
+                            .accessibilityHint("Shares the item name, brand and image description with OpenAI.")
                         Button{Task{await generate()}}label:{Label("Generate with AI",systemImage:"sparkles")}
                             .disabled(!aiConsent || initial.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                    if let photo {
+                        Button { previewPhoto=ShoppingPhotoPreviewImage(image:photo) } label: {
+                            Image(uiImage:photo).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:200)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel("Enlarge item image")
+                            .accessibilityHint("Opens a full-screen photo with zoom controls")
+                            .accessibilityIdentifier("shopping.photo.preview")
+                    } else {
+                        GroceryArtwork(item: initial, artworkSize: 128)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
                     }
                 }.disabled(busy)
             }
@@ -94,7 +172,12 @@ struct ShoppingItemEditor:View {
             .navigationTitle(launchCamera ? "Add Item" : "Edit Item")
             .toolbar {
                 ToolbarItem(placement:.cancellationAction){Button("Cancel"){generation=UUID();dismiss()}}
-                ToolbarItem(placement:.confirmationAction){Button("Save"){onSave(initial);dismiss()}.disabled(busy || initial.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
+                ToolbarItem(placement:.confirmationAction){Button("Save"){
+                    var updated = initial
+                    updated.priceCents = GroceryItem.unitPrice(price)
+                    onSave(updated, categoryDraft)
+                    dismiss()
+                }.disabled(busy || invalidPrice || initial.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
             }
             .fullScreenCover(isPresented:$camera,onDismiss:{
                 if pendingPhotoRecognition{pendingPhotoRecognition=false;requestRecognition()}
@@ -106,6 +189,9 @@ struct ShoppingItemEditor:View {
             .fullScreenCover(item:$previewPhoto) { ShoppingPhotoPreview(image:$0.image) }
             // Capitalize once when the editor opens; rewriting on every keystroke fights typing.
             .onAppear { capitalizeItemName() }
+            .onChange(of: loadedPhoto, initial: true) { _, data in
+                if let data, initial.imageRef != nil, initial.imageData == nil { initial.attach(data) }
+            }
             .task {
                 guard launchCamera && !didLaunchCamera else{return}
                 didLaunchCamera=true;imageExpanded=true
@@ -201,11 +287,18 @@ struct ShoppingItemEditor:View {
         defer{if generation==run{busy=false}}
         do {
             struct Result:Decodable,Sendable{let data:String}
-            struct Input:Encodable{let name:String;let details:String;let consent:Bool}
-            let response:Result=try await store.api.request("/api/shopping/image",method:"POST",body:JSONEncoder().encode(Input(name:initial.name,details:imageDetails,consent:aiConsent)),timeout:150)
+            struct Input:Encodable{let name:String;let brand:String?;let details:String;let consent:Bool}
+            let response:Result=try await store.api.request("/api/shopping/image",method:"POST",body:JSONEncoder().encode(Input(name:initial.name,brand:initial.brand,details:imageDetails,consent:aiConsent)),timeout:150)
             guard generation==run else{return}
             guard let data=Data(base64Encoded:response.data),let image=UIImage(data:data) else{throw APIError.invalidResponse}
-            attach(image)
+            if data.count <= 67000, data.starts(with: [0xff, 0xd8, 0xff]), max(image.size.width,image.size.height) <= 480 {
+                initial.imageData = response.data
+                recognitionJPEG = nil
+            } else if !attach(image) {
+                return
+            }
+            imageExpanded = false
+            recognitionNotice = "Image ready. Tap Save to keep it with this item."
         }catch{if generation==run{self.error=error.localizedDescription}}
     }
 }
