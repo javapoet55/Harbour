@@ -757,16 +757,18 @@ struct TaskRefreshChecks {
         for shopping in [false, true] {
             let path = shopping ? "/api/shopping/recommendations" : "/api/assistant"
             let context = ShoppingRecommendationContext(listName: "QA", itemNames: ["Rice"])
-            for scenario in ["off", "current", "withdraw", "regrant", "switch", "expired", "timeout", "cancel", "unauthorized", "sameProfile"] {
+            let scenarios = ["off", "current", "withdraw", "regrant", "switch", "expired", "timeout", "cancel", "unauthorized", "sameProfile"]
+            for scenario in scenarios + (shopping ? ["shoppingOnce", "shoppingOnceWithdraw"] : []) {
+                let shareOnce = scenario.hasPrefix("shoppingOnce")
                 let account = try model()
-                account.aiConsent = scenario != "off"
+                account.aiConsent = scenario != "off" && !shareOnce
                 let payload = #"{"spoken":"QA","visual":{"summary":"QA"},"contextActionId":"qa-context"}"#
                 MockProtocol.state.configure { _ in
                     Reply(status: ["expired", "unauthorized"].contains(scenario) ? 401 : 200, body: payload, delay: 0.15,
                           failure: scenario == "timeout" ? .timedOut : nil)
                 }
                 let pending = Task { @MainActor in
-                    if shopping { return await account.askShopping("QA", context: context) }
+                    if shopping { return await account.askShopping("QA", context: context, shareOnce: shareOnce) }
                     return await account.ask("QA")
                 }
                 if scenario != "off" {
@@ -779,16 +781,17 @@ struct TaskRefreshChecks {
                 case "cancel": pending.cancel()
                 case "sameProfile":
                     account.profile = Profile(id: "qa", name: "Updated", email: "qa@example.test", timeZone: "UTC")
-                case "withdraw": account.withdrawConsent()
+                case "withdraw", "shoppingOnceWithdraw": account.withdrawConsent()
                 case "regrant": account.withdrawConsent(); account.aiConsent = true
                 case "switch", "expired":
                     account.profile = Profile(id: "other", name: "Other", email: "other@example.test", timeZone: "UTC")
                 default: break
                 }
                 let success = await pending.value
-                let expected = scenario == "current" || scenario == "sameProfile"
+                let expected = scenario == "current" || scenario == "sameProfile" || scenario == "shoppingOnce"
                 let correct = success == expected && (account.turn != nil) == expected
                     && (account.lastAssistantPrompt != nil) == expected && !account.busy
+                    && (!shareOnce || (!account.aiConsent && !account.voiceConsent))
                     && (scenario != "off" || MockProtocol.state.count(path) == 0)
                     && (scenario != "expired" || account.profile?.id == "other")
                     && (scenario != "unauthorized" || account.profile == nil)

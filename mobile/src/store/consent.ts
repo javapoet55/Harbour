@@ -16,7 +16,7 @@ import { useAssistantStore } from './assistant';
  * person re-consenting, which is precisely what the Swift app avoids.
  */
 export type ConsentState = {
-  /** Sharing task and calendar data with the assistant. Gates every AI request. */
+  /** Sharing task and calendar data with the assistant. One-time shopping requests leave this unchanged. */
   ai: boolean;
   /** Microphone capture for voice conversations. Voice needs `ai` as well. */
   voice: boolean;
