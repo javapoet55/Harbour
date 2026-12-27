@@ -95,3 +95,16 @@ import Testing
     #expect(totals.estimated == 1)
     #expect(try JSONDecoder().decode(GroceryItem.self,from:JSONEncoder().encode(milk)).priceCents == 400)
 }
+
+@Test func chickenCurryServingsPreserveEditsAndPrecision() {
+    var scale = RecipeScale()
+    scale.record(id: "chicken", quantity: "600", servings: 3)
+    scale.record(id: "onion", quantity: "2", servings: 3)
+    #expect(scale.quantity(id: "chicken", servings: 6) == "1200")
+    #expect(scale.quantity(id: "onion", servings: 1) == "0.6667")
+    #expect(scale.quantity(id: "onion", servings: 3) == "2")
+    scale.record(id: "chicken", quantity: "900", servings: 6)
+    #expect(scale.quantity(id: "chicken", servings: 3) == "450")
+    scale.record(id: "onion", quantity: "to taste", servings: 3)
+    #expect(scale.quantity(id: "onion", servings: 6) == nil)
+}
