@@ -7,7 +7,7 @@ import { Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, TextInput
 
 import type { GroceryItem, GroceryList, ShoppingAlternative, ShoppingOfferMatch } from '../../../src/api/shopping';
 import { swapAdding, swapReplacing } from '../../../src/features/shopping/productFacts';
-import { KeyboardAwareScrollView } from '../../../src/components/keyboard';
+import { KeyboardAwareScrollView, type ScrollTarget } from '../../../src/components/keyboard';
 import { GlassCircle } from '../../../src/components/PushedHeader';
 import { PopoverMenu, usePopoverMenu, type PopoverItem } from '../../../src/features/moments/form';
 import { withAlpha } from '../../../src/components/SignInBackdrop';
@@ -18,7 +18,7 @@ import { ShoppingRecommendationsSheet } from '../../../src/features/shopping/Rec
 import { CategoryChip, GroceryRow, grocerySeparatorInset, ShoppingActionBar, SwipeToDelete } from '../../../src/features/shopping/components';
 import { completionSummary, ShoppingCompletionView, type ShoppingCompletionSummary } from '../../../src/features/shopping/CompletionView';
 import { ItemEditorSheet } from '../../../src/features/shopping/ItemEditorSheet';
-import { appended, CATEGORIES, itemCount, listInput, newItem, remaining, removed, suggestionsFor, toggled, withPhotos, upserted } from '../../../src/features/shopping/model';
+import { appended, CATEGORIES, itemCount, listInput, newItem, remaining, removed, searchItems, suggestionsFor, toggled, withPhotos, upserted } from '../../../src/features/shopping/model';
 import { currentChoice, offerBadge, showsOffersShortcut } from '../../../src/features/shopping/offers';
 import { StoreBrandLogo } from '../../../src/features/shopping/StoreBrandLogo';
 import { useShoppingOffers, useStoreHours } from '../../../src/query/useShoppingOffers';
@@ -58,6 +58,12 @@ export default function ShoppingDetailScreen() {
   const [pendingCart,setPendingCart]=useState(false);
   const [panel,open]=useState<Panel|null>(null);
   const [quick, setQuick] = useState('');
+  const [searchText, setSearchText] = useState<string | null>(null);
+  const searching = searchText !== null;
+  const scrollRef = useRef<ScrollTarget>(null);
+  useEffect(() => {
+    if (searchText !== null) scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [searchText]);
   const [item, setItem] = useState<GroceryItem | null>(null);
   const [voice, setVoice] = useState(false);
   // `cameraAdd` (:213): Add Item, straight into the camera.
@@ -108,7 +114,9 @@ export default function ShoppingDetailScreen() {
   const readOnly = list.completedAt != null||list.role==='view'||!!list.offline||pendingCart;
   const left = remaining(list);
   const visibleCategories = CATEGORIES.filter((category) => list.items.some((row) => row.category === category));
-  const visibleItems = selectedCategory === 'All' ? list.items : list.items.filter((row) => row.category === selectedCategory);
+  const visibleItems = searching
+    ? searchItems(list.items, searchText)
+    : selectedCategory === 'All' ? list.items : list.items.filter((row) => row.category === selectedCategory);
 
   /**
    * `save(_:)` (:516-531): show the change, then save it against the ORIGINAL revision — or, for a
@@ -317,12 +325,23 @@ export default function ShoppingDetailScreen() {
           ),
           headerRight: () => (
             // iOS 26 puts a toolbar item on a glass circle (`shopping-detail-store`), as every other pushed bar here.
-            <View collapsable={false} ref={menuAnchor}>
-              <Pressable accessibilityRole="button" accessibilityLabel="List options" onPress={menu.open} hitSlop={8} testID="list-options">
-                <GlassCircle>
-                  <Ionicons name="ellipsis-horizontal" size={22} color={theme.colors.link} />
-                </GlassCircle>
-              </Pressable>
+            <View style={styles.headerActions}>
+              {!searching && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Search this list" testID="shopping-search"
+                  onPress={() => {
+                    quickField.current?.blur();
+                    setSearchText('');
+                  }}>
+                  <GlassCircle><Ionicons name="search" size={21} color={theme.colors.link} /></GlassCircle>
+                </Pressable>
+              )}
+              <View collapsable={false} ref={menuAnchor}>
+                <Pressable accessibilityRole="button" accessibilityLabel="List options" onPress={menu.open} testID="list-options">
+                  <GlassCircle>
+                    <Ionicons name="ellipsis-horizontal" size={22} color={theme.colors.link} />
+                  </GlassCircle>
+                </Pressable>
+              </View>
             </View>
           ),
         }}
@@ -331,8 +350,10 @@ export default function ShoppingDetailScreen() {
       {/* `.disabled(store.busy)` (:283) covers the list; the action bar disables its own buttons. */}
       {/* collapsable={false}: never flattened, so turning pointerEvents to 'none' does not create a view and move the keyboard-aware scroll view into it — Fabric's addViewAt crash on Android (android-polish.md §39). */}
       <View collapsable={false} style={styles.fill} pointerEvents={busy ? 'none' : 'auto'}>
-        {/* On Android the action bar rides up on the keyboard, so the focused field has to clear it too. */}
-        <KeyboardAwareScrollView bottomOffset={barHeight} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: barHeight + 16 }} testID="shopping-detail">
+        {searching && <ListSearchBar value={searchText} onChange={setSearchText} onCancel={() => setSearchText(null)} />}
+        <KeyboardAwareScrollView scrollRef={scrollRef} bottomOffset={searching ? 0 : barHeight} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: searching ? 16 : barHeight + 16 }} testID="shopping-detail">
+          {/* Keep TripTools mounted during search so pending edits and sync survive. */}
+          <View collapsable={false} style={searching && styles.hidden}>
           {/* Header (:240-259): the store logo, which opens full size, and the settings chevron. */}
           <View style={styles.header}>
             <StoreBrandLogo customImageData={list.storeLogoData} expandsOnTap identity={`${list.storeName ?? ''}|${list.storeWebsite ?? ''}`} listId={list.id} />
@@ -465,8 +486,16 @@ export default function ShoppingDetailScreen() {
             </ScrollView>
           ) : null}
 
+          </View>
+
           {/* The items, one section (:271-278). */}
-          {list.items.length > 0 ? (
+          {searching && visibleItems.length === 0 ? (
+            <View style={[styles.card, styles.empty, { backgroundColor: theme.colors.surface }]} accessibilityLiveRegion="polite">
+              <Ionicons name="search-outline" size={36} color={theme.colors.secondaryLabel} />
+              <Text style={[styles.emptyTitle, { color: theme.colors.label }]}>No matching items</Text>
+              <Text style={[textStyles.body, styles.center, { color: theme.colors.secondaryLabel }]}>Try another item, brand or category.</Text>
+            </View>
+          ) : list.items.length > 0 ? (
             <View style={[styles.card, styles.itemsCard, { backgroundColor: theme.colors.surface }]} testID="grocery-list">
               {visibleItems.map((row, index) => (
                 <SwipeToDelete disabled={readOnly} key={row.id} onDelete={() => deleteRow(row)} testID={`grocery-row-${row.id}`}>
@@ -511,7 +540,7 @@ export default function ShoppingDetailScreen() {
         </KeyboardAwareScrollView>
       </View>
 
-      <ShoppingActionBar start={!list.completedAt} busy={busy} onComplete={()=>list.completedAt?onComplete():open('In store')} onRecommendations={() => setRecommendations(true)} onHeight={setBarHeight} />
+      {!searching && <ShoppingActionBar start={!list.completedAt} busy={busy} onComplete={()=>list.completedAt?onComplete():open('In store')} onRecommendations={() => setRecommendations(true)} onHeight={setBarHeight} />}
 
       {/* The options `Menu` (:342-352): the shared popover, anchored to "…", with no dimming (UI-parity pass 2). */}
       <PopoverMenu
@@ -622,7 +651,53 @@ function OfferBadge({ itemId, name, chosen, matches, onPress }: { itemId: string
   );
 }
 
+function ListSearchBar({ value, onChange, onCancel }: {
+  value: string;
+  onChange: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const theme = useTheme();
+  const field = useRef<TextInput>(null);
+  return (
+    <View style={styles.searchRow}>
+      <View style={[styles.searchField, { backgroundColor: theme.colors.surface, borderColor: withAlpha(brand.nexdoIndigo, 0.12) }]}>
+        <Ionicons name="search" size={18} color={theme.colors.secondary} />
+        <TextInput
+          ref={field}
+          autoFocus
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+          accessibilityLabel="Search this list"
+          placeholder="Search this list"
+          placeholderTextColor={theme.colors.placeholder}
+          style={[textStyles.body, styles.grow, { color: theme.colors.ink }]}
+          value={value}
+          onChangeText={onChange}
+          onSubmitEditing={() => field.current?.blur()}
+          testID="shopping-search-input"
+        />
+        {!!value && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear search" style={styles.headerSettings}
+            onPress={() => { onChange(''); field.current?.focus(); }}>
+            <Ionicons name="close-circle" size={20} color={theme.colors.secondary} />
+          </Pressable>
+        )}
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Cancel search" style={styles.cancelSearch}
+        onPress={() => { field.current?.blur(); onCancel(); }} testID="shopping-search-cancel">
+        <Text style={[textStyles.body, { color: theme.colors.link }]}>Cancel</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  hidden: { display: 'none' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
+  searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: 12, minHeight: 48, borderRadius: 16, borderWidth: 1, gap: 8 },
+  cancelSearch: { minHeight: 44, justifyContent: 'center' },
   fill: { flex: 1 },
   grow: { flex: 1 },
   bold: { fontWeight: '700' },

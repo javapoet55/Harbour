@@ -249,53 +249,100 @@ struct ShoppingDetail:View {
     @Environment(\.dynamicTypeSize) private var shortcutTypeSize
     @State private var selectedCategory="All"
     @FocusState private var quickAddFocused:Bool
+    @State private var searching = false
+    @State private var searchText = ""
+    @FocusState private var searchFocused: Bool
     init(store:ShoppingStore,initial:GroceryList,openSettings:Bool=false){self.store=store;_list=State(initialValue:initial);_settings=State(initialValue:openSettings)}
     private var attachedStoreName: String { (list.storeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private var readOnly:Bool {list.completedAt != nil || list.role=="view" || list.offline==true || pendingCart}
     private var visibleCategories:[String] {GroceryItem.categoryOptions(list.items).filter{category in list.items.contains{$0.category==category}}}
-    private var visibleItems:[GroceryItem] {selectedCategory == "All" ? list.items:list.items.filter{$0.category==selectedCategory}}
-    var body:some View {
+    private var visibleItems: [GroceryItem] {
+        if searching { return GroceryList.searchItems(list.items, query: searchText) }
+        return selectedCategory == "All" ? list.items : list.items.filter { $0.category == selectedCategory }
+    }
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.nexdoSecondary)
+                TextField("Search this list", text: $searchText)
+                    .focused($searchFocused).submitLabel(.search)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onSubmit { searchFocused = false }
+                    .accessibilityIdentifier("shopping-search-input")
+                if !searchText.isEmpty {
+                    Button { searchText = ""; searchFocused = true } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.foregroundStyle(Color.nexdoSecondary).accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.leading, 12).frame(minHeight: 48)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.nexdoIndigo.opacity(0.12)))
+            Button("Cancel") {
+                searchFocused = false
+                searching = false
+                searchText = ""
+            }.frame(minHeight: 44).accessibilityIdentifier("shopping-search-cancel")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+        .task { searchFocused = true }
+    }
+    private var listHeader: some View {
+        HStack(spacing: 12) {
+            StoreBrandLogo(api: store.api, listID: list.id, identity: [list.storeName ?? "", list.storeWebsite ?? ""].joined(separator: "|"), customImageData: list.storeLogoData, expandsOnTap: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(list.title).font(.title2.bold())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Text("\(list.items.count-list.remaining) added · \(GroceryList.itemCount(list.items.count))").foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if list.completedAt==nil,let members=list.members,members.count>1{
+                        Button{panel = .family}label:{
+                            HStack(spacing:-4){
+                                ForEach(members.filter(\.accepted).prefix(3)){member in
+                                    Text(String(member.name.prefix(1))).font(.caption.bold()).frame(width:28,height:28)
+                                        .background(Color(uiColor:.secondarySystemGroupedBackground),in:Circle())
+                                        .overlay(Circle().stroke(Color.nexdoIndigo))
+                                }
+                            }.frame(minHeight:44)
+                        }.buttonStyle(.borderless).accessibilityLabel("Family members")
+                    }
+                    if !readOnly && owner {
+                        Button { settings = true } label: {
+                            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.nexdoSecondary).frame(width: 44, height: 44)
+                        }.buttonStyle(.borderless).accessibilityLabel("List settings")
+                            .accessibilityIdentifier("shopping-header-settings")
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    private func itemList(_ rows: [GroceryItem]) -> some View {
         List {
             Section {
-                HStack(spacing: 12) {
-                    StoreBrandLogo(api: store.api, listID: list.id, identity: [list.storeName ?? "", list.storeWebsite ?? ""].joined(separator: "|"), customImageData: list.storeLogoData, expandsOnTap: true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(list.title).font(.title2.bold())
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 8) {
-                            Text("\(list.items.count-list.remaining) added · \(GroceryList.itemCount(list.items.count))").foregroundStyle(.secondary)
-                            Spacer(minLength: 0)
-                            if list.completedAt==nil,let members=list.members,members.count>1{
-                                Button{panel = .family}label:{
-                                    HStack(spacing:-4){
-                                        ForEach(members.filter(\.accepted).prefix(3)){member in
-                                            Text(String(member.name.prefix(1))).font(.caption.bold()).frame(width:28,height:28)
-                                                .background(Color(uiColor:.secondarySystemGroupedBackground),in:Circle())
-                                                .overlay(Circle().stroke(Color.nexdoIndigo))
-                                        }
-                                    }.frame(minHeight:44)
-                                }.buttonStyle(.borderless).accessibilityLabel("Family members")
-                            }
-                            if !readOnly && owner {
-                                Button { settings = true } label: {
-                                    Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.nexdoSecondary).frame(width: 44, height: 44)
-                                }.buttonStyle(.borderless).accessibilityLabel("List settings")
-                                    .accessibilityIdentifier("shopping-header-settings")
-                            }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                if !searching {
+                    listHeader
+                        .listRowInsets(EdgeInsets(top:0,leading:16,bottom:3,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                    .listRowInsets(EdgeInsets(top:0,leading:16,bottom:3,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
-                if list.completedAt==nil {
-                    tripTools.listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if list.completedAt == nil {
+                    // Keep the trip's pending edits, sync and sheets alive while filtering.
+                    tripTools
+                        .frame(height: searching ? 0 : nil)
+                        .opacity(searching ? 0 : 1).accessibilityHidden(searching)
+                        .allowsHitTesting(!searching)
+                        .listRowInsets(searching ? EdgeInsets() : EdgeInsets(top:4,leading:16,bottom:4,trailing:16))
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                shoppingShortcuts
-                    .listRowInsets(EdgeInsets(top:8,leading:16,bottom:8,trailing:16))
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                if list.role != "view" && list.offline != true && !pendingCart {
-                HStack(spacing:8){
+                if !searching {
+                    shoppingShortcuts
+                        .listRowInsets(EdgeInsets(top:8,leading:16,bottom:8,trailing:16))
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                if !searching && list.role != "view" && list.offline != true && !pendingCart {
+                    HStack(spacing:8){
                         Button{
                             if quick.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {quickAddFocused=true}else{quickAdd()}
                         }label:{
@@ -323,11 +370,11 @@ struct ShoppingDetail:View {
                     .shadow(color:Color.nexdoInk.opacity(0.07),radius:8,y:3)
                     .listRowInsets(EdgeInsets(top:3,leading:16,bottom:5,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                if !quick.isEmpty {
+                if !searching && !quick.isEmpty {
                     let suggestions=["Bananas","Apples","Tomatoes","Cherry Tomatoes","Spinach","Milk","Eggs","Cheese","Bread","Rice","Pasta","Coffee","Paper towels"].filter{$0.localizedCaseInsensitiveContains(quick)}
                     ForEach(suggestions.prefix(3),id:\.self){name in Button(name){quick=name;quickAdd()}.font(.subheadline)}
                 }
-                if !list.items.isEmpty {
+                if !searching && !list.items.isEmpty {
                     ScrollView(.horizontal,showsIndicators:false){
                         HStack(spacing:8){
                             categoryChip("All",count:list.items.count)
@@ -337,9 +384,14 @@ struct ShoppingDetail:View {
                     .listRowInsets(EdgeInsets(top:4,leading:16,bottom:2,trailing:0)).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
             }
-            if !list.items.isEmpty {
+            .environment(\.defaultMinListRowHeight, searching ? 0 : 44)
+            if searching && rows.isEmpty {
+                ContentUnavailableView("No matching items", systemImage: "magnifyingglass",
+                                       description: Text("Try another item, brand or category."))
+                    .listRowBackground(Color.clear)
+            } else if !rows.isEmpty {
                 Section {
-                    ForEach(visibleItems){row in
+                    ForEach(rows){row in
                         VStack(alignment:.leading,spacing:6) {
                             GroceryRow(row:row,readOnly:readOnly,onToggle:{toggle(row)},onEdit:{item=row},onAlternatives:{alternativesFor=row})
                             if let price=row.priceCents,list.completedAt==nil {
@@ -363,14 +415,24 @@ struct ShoppingDetail:View {
                     }
                 }
             }
-            if list.items.isEmpty {ContentUnavailableView("Nothing on the list yet",systemImage:"basket",description:Text("Add items above or dictate a few groceries."))}
+            if !searching && list.items.isEmpty {ContentUnavailableView("Nothing on the list yet",systemImage:"basket",description:Text("Add items above or dictate a few groceries."))}
             if let message=error ?? store.error {Text(message).foregroundStyle(.red);Button("Retry Save"){save(list)}.disabled(readOnly);Button("Discard local edits and reload"){Task{await store.refresh();if let current=store.lists.first(where:{$0.id==list.id}){list=current;error=nil}}}}
         }.listSectionSpacing(10).contentMargins(.top,4,for:.scrollContent).scrollContentBackground(.hidden).background{TodayBackdrop()}
+    }
+    var body: some View {
+        let rows = visibleItems
+        ScrollViewReader { proxy in
+            itemList(rows)
+                .onChange(of: searching ? searchText : nil) { _, query in
+                    if query != nil, let first = rows.first { proxy.scrollTo(first.id, anchor: .top) }
+                }
+        }
+            .safeAreaInset(edge: .top, spacing: 0) { if searching { searchBar } }
             .navigationTitle(attachedStoreName.isEmpty ? "Shopping List" : attachedStoreName).navigationBarTitleDisplayMode(.inline)
             .disabled(store.busy)
             .navigationDestination(isPresented:$shortcutEmail){ShoppingEmailView(store:store,list:list)}
             .navigationDestination(isPresented:$shortcutOffers){ShoppingOffersView(store:store,list:list,onUpdate:{list=$0})}
-            .safeAreaInset(edge:.bottom,spacing:0){shoppingActions}
+            .safeAreaInset(edge:.bottom,spacing:0){if !searching { shoppingActions }}
             .toolbar{
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
@@ -380,6 +442,16 @@ struct ShoppingDetail:View {
                             Text("Open Now").font(.caption.weight(.semibold)).foregroundStyle(.green)
                         }
                     }.accessibilityElement(children: .combine)
+                }
+                if !searching {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            quickAddFocused = false
+                            searching = true
+                        } label: { Image(systemName: "magnifyingglass") }
+                            .accessibilityLabel("Search this list")
+                            .accessibilityIdentifier("shopping-search")
+                    }
                 }
                 ToolbarItem(placement:.topBarTrailing){Menu{
                     if owner {

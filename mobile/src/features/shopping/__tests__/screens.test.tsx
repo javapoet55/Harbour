@@ -55,6 +55,7 @@ import type { GroceryItem, GroceryList } from '../../../api/shopping';
 import { ApiError } from '../../../api/client';
 import { completionSummary, ShoppingCompletionView } from '../CompletionView';
 import { SwipeToDelete } from '../components';
+import * as textSize from '../../wellness/useAccessibilityTextSize';
 import { shoppingStore } from '../store';
 import { shoppingApi } from '../../../api/shopping';
 import { VOICE_MESSAGES } from '../voice';
@@ -223,6 +224,55 @@ describe('List detail', () => {
     expect(screen.getByTestId('grocery-separator-bread')).toHaveStyle({ left: 52 });
     expect(screen.getByTestId('grocery-separator-milk')).toHaveStyle({ left: 100 });
     expect(screen.queryByTestId('grocery-separator-last')).toBeNull();
+  });
+
+  it('searches the whole list and restores the selected category and quick-add draft on cancel', async () => {
+    load([list()]);
+    mockParams = { id: 'l1' };
+    await render(<DetailWithQueries />);
+    await fireEvent.press(screen.getByTestId('chip-Produce'));
+    await fireEvent.changeText(screen.getByTestId('shopping-quick-add'), 'Flour');
+    expect(screen.queryByTestId('shopping-search-input')).toBeNull();
+    await fireEvent.press(screen.getByTestId('shopping-search'));
+    const field = screen.getByTestId('shopping-search-input');
+    expect(field.props.autoFocus).toBe(true);
+    expect(field.props.returnKeyType).toBe('search');
+    await fireEvent.changeText(field, ' MILK.');
+    await fireEvent(field, 'submitEditing');
+    expect(screen.getByText('Parity milk')).toBeTruthy();
+    expect(screen.queryByText('bananas')).toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+    await fireEvent.changeText(field, 'missing product');
+    expect(screen.getByText('No matching items')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Clear search'));
+    expect(screen.getByText('Parity milk')).toBeTruthy();
+    expect(screen.getByText('bananas')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('shopping-search-cancel'));
+    expect(screen.queryByTestId('shopping-search-input')).toBeNull();
+    expect(screen.getByTestId('shopping-quick-add').props.value).toBe('Flour');
+    expect(screen.getByTestId('chip-Produce').props.accessibilityState.selected).toBe(true);
+    expect(screen.queryByText('Parity milk')).toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('finds checked items by name, brand, category and notes on a read-only offline list', async () => {
+    load([list({ offline: true, role: 'view', items: [
+      item({ name: 'Greek yogurt', checked: true, brand: 'Café', notes: 'plain' }),
+      item({ id: 'banana', name: 'bananas', category: 'Produce' }),
+    ] })]);
+    mockParams = { id: 'l1' };
+    await render(<DetailWithQueries />);
+    await fireEvent.press(screen.getByTestId('shopping-search'));
+    const field = screen.getByTestId('shopping-search-input');
+    await fireEvent.changeText(field, 'CAFE, plain  dairy yog.');
+    expect(screen.getByText('Greek yogurt')).toBeTruthy();
+    expect(screen.queryByText('bananas')).toBeNull();
+    expect(screen.getByLabelText('Uncheck Greek yogurt')).toBeDisabled();
+    await fireEvent.changeText(field, 'yogurt bananas');
+    expect(screen.getByText('No matching items')).toBeTruthy();
+    await fireEvent.changeText(field, '   ');
+    expect(screen.getByText('bananas')).toBeTruthy();
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it('reveals a pink-red Delete action when swiping a shopping item', async () => {
@@ -921,6 +971,22 @@ describe('Add by Voice: the microphone permission', () => {
 
 
 describe('Mobile shopping trips',()=>{
+  it.each([false, true])('keeps the price note compact and the budget detailed (accessibility text %s)', async (large) => {
+    const size = jest.spyOn(textSize, 'useAccessibilityTextSize').mockReturnValue(large);
+    try {
+      load([list({ items: Array.from({ length: 7 }, (_, i) => item({ id: String(i) })) })]);
+      mockParams = { id: 'l1' };
+      await render(<DetailWithQueries />);
+      const note = screen.getByText('7 unpriced · 0 estimated');
+      expect(note.props.numberOfLines).toBe(large ? undefined : 1);
+      const details = '7 unpriced excluded · 0 estimated from history or offers';
+      expect(note.props.accessibilityLabel).toBe(details);
+      await fireEvent.press(screen.getByText('Estimated total'));
+      expect(screen.getByText(details)).toBeTruthy();
+    } finally {
+      size.mockRestore();
+    }
+  });
   it.each([
     ['trip-family','Invite a NexDo member'],
     ['trip-recipes','Generate ingredients'],
@@ -939,6 +1005,7 @@ describe('Mobile shopping trips',()=>{
     mockParams={id:'l1'};
     await render(<DetailWithQueries/>);
     expect(screen.getByText('In cart $8.00  ·  Left $1.51')).toBeTruthy();
+    expect(screen.queryByText(/unpriced/)).toBeNull();
     await fireEvent.press(screen.getByText('Estimated total'));
     expect(screen.getByText('Save prices')).toBeTruthy();
   });
