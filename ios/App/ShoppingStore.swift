@@ -21,30 +21,52 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
     let api:APIClient
     init(api:APIClient){self.api=api}
     private var cacheURL:URL?
+    private var photoWarmup: Task<Void, Never>?
+
+    private var photoCache: ShoppingPhotoCache? {
+        cacheURL.map { ShoppingPhotoCache(url: $0.deletingPathExtension().appendingPathExtension("sqlite")) }
+    }
     func prepareCache(_ account:String?) {
-        guard let account else{return}
+        guard let account else{cacheURL=nil;return}
         cacheURL=URL.applicationSupportDirectory.appendingPathComponent("shopping-"+account+".json")
     }
-    func persistTrips(){
+    func persistTrips(writePhotos: Bool = false){
         guard let cacheURL else{return}
         let active=lists.filter{$0.completedAt==nil && ($0.role==nil || $0.role=="owner")}.map { list in
             var copy=list
             copy.offline=true;copy.shareToken=nil;copy.storeLogoData=nil;copy.members=nil;copy.changes=nil
-            copy.items=copy.items.map{var row=$0;row.imageData=nil;return row}
+            copy.items=copy.items.map{var row=$0;row.notes="";if row.imageRef==nil{row.imageData=nil};return row}
             return copy
         }
         try? FileManager.default.createDirectory(at:cacheURL.deletingLastPathComponent(),withIntermediateDirectories:true)
+        photoCache?.update(active, writePhotos: writePhotos)
         try? JSONEncoder().encode(active).write(to:cacheURL,options:[.atomic,.completeFileProtection])
     }
     func refresh() async {
         do{
-            // With store logos but without item photos: the open list loads its own (`loadPhotos`).
+            let accountCache = cacheURL
             let snapshot:ShoppingSnapshot=try await api.request("/api/shopping?view=mobile")
+            guard accountCache == cacheURL else { return }
             invites=snapshot.invites ?? []
             // Photos already loaded still belong to a list whose revision has not moved.
             let known=Dictionary(lists.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
             lists=snapshot.lists.map{list in known[list.id].flatMap{$0.revision==list.revision ? list.withPhotos($0.photos):nil} ?? list}
             persistTrips()
+            // Fetch only missing photos for active personal lists, one list at a time.
+            // An unopened list can then be taken into a store without reception.
+            photoWarmup?.cancel()
+            let candidates = lists.filter { $0.completedAt == nil && ($0.role == nil || $0.role == "owner") && $0.needsPhotos }
+            photoWarmup = Task { [weak self] in
+                for candidate in candidates {
+                    guard !Task.isCancelled, let self, self.cacheURL == accountCache, let cache = self.photoCache else { return }
+                    let cached = await cache.read(candidate)
+                    guard !Task.isCancelled, self.cacheURL == accountCache else { return }
+                    if candidate.withPhotos(cached).needsPhotos,
+                       self.lists.first(where: { $0.id == candidate.id })?.needsPhotos == true {
+                        _ = await self.loadPhotos(candidate.id)
+                    }
+                }
+            }
             error=nil
         }
         catch{
@@ -58,7 +80,7 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
             let body=ShoppingEnvelope(operation:operation,id:list?.id,revision:list?.revision,input:input,idempotencyKey:idempotencyKey)
             let result:ShoppingResult=try await api.request("/api/shopping",method:"POST",body:JSONEncoder().encode(body))
             let value=result.list.map{$0.withSentPhotos((input as? ShoppingInput)?.items ?? list?.items ?? [])}
-            if let value {lists=GroceryList.placed(value,in:lists);persistTrips()}
+            if let value {lists=GroceryList.placed(value,in:lists);persistTrips(writePhotos:true)}
             if operation=="delete",let list {lists.removeAll{$0.id==list.id};persistTrips()}
             // The answer says everything about a write, except that completing also finishes the old list.
             if operation=="complete" {await refresh()}
@@ -85,9 +107,17 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
     /// The open list's photos, by item ID. Without them the drawn artwork stays.
     func loadPhotos(_ listID:String) async -> [String:String] {
         struct Photos:Decodable,Sendable {struct Item:Decodable,Sendable {let id:String;let imageData:String};let items:[Item]}
-        guard let result:Photos=try? await api.request("/api/shopping?photos=\(URLQuery.value(listID))") else{return [:]}
+        let source = lists.first { $0.id == listID }
+        let cache = photoCache
+        if let source, !source.needsPhotos { return source.photos }
+        if let source, source.offline == true { return await cache?.read(source) ?? [:] }
+        guard let result:Photos=try? await api.request("/api/shopping?photos=\(URLQuery.value(listID))") else {
+            guard !Task.isCancelled, let source else { return [:] }
+            return await cache?.read(source) ?? [:]
+        }
+        guard !Task.isCancelled, cache?.url == photoCache?.url, source?.revision == lists.first(where: { $0.id == listID })?.revision else { return [:] }
         let photos=Dictionary(result.items.map{($0.id,$0.imageData)},uniquingKeysWith:{first,_ in first})
-        if let index=lists.firstIndex(where:{$0.id==listID}){lists[index]=lists[index].withPhotos(photos)}
+        if let index=lists.firstIndex(where:{$0.id==listID}){lists[index]=lists[index].withPhotos(photos);cache?.update(lists)}
         return photos
     }
     func parse(_ text:String) async throws -> [GroceryItem] {

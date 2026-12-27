@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useEffectEvent, useState, useRef } from 'react';
 import { ScrollView, View, TextInput, Pressable, AppState, Alert, Switch, ActivityIndicator } from 'react-native';
 import { Text } from '../../components/Text';
 import { useTheme } from '../../theme';
@@ -9,7 +9,8 @@ import { useSession } from '../../store/session';
 import type { GroceryList as List, GroceryItem as Item, TripInsights } from '../../api/shopping';
 import { MomentSheet } from '../moments/components';
 import { shoppingStore, useShopping } from './store';
-import { CATEGORIES } from './model';
+import { CATEGORIES, photosOf, withPhotos } from './model';
+import { InStore } from './InStore';
 import { VoiceSheet } from './VoiceSheet';
 import { useAccessibilityTextSize } from '../wellness/useAccessibilityTextSize';
 
@@ -110,10 +111,13 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   const [ready, setReady] = useState(false);
   const [sync, setSync] = useState(0);
   const [awake, setAwake] = useState(false);
-  const [expanded, expand] = useState(false);
   const [order, setOrder] = useState<string[]>([...CATEGORIES]);
-  const latest = useRef(list);
-  latest.current = list;
+  const latestList = useEffectEvent(() => list);
+  const resumeCart = useEffectEvent(() => open('In store'));
+  const removeAccess = useEffectEvent(() => removed());
+  const acceptList = useEffectEvent((value: List) => update(value));
+  const hasMembers = list.members != null;
+  const buyingAgain = panel === 'Buy again';
   const owner = !list.role || list.role === 'owner';
   const canEdit = list.role !== 'view' && !list.completedAt;
   const shopping = panel === 'In store';
@@ -139,7 +143,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   const [busy, setBusy] = useState(false);
   const [base, setBase] = useState(list.revision);
   const due = history.suggestions.filter((i) => i.due);
-  const close = () => open(null);
+  const close = () => { setAwake(false); open(null); };
   const row = { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: 6 };
   const card = { padding: 14, backgroundColor: c.surface, borderRadius: 18, gap: 6 };
   const label = { color: c.ink, fontSize: 17, fontWeight: '600' as const };
@@ -161,7 +165,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
         if (!active) return;
         if (q) {
           setPending(JSON.parse(q));
-          open('In store');
+          resumeCart();
         }
         if (o) setOrder(JSON.parse(o));
         setReady(true);
@@ -170,7 +174,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
     return () => {
       active = false;
     };
-  }, [key, orderKey]);
+  }, [key, orderKey, uid]);
   useEffect(() => {
     if (!uid || list.completedAt) return;
     let active = true;
@@ -180,12 +184,12 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
         if (active) setHistory(h);
       })
       .catch(() => {
-        if (active && panel === 'Buy again') fail('Reconnect to load purchases.');
+        if (active && buyingAgain) fail('Reconnect to load purchases.');
       });
     return () => {
       active = false;
     };
-  }, [uid, list.id, productIds, panel === 'Buy again']);
+  }, [uid, list.id, list.completedAt, productIds, buyingAgain]);
   useEffect(() => {
     if (!ready || !uid || blocked || list.completedAt) return;
     let active = true,
@@ -202,16 +206,16 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
               '/api/shopping?watch=' +
                 encodeURIComponent(list.id) +
                 '&revision=' +
-                (list.members && !list.offline ? list.revision : -1),
+                (hasMembers && !list.offline ? list.revision : -1),
             );
-        if (!active || latest.current.revision !== list.revision || shoppingStore.getState().busy) return;
+        if (!active || latestList().revision !== list.revision || shoppingStore.getState().busy) return;
         if ('removed' in result && result.removed) {
-          removed();
+          removeAccess();
           return;
         }
         setOffline(false);
         if (result.list) {
-          const next = result.list;
+          const next = pending.length ? withPhotos(result.list, photosOf(latestList())) : result.list;
           if (next.alerts && next.changes?.[0]?.message.startsWith('added ') && next.changes[0].revision > list.revision)
             notify(next.changes[0].actor + ' ' + next.changes[0].message);
           if (pending.length) {
@@ -220,7 +224,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
             setPending([]);
             fail('');
           }
-          update(next);
+          acceptList(next);
           shoppingStore.setState((s) => ({ lists: s.lists.map((l) => (l.id === next.id ? next : l)) }));
         }
       } catch (e) {
@@ -229,7 +233,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
         setOffline(!err.status);
         if (err.status === 403) {
           await AsyncStorage.removeItem(key);
-          removed();
+          removeAccess();
           return;
         }
         if (err.status) fail(err.message);
@@ -242,19 +246,27 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
       active = false;
       clearTimeout(timer);
     };
-  }, [key, ready, blocked, list.revision, list.members != null, list.completedAt, pending, sync, shopping]);
+  }, [key, ready, blocked, uid, list.id, list.revision, hasMembers, list.offline, list.completedAt, pending, sync, shopping]);
   useEffect(() => {
     if (awake && shopping) {
-      void activateKeepAwakeAsync('shopping').catch(() => setAwake(false));
+      let active = true;
+      void activateKeepAwakeAsync('shopping').then(() => {
+        if (!active) void deactivateKeepAwake('shopping');
+      }).catch(() => setAwake(false));
       return () => {
+        active = false;
         void deactivateKeepAwake('shopping');
       };
     }
   }, [awake, shopping]);
-  useEffect(() => {
+  // Snapshot prices and quantities on entry. Polling must not reset an open form.
+  const purchaseHistory = buyingAgain ? history : null;
+  const [initialized, setInitialized] = useState<{ panel: Props['panel']; purchaseHistory: TripInsights | null }>();
+  useEffect(() => { session.current++; }, [panel, purchaseHistory]);
+  if (!initialized || initialized.panel !== panel || initialized.purchaseHistory !== purchaseHistory) {
+    setInitialized({ panel, purchaseHistory });
     setText('');
     fail('');
-    session.current++;
     setDietary('');
     setCuisine('');
     setListed([]);
@@ -264,7 +276,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
     select(items.filter((i) => i.due).map((i) => i.id));
     setBudget(list.budgetCents ? String(list.budgetCents / 100) : '');
     setPrices(Object.fromEntries(list.items.map((i) => [i.id, i.priceCents == null ? '' : String(i.priceCents / 100)])));
-  }, [panel, panel === 'Buy again' ? history : null]);
+  }
   function patch(i: Item, checked: boolean, newQuantity: string) {
     const { id, name, size, brand, barcode } = i;
     const next = [
@@ -296,7 +308,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   const estimates = { ...history.estimates, ...history.deals };
   const { cart, left, total, missing, estimated } = totals(shown, estimates);
   const limit = list.budgetCents;
-  const checked = shown.items.filter((i) => i.checked);
+  const priced = totals(shown, {});
   const largeText = useAccessibilityTextSize();
   const priceDetails = `${missing} unpriced excluded · ${estimated} estimated from history or offers`;
   const summary = (compact = false) => (
@@ -405,36 +417,6 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
     }
     close();
   }
-  function group(items: Item[]) {
-    return items.map((i) => (
-      <View key={i.id} style={row}>
-        <Pressable
-          disabled={!ready || !canEdit}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: i.checked }}
-          onPress={() => patch(i, !i.checked, i.quantity)}
-          style={{ flex: 1, minHeight: 60, justifyContent: 'center' }}
-        >
-          <Text style={{ ...label, fontSize: 20, color: i.checked ? c.secondary : c.ink }}>
-            {i.checked ? '☑' : '◯'} {i.name}
-          </Text>
-          <Text style={hint}>
-            {i.quantity} {i.size} {i.priceCents != null ? money(i.priceCents) + ' each' : ''}
-          </Text>
-        </Pressable>
-        {canEdit && Number.isInteger(+i.quantity) && (
-          <>
-            <Link label="−" disabled={!ready || +i.quantity <= 1} action={() => patch(i, i.checked, String(+i.quantity - 1))} />
-            <Link
-              label="＋"
-              disabled={!ready || +i.quantity >= 10000}
-              action={() => patch(i, i.checked, String(+i.quantity + 1))}
-            />
-          </>
-        )}
-      </View>
-    ));
-  }
   return (
     <>
       <Pressable onPress={() => open('Budget & cart')} accessibilityRole="button">
@@ -446,81 +428,48 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
         <Link label={pending.length + ' pending · Resume shopping'} action={() => open('In store')} />
       )}
       {canEdit && due.length > 0 && <Link label={due.length + ' staples due · Buy again'} action={() => open('Buy again')} />}
-      {panel && (
+      {shopping && (
+        <InStore list={shown} order={order} canEdit={canEdit && ready} close={close} patch={patch}
+          awake={awake} setAwake={setAwake} summary={summary()}
+          subtotal={'Priced subtotal ' + money(priced.total) + '  ·  ' + priced.missing + ' unpriced'}
+          canFinish={ready && !offline && !list.offline && !pending.length && !blocked}
+          finish={owner ? () => { close(); complete(); } : undefined}
+          moveFirst={cat => {
+            const next = [cat, ...order.filter(o => o !== cat)];
+            setOrder(next);
+            void AsyncStorage.setItem(orderKey, JSON.stringify(next)).catch(() => fail('Could not save aisle order.'));
+          }}>
+          {!!error && <Text style={{ color: c.danger }}>{error}</Text>}
+          {(offline || pending.length > 0) && (
+            <Link
+              label={(offline ? 'Offline · ' : '') + pending.length + ' pending · Retry'}
+              action={() => setSync((v) => v + 1)}
+            />
+          )}
+          {!!pending.length && !!error && (
+            <Link
+              label="Discard pending edits"
+              action={() =>
+                Alert.alert('Discard cart edits?', undefined, [
+                  { text: 'Cancel' },
+                  {
+                    text: 'Discard',
+                    onPress: () => {
+                      void AsyncStorage.removeItem(key);
+                      setPending([]);
+                      fail('');
+                    },
+                  },
+                ])
+              }
+            />
+          )}
+        </InStore>
+      )}
+      {panel && !shopping && (
         <MomentSheet visible title={panel} onRequestClose={close} left={{ title: 'Close', onPress: close }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 80 }}>
             {!!error && <Text style={{ color: c.danger }}>{error}</Text>}
-            {shopping && (
-              <>
-                <Text style={label}>
-                  {checked.length} of {list.items.length} in cart
-                </Text>
-                {summary()}
-                <View style={row}>
-                  <Text style={hint}>Keep screen awake</Text>
-                  <Switch value={awake} onValueChange={setAwake} />
-                </View>
-                {(offline || pending.length > 0) && (
-                  <Link
-                    label={(offline ? 'Offline · ' : '') + pending.length + ' pending · Retry'}
-                    action={() => setSync((v) => v + 1)}
-                  />
-                )}
-                {!!pending.length && !!error && (
-                  <Link
-                    label="Discard pending edits"
-                    action={() =>
-                      Alert.alert('Discard cart edits?', undefined, [
-                        { text: 'Cancel' },
-                        {
-                          text: 'Discard',
-                          onPress: () => {
-                            void AsyncStorage.removeItem(key);
-                            setPending([]);
-                            fail('');
-                          },
-                        },
-                      ])
-                    }
-                  />
-                )}
-                {order.map((cat, index) => {
-                  const items = shown.items.filter((i) => !i.checked && i.category === cat);
-                  return items.length ? (
-                    <View key={cat} style={card}>
-                      <View style={row}>
-                        <Text style={label}>
-                          {cat} · {items.length}
-                        </Text>
-                        {index > 0 && (
-                          <Link
-                            label="Move first"
-                            action={() => {
-                              const next = [cat, ...order.filter((o) => o !== cat)];
-                              setOrder(next);
-                              void AsyncStorage.setItem(orderKey, JSON.stringify(next));
-                            }}
-                          />
-                        )}
-                      </View>
-                      {group(items)}
-                    </View>
-                  ) : null;
-                })}
-                <Link label={'In cart · ' + checked.length + (expanded ? ' ⌃' : ' ⌄')} action={() => expand(!expanded)} />
-                {expanded && group(checked)}
-                {owner && (
-                  <Link
-                    label="Complete Shopping"
-                    disabled={offline || !!pending.length || blocked}
-                    action={() => {
-                      close();
-                      complete();
-                    }}
-                  />
-                )}
-              </>
-            )}
             {panel === 'Family' && (
               <>
                 {owner && (
