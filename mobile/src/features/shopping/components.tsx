@@ -331,7 +331,7 @@ export function StickyActionBar({ children, onHeight, style, testID }: { childre
  * (outlined), both disabled while the store is busy. Each label is
  * `.lineLimit(2).minimumScaleFactor(0.78)`: it wraps between words and shrinks rather than split one.
  */
-export function ShoppingActionBar({ busy, onComplete, onRecommendations, onHeight }: { busy: boolean; onComplete: () => void; onRecommendations: () => void; onHeight?: (height: number) => void }) {
+export function ShoppingActionBar({ start, busy, onComplete, onRecommendations, onHeight }: { start?:boolean;busy: boolean; onComplete: () => void; onRecommendations: () => void; onHeight?: (height: number) => void }) {
   const theme = useTheme();
   // `Color.nexdoActionForeground` (61788dc): white in dark, the brand indigo in light, for the Recommendations
   // label and its sparkles (`shopping-list-detail-v4-dark`). The shared token since Run C (§63).
@@ -340,17 +340,17 @@ export function ShoppingActionBar({ busy, onComplete, onRecommendations, onHeigh
     <StickyActionBar onHeight={onHeight} style={styles.actionBar} testID="shopping-actions">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Complete Shopping"
+        accessibilityLabel={start?'Start shopping':'Complete Shopping'}
         accessibilityState={{ disabled: busy }}
         disabled={busy}
         onPress={onComplete}
         style={styles.actionButton}
-        testID="shopping-complete-trip"
+        testID={start?'shopping-start':'shopping-complete-trip'}
       >
         <LinearGradient colors={SHOPPING_GRADIENT} end={{ x: 1, y: 0.5 }} start={{ x: 0, y: 0.5 }} style={[styles.actionFill, busy && styles.dimmed]}>
-          <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
+          <Ionicons name={start?'cart':'checkmark-circle'} size={18} color="#FFFFFF" />
           <FittedText containerStyle={styles.actionLabel} minimumFontScale={0.78} numberOfLines={2} style={[styles.actionText, { color: '#FFFFFF' }]}>
-            Complete Shopping
+            {start?'Start shopping':'Complete Shopping'}
           </FittedText>
         </LinearGradient>
       </Pressable>

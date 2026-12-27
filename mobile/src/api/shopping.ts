@@ -11,7 +11,14 @@ import type { ShoppingProductFacts } from '../features/shopping/productFacts';
  */
 
 /** `GroceryItem` (ShoppingList.swift:3-32). The server also returns `listId`, `sortOrder` etc., unused. */
+export type TripMember = {id:string;name:string;role:string;accepted:boolean};
+export type TripInvite = {id:string;name:string;role:string;title:string};
+export type TripInsights = {deals?:Record<string,number>;savings?:number;suggestions:GroceryItem[];estimates:Record<string,number>;spending:number};
 export type GroceryItem = {
+  priceCents?:number|null;
+  days?:number;
+  interval?:number|null;
+  due?:boolean;
   id: string;
   name: string;
   category: string;
@@ -44,6 +51,12 @@ export type ChosenShoppingOffer = { id: string; product: string; brand?: string 
 
 /** `GroceryList` (ShoppingList.swift:33-47). */
 export type GroceryList = {
+  offline?:boolean;
+  role?:string;
+  members?:TripMember[];
+  alerts?:boolean;
+  changes?:{actor:string;message:string;revision:number}[];
+  budgetCents?:number|null;
   id: string;
   title: string;
   /** `yyyy-MM-dd`, in the list's own `timeZone`. */
@@ -66,13 +79,14 @@ export type GroceryList = {
 };
 
 /** `ShoppingSnapshot`: newest first, at most 200 (service.ts `shoppingLists`). */
-export type ShoppingSnapshot = { lists: GroceryList[] };
+export type ShoppingSnapshot = { invites?:TripInvite[]; lists: GroceryList[] };
 
 /** `ShoppingResult` (ShoppingStore.swift:4): `list` for create/save/complete/share/revoke, `items` for parse, neither for delete. */
 export type ShoppingResult = { list?: GroceryList | null; items?: GroceryItem[] | null; ok?: boolean; /** `check`: the list's new revision. */ revision?: number };
 
 /** `ShoppingInput` (ShoppingStore.swift:5-8). */
 export type ShoppingInput = {
+  budgetCents?:number|null;
   title: string;
   date: string;
   timeZone: string;
@@ -139,7 +153,7 @@ function wireEnvelope(envelope: ShoppingEnvelope): ShoppingEnvelope & { light?: 
 
 export const shoppingApi = {
   /** Every list, with store logos but without item photos. */
-  lists: (client: ApiClient = getApi()) => client.get<ShoppingSnapshot>('/api/shopping?view=logos'),
+  lists: (client: ApiClient = getApi(),mobile=false) => client.get<ShoppingSnapshot>(mobile?'/api/shopping?view=mobile':'/api/shopping?view=logos'),
 
   /** One list's photos, by item. */
   photos: async (listId: string, client: ApiClient = getApi()) =>

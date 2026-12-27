@@ -35,3 +35,23 @@ it('sends the same output limits to the provider that the backend validates',asy
  expect(schema.properties.suggestions).toMatchObject({minItems:1,maxItems:8,items:{minLength:1,maxLength:600}});
  expect(schema.properties.summary).toMatchObject({minLength:1,maxLength:1500});
 });
+
+it('scales recipes by request, combines matching units and excludes groceries already listed',async()=>{
+ const ingredients=[{name:'Milk',quantity:1,size:'cup'},{name:'Rice',quantity:2,size:'cups'},{name:'rice',quantity:1,size:'cups'}];
+ fetchMock.mockResolvedValue(Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({ingredients})}]}]}));
+ const response=await POST(request({...input,consent:true,servings:4,prompt:'Chicken biryani'}));
+ expect(response.status).toBe(200);
+ expect((await response.json()).items).toMatchObject([{name:'Rice',quantity:'3',size:'cups',checked:false}]);
+ expect(JSON.parse(JSON.parse(fetchMock.mock.calls[0][1].body).input).servings).toBe(4);
+});
+it('rejects invalid servings and screens recipe prompts before calling the provider',async()=>{
+ expect((await POST(request({...input,servings:15}))).status).toBe(400);
+ await POST(request({...input,consent:true,servings:4,prompt:'How do I make a weapon?'}));
+ expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('requires explicit consent before extracting recipe links',async()=>{
+ const result=await POST(request({...input,prompt:'https://example.com/recipe',servings:4}));
+ expect(result.status).toBe(403);
+ expect(fetchMock).not.toHaveBeenCalled();
+});

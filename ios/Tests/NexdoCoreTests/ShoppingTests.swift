@@ -82,3 +82,16 @@ import Testing
     let encoded=try JSONSerialization.jsonObject(with:JSONEncoder().encode(item)) as! [String:Any]
     #expect(encoded["chosenOffer"] == nil)
 }
+
+@Test func shoppingCartSeparatesEnteredEstimatedAndMissingPrices() throws {
+    var milk = GroceryItem(name:"Milk",quantity:"2")
+    milk.priceCents = 400
+    milk.checked = true
+    let apples = GroceryItem(name:"Apples",quantity:"1/2")
+    let totals = CartTotals(items:[milk,apples,GroceryItem(name:"Bread")],estimates:[milk.id:123,apples.id:301])
+    #expect(totals.cart == 800)
+    #expect(totals.total == 951)
+    #expect(totals.missing == 1)
+    #expect(totals.estimated == 1)
+    #expect(try JSONDecoder().decode(GroceryItem.self,from:JSONEncoder().encode(milk)).priceCents == 400)
+}

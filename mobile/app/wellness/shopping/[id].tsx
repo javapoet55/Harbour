@@ -1,3 +1,4 @@
+import {TripTools,type Panel} from '../../../src/features/shopping/Trips';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Crypto from 'expo-crypto';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
@@ -54,6 +55,8 @@ export default function ShoppingDetailScreen() {
   const [list, setList] = useState<GroceryList | null>(() => shoppingStore.getState().lists.find((item) => item.id === id) ?? null);
   const busy = useShopping((state) => state.busy);
   const storeError = useShopping((state) => state.error);
+  const [pendingCart,setPendingCart]=useState(false);
+  const [panel,open]=useState<Panel|null>(null);
   const [quick, setQuick] = useState('');
   const [item, setItem] = useState<GroceryItem | null>(null);
   const [voice, setVoice] = useState(false);
@@ -101,7 +104,8 @@ export default function ShoppingDetailScreen() {
   }, [listId, photosMissing, revision]);
 
   if (!list) return null;
-  const readOnly = list.completedAt != null;
+  const owner=!list.role||list.role==='owner';
+  const readOnly = list.completedAt != null||list.role==='view'||!!list.offline||pendingCart;
   const left = remaining(list);
   const visibleCategories = CATEGORIES.filter((category) => list.items.some((row) => row.category === category));
   const visibleItems = selectedCategory === 'All' ? list.items : list.items.filter((row) => row.category === selectedCategory);
@@ -214,9 +218,9 @@ export default function ShoppingDetailScreen() {
   };
 
   /** `completeTrip()` (:353-364). */
-  const completeTrip = async () => {
+  const completeTrip = async (carry=false) => {
     const finished = list;
-    const next = await shoppingStore.getState().action('complete', finished, {});
+    const next = await shoppingStore.getState().action('complete', finished, carry?{carry}:{});
     if (!next) return;
     setList(next);
     setCompletion(completionSummary(finished, next));
@@ -229,6 +233,7 @@ export default function ShoppingDetailScreen() {
       return;
     }
     Alert.alert(`Complete with ${itemCount(left)} remaining?`, 'The unchecked items will remain in your shopping history.', [
+      { text: 'Carry remaining to next trip', onPress:()=>void completeTrip(true) },
       { text: 'Complete Shopping', onPress: () => void completeTrip() },
       { text: 'Cancel', style: 'cancel' },
     ]);
@@ -281,6 +286,7 @@ export default function ShoppingDetailScreen() {
         ]),
     { key: 'delete', title: 'Delete list', onPress: confirmDelete, destructive: true, testID: 'list-menu-delete' },
   ];
+  if(!owner)for(let i=menuItems.length-1;i>=0;i--)if(['delete','settings','share'].includes(menuItems[i].key))menuItems.splice(i,1);
 
   const storeName = (list.storeName ?? '').trim();
   // `openStorePlaceID == placeID`: Google says the chosen place is open now.
@@ -334,7 +340,10 @@ export default function ShoppingDetailScreen() {
               <Text style={[textStyles.title2, styles.bold, { color: theme.colors.label }]}>{list.title}</Text>
               <View style={styles.countsRow}>
                 <Text style={[textStyles.body, styles.grow, { color: theme.colors.secondaryLabel }]} testID="list-counts">{`${list.items.length - left} added · ${itemCount(list.items.length)}`}</Text>
-                {!readOnly ? (
+                {!list.completedAt&&list.members&&list.members.length>1&&<Pressable accessibilityRole="button" accessibilityLabel="Family members" onPress={()=>open('Family')} style={{flexDirection:'row',minHeight:44,alignItems:'center'}}>
+                  {list.members.filter(m=>m.accepted).slice(0,3).map(m=><View key={m.id} style={{borderRadius:15,width:30,height:30,marginLeft:-4,backgroundColor:theme.colors.surface,alignItems:'center',justifyContent:'center',borderColor:theme.colors.link,borderWidth:1}}><Text style={{color:theme.colors.link}}>{m.name.slice(0,1)}</Text></View>)}
+                </Pressable>}
+                {!readOnly && owner ? (
                   <Pressable accessibilityLabel="List settings" accessibilityRole="button" onPress={() => setSettings(true)} style={styles.headerSettings} testID="shopping-header-settings">
                     <Ionicons color={theme.colors.secondary} name="chevron-forward" size={15} />
                   </Pressable>
@@ -343,32 +352,20 @@ export default function ShoppingDetailScreen() {
             </View>
           </View>
 
-          {/* `shoppingShortcuts` (:421-446): Schedule Email, and View Offers once there is something to say. */}
+          {!list.completedAt&&<>
+          <TripTools pendingChanged={setPendingCart} key={list.id} list={list} panel={panel} open={open} update={setList} save={save} complete={onComplete} removed={()=>{void shoppingStore.getState().refresh();router.back()}} blocked={busy||!!message&&!list.offline||!!item||settings||voice||!!cameraItem} share={()=>setSharing(true)}/>
           <View style={[styles.shortcuts, large && styles.shortcutsColumn]}>
-            <ShortcutCard
-              color={brand.nexdoBlue}
-              disabled={readOnly}
-              icon="mail"
-              onPress={() => router.push({ pathname: '/wellness/shopping/email', params: { id: list.id } })}
-              testID="shopping-shortcut-email"
-              title="Schedule Email"
-            />
-            {offersShortcut ? (
-              <ShortcutCard
-                // nexdoIndigo; the `link` token, so it reads on a dark card on Android.
-                color={theme.colors.link}
-                icon="pricetag-outline"
-                onPress={() => openOffers()}
-                testID="shopping-shortcut-offers"
-                title={`View Offers${snapshot ? ` (${snapshot.matches.length})` : ''}`}
-              />
-            ) : (
-              <View style={styles.grow} />
-            )}
-          </View>
-
+            <ShortcutCard title="Buy again" icon="repeat" color={theme.colors.link} disabled={readOnly} onPress={()=>open('Buy again')} testID="trip-buy"/>
+            <ShortcutCard title="Recipes" icon="restaurant" color={theme.colors.link} disabled={readOnly} onPress={()=>open('Recipes')} testID="trip-recipes"/>
+            {owner&&offersShortcut&&<ShortcutCard title={snapshot?'View Offers ('+snapshot.matches.length+')':'View Offers'} icon="pricetag-outline" color={theme.colors.link} onPress={()=>openOffers()} testID="shopping-shortcut-offers"/>}
+            <ShortcutCard title={'Family'+(list.members?' · '+list.members.filter(m=>m.accepted).length:'')} icon="people" color={theme.colors.link} onPress={()=>open('Family')} testID="trip-family"/>
+          </View></>}
+          {owner&&<View style={[styles.shortcuts,large&&styles.shortcutsColumn]}>
+          <Pressable accessibilityRole="button" accessibilityState={{disabled:readOnly}} disabled={readOnly} testID="shopping-shortcut-email" onPress={()=>router.push({pathname:'/wellness/shopping/email',params:{id:list.id}})} style={{padding:12}}><Text style={{color:theme.colors.link}}>Schedule Email</Text></Pressable>
+          {!readOnly&&<Pressable accessibilityRole="button" testID="shopping-complete-trip" disabled={pendingCart} onPress={onComplete} style={{padding:12}}><Text style={{color:theme.colors.link}}>Complete Shopping</Text></Pressable>}
+          </View>}
           {/* Quick-add bar (:235-256): global pattern 15, the raised input card. */}
-          <View style={[styles.quickBar, { backgroundColor: theme.colors.surface, borderColor: withAlpha(brand.nexdoIndigo, 0.1), shadowColor: theme.colors.ink }]} testID="quick-add-bar">
+          {list.role!=='view'&&!list.offline&&!pendingCart&&<View style={[styles.quickBar, { backgroundColor: theme.colors.surface, borderColor: withAlpha(brand.nexdoIndigo, 0.1), shadowColor: theme.colors.ink }]} testID="quick-add-bar">
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={quick === '' ? 'Focus add item field' : 'Add typed items'}
@@ -428,7 +425,7 @@ export default function ShoppingDetailScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel="Add groceries by voice" onPress={() => setVoice(true)} style={styles.mic} testID="quick-add-mic">
               <Ionicons name="mic" size={20} color={theme.colors.secondary} />
             </Pressable>
-          </View>
+          </View>}
 
           {/* Suggestions (:257-260): rows of the same section, so the card's top edge is square. */}
           {suggestions.length > 0 ? (
@@ -475,6 +472,7 @@ export default function ShoppingDetailScreen() {
                 <SwipeToDelete disabled={readOnly} key={row.id} onDelete={() => deleteRow(row)} testID={`grocery-row-${row.id}`}>
                   <View style={styles.itemRow}>
                     <GroceryRow readOnly={readOnly} row={row} onToggle={() => void toggle(row)} onEdit={() => setItem(row)} onAlternatives={() => setAlternativesFor(row)} />
+                    {row.priceCents!=null&&!list.completedAt&&<Pressable onPress={()=>open('Budget & cart')} accessibilityRole="button" style={{paddingVertical:8}}><Text style={{color:theme.colors.link}}>{'$'+(row.priceCents/100).toFixed(2)+' each'}</Text></Pressable>}
                     <OfferBadge itemId={row.id} chosen={row.chosenOffer} name={row.name} matches={snapshot?.matches} onPress={() => openOffers(row.id)} />
                   </View>
                   {index < visibleItems.length - 1 ? (
@@ -513,7 +511,7 @@ export default function ShoppingDetailScreen() {
         </KeyboardAwareScrollView>
       </View>
 
-      <ShoppingActionBar busy={busy} onComplete={onComplete} onRecommendations={() => setRecommendations(true)} onHeight={setBarHeight} />
+      <ShoppingActionBar start={!list.completedAt} busy={busy} onComplete={()=>list.completedAt?onComplete():open('In store')} onRecommendations={() => setRecommendations(true)} onHeight={setBarHeight} />
 
       {/* The options `Menu` (:342-352): the shared popover, anchored to "…", with no dimming (UI-parity pass 2). */}
       <PopoverMenu
