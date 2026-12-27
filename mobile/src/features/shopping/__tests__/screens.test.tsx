@@ -2,7 +2,7 @@ import {useSession} from '../../../store/session';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { Alert, AppState, Platform, Share, StyleSheet } from 'react-native';
+import { Alert, AppState, Platform, Share, StyleSheet, Text } from 'react-native';
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
@@ -54,6 +54,7 @@ import * as Crypto from 'expo-crypto';
 import type { GroceryItem, GroceryList } from '../../../api/shopping';
 import { ApiError } from '../../../api/client';
 import { completionSummary, ShoppingCompletionView } from '../CompletionView';
+import { SwipeToDelete } from '../components';
 import { shoppingStore } from '../store';
 import { shoppingApi } from '../../../api/shopping';
 import { VOICE_MESSAGES } from '../voice';
@@ -121,6 +122,7 @@ describe('My Lists', () => {
     await render(<MyLists />);
     await fireEvent.press(screen.getByTestId('shopping-create-list'));
     expect(screen.getByText('Copy 1 item from “Parity Shopping List” and edit.')).toBeTruthy();
+    expect(screen.getByTestId('shopping-list-date').props.accessibilityLabel).toMatch(/^Planned shopping date, /);
     await fireEvent.changeText(screen.getByTestId('shopping-list-name'), '  ');
     expect(screen.getByTestId('shopping-create').props.accessibilityState.disabled).toBe(true);
     await fireEvent.changeText(screen.getByTestId('shopping-list-name'), 'Weekly Shopping List');
@@ -203,7 +205,10 @@ describe('List detail', () => {
     expect(screen.getByTestId('grocery-artwork-milk', { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByTestId('grocery-artwork-banana', { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByLabelText('Show alternatives for Parity milk')).toBeTruthy();
-    expect(screen.getByTestId('shopping-quick-add').props.placeholder).toBe('Add an item (e.g. eggs, milk, bread)');
+    const hint = Platform.OS === 'android'
+      ? screen.getByTestId('shopping-quick-add-placeholder').props.children
+      : screen.getByTestId('shopping-quick-add').props.placeholder;
+    expect(hint).toBe('Add an item (e.g. eggs, milk, bread)');
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByText('Try “2 bottles of milk 1 gallon” or tap the mic.')).toBeNull();
     expect(screen.queryByText('Produce')).toBeNull();
@@ -218,6 +223,25 @@ describe('List detail', () => {
     expect(screen.getByTestId('grocery-separator-bread')).toHaveStyle({ left: 52 });
     expect(screen.getByTestId('grocery-separator-milk')).toHaveStyle({ left: 100 });
     expect(screen.queryByTestId('grocery-separator-last')).toBeNull();
+  });
+
+  it('reveals a pink-red Delete action when swiping a shopping item', async () => {
+    const onDelete = jest.fn();
+    await render(<SwipeToDelete onDelete={onDelete} testID="grocery-row-banana"><Text>bananas</Text></SwipeToDelete>);
+    const surface = screen.getByText('bananas').parent!;
+    await act(async () => {
+      surface.props.onResponderGrant({
+        touchHistory: {
+          numberActiveTouches: 1,
+          indexOfSingleActiveTouch: 0,
+          touchBank: [{ touchActive: true, currentPageX: 180, currentPageY: 30, currentTimeStamp: 1 }],
+        },
+      });
+    });
+    const button = screen.getByTestId('grocery-row-banana-delete');
+    expect(button).toHaveStyle({ backgroundColor: '#D6156B' });
+    await fireEvent.press(button);
+    expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
   it('filters by category chip and falls back to All when the chip’s last item is deleted', async () => {
@@ -813,6 +837,7 @@ describe('Shopping Detail quick-add on Android', () => {
   });
 
   it('keeps the native placeholder on iOS', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
     load([list()]);
     mockParams = { id: 'l1' };
     await render(<DetailWithQueries />);

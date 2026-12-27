@@ -169,7 +169,7 @@ private struct NewShoppingList: View {
                         MomentCard {
                             TextField("List name", text: $title).font(.headline).accessibilityIdentifier("shopping-list-name")
                             Divider()
-                            DatePicker("Shopping date", selection: $date, displayedComponents: .date)
+                            DatePicker("Planned shopping date", selection: $date, displayedComponents: .date)
                             Divider()
                             Toggle("Repeat every week", isOn: $weekly)
                             Text("Complete a trip to copy all items into next week’s list, with every item unchecked.").font(.caption).foregroundStyle(Color.nexdoSecondary)
@@ -355,7 +355,11 @@ struct ShoppingDetail:View {
                                         .background(Color.nexdoBlue.opacity(0.08),in:Capsule())
                                 }.accessibilityLabel("Offers for \(row.name)")
                             }
-                        }.swipeActions{Button("Delete",role:.destructive){delete(row)}.disabled(readOnly)}
+                        }.swipeActions {
+                            Button("Delete", role: .destructive) { delete(row) }
+                                .tint(Color(red: 0.84, green: 0.08, blue: 0.42))
+                                .disabled(readOnly)
+                        }
                     }
                 }
             }
@@ -774,8 +778,12 @@ struct ShoppingSettings:View {
         self._addressLines = State(initialValue: ShoppingStoreAddress(address: initial.storeAddress, zip: initial.storeZip))
     }
     var body:some View{NavigationStack{Form{
-        TextField("List name",text:$initial.title)
-        DatePicker("Shopping date",selection:Binding(get:{MomentDates.date(initial.date,zone:initial.timeZone)},set:{initial.date=MomentDates.day($0,zone:initial.timeZone)}),displayedComponents:.date)
+        TextField("List name", text: $initial.title).font(.body.bold())
+        DatePicker("Planned shopping date", selection: Binding(
+            get: { MomentDates.date(initial.date, zone: initial.timeZone) },
+            set: { initial.date = MomentDates.day($0, zone: initial.timeZone) }
+        ), displayedComponents: .date)
+        .environment(\.timeZone, TimeZone(identifier: initial.timeZone) ?? .current)
         Toggle("Repeat weekly",isOn:$initial.weekly)
         Text("Next week’s list is created when you complete this trip.")
         Section {

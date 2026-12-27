@@ -207,11 +207,11 @@ function SettingsPage({
       <Text style={[textStyles.largeTitle, styles.bold, styles.sheetTitle, { color: theme.colors.label }]}>List Settings</Text>
       <FormSection>
         <FormRow>
-          <FormField placeholder="List name" value={draft.title} onChangeText={(title) => setDraft({ ...draft, title })} testID="list-settings-name" />
+          <FormField bold placeholder="List name" value={draft.title} onChangeText={(title) => setDraft({ ...draft, title })} testID="list-settings-name" />
         </FormRow>
         <FormRow>
           <DateField
-            label="Shopping date"
+            label="Planned shopping date"
             value={momentDate(draft.date, draft.timeZone)}
             onChange={(value) => setDraft({ ...draft, date: momentDay(value, draft.timeZone) })}
             zone={draft.timeZone}

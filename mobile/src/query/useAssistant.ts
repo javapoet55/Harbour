@@ -5,6 +5,7 @@ import { recommendationInput, type ShoppingRecommendationContext } from '../lib/
 import { endpoints, type AssistantTurn } from '../api';
 import { useAssistantStore } from '../store/assistant';
 import { useConsent } from '../store/consent';
+import { useSession } from '../store/session';
 import { queryKeys } from './keys';
 import { bumpRevision } from './taskRevision';
 
@@ -55,11 +56,18 @@ function reloadAfterChanges(queryClient: QueryClient): void {
  * endpoint, 40 s. The answer becomes the one turn, with no thread handle (`contextID = nil`).
  */
 export function useShoppingRecommendations() {
-  return useMutation<AssistantTurn, Error, { text: string; context: ShoppingRecommendationContext }>({
-    mutationFn: async ({ text, context }) => {
-      if (!useConsent.getState().ai) throw new AskRefused('Sharing with OpenAI has not been allowed.');
+  return useMutation<AssistantTurn, Error, { text: string; context: ShoppingRecommendationContext; shareOnce?: boolean }>({
+    mutationFn: async ({ text, context, shareOnce }) => {
+      const permission = useConsent.getState();
+      const owner = useSession.getState().profile?.id;
+      if (!owner || (!permission.ai && !shareOnce)) throw new AskRefused('Sharing with OpenAI has not been allowed.');
       if (text.trim().length === 0) throw new AskRefused('The prompt is empty.');
-      return shoppingStoresApi.recommendations(recommendationInput(context, text));
+      const result = await shoppingStoresApi.recommendations(recommendationInput(context, text));
+      // Withdrawal resets the consent store even when sharing was already off.
+      if (useConsent.getState() !== permission || useSession.getState().profile?.id !== owner) {
+        throw new AskRefused('The shopping session changed.');
+      }
+      return result;
     },
     onSuccess: (turn, { text }) => {
       useAssistantStore.getState().setTurn({ ...turn, contextActionId: null }, text);

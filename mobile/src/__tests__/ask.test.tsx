@@ -675,14 +675,38 @@ describe('Shopping Recommendations', () => {
     expect(screen.queryAllByTestId('ask-field')).toHaveLength(0);
   });
 
-  it('lets a shopping question through the general-knowledge guard, and shows a failure with Retry', async () => {
+  it('discards a one-time shopping reply after permission is withdrawn', async () => {
+    useConsent.setState({ ai: false, voice: false });
+    let finish!: (answer: AssistantTurn) => void;
+    mockRecommend.mockReturnValueOnce(new Promise<AssistantTurn>((resolve) => { finish = resolve; }));
+    await show(<AskNexdoView textPage shoppingContext={CONTEXT} onClose={jest.fn()} />);
+    await fireEvent.changeText(screen.getByTestId('ask-field'), 'What staples are missing?');
+    await fireEvent.press(screen.getByLabelText('Get shopping recommendations'));
+    await waitFor(() => expect(mockRecommend).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      useConsent.getState().withdraw();
+      finish(turn());
+    });
+    await waitFor(() => expect(screen.getByTestId('ask-failed')).toBeTruthy());
+    expect(useAssistantStore.getState().turn).toBeNull();
+  });
+
+  it('shares only the shopping request on submit and retry without granting general AI or voice access', async () => {
+    useConsent.setState({ ai: false, voice: false });
     mockRecommend.mockRejectedValueOnce(new Error('Shopping recommendations did not finish. Please try again.')).mockResolvedValueOnce(turn());
     await show(<AskNexdoView textPage shoppingContext={CONTEXT} onClose={jest.fn()} />);
+    expect(screen.getByText(/with OpenAI for this request only/)).toBeTruthy();
     await fireEvent.press(screen.getByText('What practical essentials are missing from this list?'));
+    expect(mockRecommend).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText('Get shopping recommendations'));
     await waitFor(() => expect(screen.getByTestId('ask-failed')).toBeTruthy());
     expect(mockRecommend).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByTestId('ask-retry'));
     await waitFor(() => expect(screen.getByTestId('ask-summary')).toBeTruthy());
+    expect(screen.queryByText('Before using Ask AI')).toBeNull();
+    expect(mockRecommend).toHaveBeenCalledTimes(2);
+    expect(mockRecommend).toHaveBeenLastCalledWith({ ...CONTEXT, prompt: 'What practical essentials are missing from this list?' });
+    expect(mockAssistant).not.toHaveBeenCalled();
+    expect(useConsent.getState()).toMatchObject({ ai: false, voice: false });
   });
 });

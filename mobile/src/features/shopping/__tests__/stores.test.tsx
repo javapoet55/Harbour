@@ -486,6 +486,12 @@ describe('Phase 14: store logos and List Settings', () => {
     expect(mockBrand).toHaveBeenCalledTimes(1);
   });
 
+  it('emphasizes the list name and identifies the editable date as the planned shopping day', async () => {
+    await openSettings(list());
+    expect(screen.getByTestId('list-settings-name')).toHaveStyle({ fontWeight: '700' });
+    expect(screen.getByTestId('list-settings-date').props.accessibilityLabel).toMatch(/^Planned shopping date, /);
+  });
+
   it('Cancel closes List Settings and discards the changes (Android ahead of iOS, §24 bug 2)', async () => {
     const initial = list();
     const { onSave, onClose } = await openSettings(initial);

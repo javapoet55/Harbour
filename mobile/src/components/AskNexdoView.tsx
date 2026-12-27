@@ -159,7 +159,7 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
   };
 
   /** `request(_:speakResponse:)` (AskNexdoView.swift:377-409). */
-  const request = (text: string, speakResponse = false) => {
+  const request = (text: string, { speakResponse = false, shoppingTap = false } = {}) => {
     if (blocked) return;
     const query = text.trim();
     if (query.length === 0 || query.length > ASK_MAX_LENGTH) return;
@@ -172,7 +172,8 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
       return;
     }
 
-    if (!consent.ai) {
+    const shareOnce = shoppingTap && textPage && !!shoppingContext && !consent.ai;
+    if (!consent.ai && !shareOnce) {
       setPendingQuery(query);
       setShowConsent(true);
       return;
@@ -185,16 +186,16 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
     send(query, () => {
       if (prompt.trim() === query) setPrompt('');
       if (speakResponse) speakAnswer();
-    });
+    }, shareOnce);
   };
 
   /**
    * `model.askShopping(query, context:)` for Shopping Recommendations, else `model.ask(query)`
    * (AskNexdoView.swift:509-512). A failure keeps the query for Retry.
    */
-  const send = (query: string, onDone: () => void) => {
+  const send = (query: string, onDone: () => void, shareOnce = false) => {
     const handlers = { onSuccess: onDone, onError: () => setFailedQuery(query) };
-    if (shoppingContext) recommend.mutate({ text: query, context: shoppingContext }, handlers);
+    if (shoppingContext) recommend.mutate({ text: query, context: shoppingContext, shareOnce }, handlers);
     else ask.mutate({ text: query }, handlers);
   };
 
@@ -293,7 +294,7 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
         accessibilityRole="button"
         accessibilityState={{ disabled: !validPrompt || blocked }}
         disabled={!validPrompt || blocked}
-        onPress={() => request(prompt)}
+        onPress={() => request(prompt, { shoppingTap: !!shoppingContext })}
         // Swift writes `.disabled(...)` AND `.opacity(0.55)` (`:365`); SwiftUI dims a disabled
         // control on top of that, and the rendered result matches 0.25 (style map section 5).
         style={[styles.askButton, { backgroundColor: blue, opacity: validPrompt && !blocked ? 1 : 0.25 }]}
@@ -450,6 +451,11 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
                   </>
                 )}
                 {field}
+                {shoppingContext && !consent.ai && (
+                  <Text style={[styles.footnote, { color: theme.colors.secondaryLabel }]}>
+                    Get Recommendations shares your question, list name and item names with OpenAI for this request only.
+                  </Text>
+                )}
                 <View style={styles.controlsRow}>{controls}</View>
                 <Text style={[styles.headline, styles.tryHeading, { color: theme.colors.ink }]}>{shoppingContext ? 'Try asking about your list' : 'Try a prompt'}</Text>
                 {(shoppingContext ? SHOPPING_PROMPTS : ASK_TEXT_EXAMPLES).map((example) => (
@@ -544,7 +550,7 @@ export function AskNexdoView({ textPage, initialPrompt = '', shoppingContext, on
                 accessibilityLabel="Retry"
                 accessibilityState={{ disabled: blocked }}
                 disabled={blocked}
-                onPress={() => request(failedQuery, lastRequestWasVoice)}
+                onPress={() => request(failedQuery, { speakResponse: lastRequestWasVoice, shoppingTap: !!shoppingContext })}
                 testID="ask-retry"
               >
                 <Text style={[styles.subheadline, { color: blue, opacity: blocked ? 0.45 : 1 }]}>Retry</Text>

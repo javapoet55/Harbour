@@ -111,7 +111,7 @@ function NewListBody({ source, onCreated, onClose }: { source: GroceryList | nul
                 value={title}
               />
               <View style={[styles.divider, { backgroundColor: theme.colors.separator }, androidSeparator(theme)]} />
-              <DateField label="Shopping date" value={date} onChange={setDate} zone={deviceZone()} testID="shopping-list-date" />
+              <DateField label="Planned shopping date" value={date} onChange={setDate} zone={deviceZone()} testID="shopping-list-date" />
               <View style={[styles.divider, { backgroundColor: theme.colors.separator }, androidSeparator(theme)]} />
               <FormToggle label="Repeat every week" value={weekly} onValueChange={setWeekly} testID="shopping-list-weekly" />
               <Text style={[styles.caption, { color: theme.colors.secondary }]}>Complete a trip to copy all items into next week’s list, with every item unchecked.</Text>
