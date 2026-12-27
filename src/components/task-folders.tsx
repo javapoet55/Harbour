@@ -1,5 +1,6 @@
 'use client';
 
+import { invalidateSchedule } from '@/lib/shared-read';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, Circle, Folder as FolderIcon, FolderX, ListChecks, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2, XCircle } from 'lucide-react';
@@ -124,6 +125,7 @@ export function FolderDetail({ folderId, folders, foldersLoaded, tasks, tasksLoa
       const response = await fetch(`/api/projects/${folder.id}`, { method: 'DELETE' });
       if (!response.ok) throw new Error('Couldn’t delete this folder. Please try again.');
       setConfirming(false);
+      invalidateSchedule();
       await onChanged();
       onBack();
     } catch (reason) {
@@ -201,6 +203,7 @@ function FolderEditor({ folder, onClose, onSaved }: { folder: Folder | null; onC
     try {
       const response = await fetch(folder ? `/api/projects/${folder.id}` : '/api/projects', { method: folder ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim(), color }) });
       if (!response.ok) throw new Error('Couldn’t save this folder. Please try again.');
+      invalidateSchedule();
       await onSaved();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Couldn’t save this folder. Please try again.');

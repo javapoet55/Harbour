@@ -1,4 +1,5 @@
 'use client';
+import { sessionChanged } from '@/lib/shared-read';
 import { browserZone, fixedZone, setFixedZone } from '@/lib/browser-zone';
 import { VoiceBalance } from '@/components/voice-balance';
 
@@ -34,6 +35,7 @@ export default function SettingsPage() {
     if (!window.confirm('Sign out of Nexdo on every browser and phone, including this one?')) return;
     const response = await fetch('/api/auth/logout-everywhere', { method: 'POST' });
     if (!response.ok) { setSaved('Could not sign out everywhere. Please try again.'); return; }
+    sessionChanged();
     router.push('/login');
     router.refresh();
   }

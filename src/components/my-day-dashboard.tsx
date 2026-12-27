@@ -1,4 +1,5 @@
 'use client';
+import { readProfile, sharedRead, routeReuseMs } from '@/lib/shared-read';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -66,7 +67,7 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
 
   const loadTasks = useCallback(async (signal?: AbortSignal) => {
     try {
-      const list = await loadTaskList({ signal });
+      const list = await loadTaskList({ signal, ttl: routeReuseMs });
       if (!signal?.aborted && list.complete) setAllTasks(list.tasks);
     } catch { /* The counts keep their last value; the lists come from the agenda. */ }
   }, []);
@@ -83,11 +84,11 @@ export function MyDayDashboard({ data, snapshot, completedToday, onOpenTask, onC
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/me', { cache: 'no-store', signal: controller.signal })
+    readProfile(controller.signal)
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => { if (!controller.signal.aborted && payload?.user?.name) setFirstName(String(payload.user.name).trim().split(/\s+/)[0] ?? ''); })
       .catch(() => { /* The greeting simply has no name. */ });
-    fetch('/api/projects', { cache: 'no-store', signal: controller.signal })
+    sharedRead('/api/projects', controller.signal, routeReuseMs)
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => { if (!controller.signal.aborted && Array.isArray(payload?.projects)) setFolders(payload.projects); })
       .catch(() => { /* New tasks can still be created without a folder. */ });

@@ -44,10 +44,10 @@ public struct PasswordResetResponse: Decodable, Sendable {
     public let message: String
     public let delivered: Bool
 }
-public struct TaskCategoryMetadata: Decodable, Sendable {
+public struct TaskCategoryMetadata: Codable, Sendable {
     public let name: String
 }
-public struct NexdoTask: Decodable, Identifiable, Sendable {
+public struct NexdoTask: Codable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let status: String
@@ -56,6 +56,7 @@ public struct NexdoTask: Decodable, Identifiable, Sendable {
     public let notes: String?
     public let startAt: String?
     public let dueAt: String?
+    public var syncVersion: String? = nil
     public var category: TaskCategoryMetadata? = nil
     public var completedAt: String? = nil
     public var projectId: String? = nil
@@ -90,10 +91,11 @@ public struct TasksResponse: Decodable, Sendable {
     public let timeZone: String?
     /// With `scope=active` and `scope=history`: where the finished tasks stand. Absent from older servers, which
     /// answer every scope with the complete list.
+    public var activeVersions: [String]? = nil
     public var history: TaskHistoryState? = nil
     public var nextCursor: String? = nil
 }
-public struct CalendarEvent: Decodable, Identifiable, Sendable {
+public struct CalendarEvent: Codable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let startAt: String
@@ -107,13 +109,14 @@ public struct CalendarEvent: Decodable, Identifiable, Sendable {
     public let completedAt: String?
 }
 
-public struct Agenda: Decodable, Sendable {
-    public struct Range: Decodable, Sendable { public let days: [String] }
+public struct Agenda: Codable, Sendable {
+    public struct Range: Codable, Sendable { public let days: [String] }
     public let timeZone: String
     public let range: Range
     public let tasks: [NexdoTask]
     public let events: [CalendarEvent]
     public let overdue: [NexdoTask]
+    public var syncVersion: String? = nil
 
     func replacingEvent(id: String, with replacement: CalendarEvent?) -> Agenda {
         var updated = events.filter { $0.id != id }

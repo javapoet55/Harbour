@@ -43,6 +43,9 @@ describe('profile settings persistence', () => {
     const timeZone = 'America/Los_Angeles';
     await prisma.user.update({where:{id:owner},data:{timeZone:previousZone}});
     expect((await patch({expectedOwner:other, previousZone, timeZone})).status).toBe(409);
+    const saved = await patch({expectedOwner:owner, previousZone, timeZone});
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).profile).toMatchObject({ id: owner, timeZone, preference: expect.any(Object) });
     expect((await patch({expectedOwner:owner, previousZone, timeZone})).status).toBe(200);
     expect((await patch({expectedOwner:owner, previousZone, timeZone:'Europe/London'})).status).toBe(409);
     expect((await (await GET()).json()).user.timeZone).toBe(timeZone);

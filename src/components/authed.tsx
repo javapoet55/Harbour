@@ -1,4 +1,5 @@
 'use client';
+import { currentOwner, invalidateSchedule, invalidateReads, readProfile, tickIfNeeded } from '@/lib/shared-read';
 
 import { useEffect, useState } from 'react';
 import { AppShell } from './app-shell';
@@ -11,7 +12,7 @@ export function Authed({ children }: { children: React.ReactNode }) {
     const cached = readCachedProfile();
     return cached.name?.trim() || 'You';
   });
-  const [userId, setUserId] = useState('');
+  const [userId, setUserId] = useState(currentOwner);
 
   const [zoneWarning, warn] = useState('');
 
@@ -19,15 +20,20 @@ export function Authed({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     const { signal } = controller;
     let running = false;
+    let clientTick = false;
     let checkedAt = 0;
     let lastDevice: string | undefined;
     async function loadMe() {
       if (running || document.hidden) return;
       running = true;
       try {
-        const response = await fetch('/api/me', { cache: 'no-store', signal });
-        if (!response.ok) return;
-        const { user } = await response.json();
+        const response = await readProfile(signal);
+        if (!response.ok) {
+          if (response.status === 401 && !signal.aborted) { setUserId(''); setName('You'); clientTick = false; }
+          return;
+        }
+        const { user, clientTick: allowed } = await response.json();
+        clientTick = allowed === true;
         if (signal.aborted || !user?.id || document.hidden) return;
         setName(user.name ?? 'You');
         setUserId(user.id);
@@ -40,6 +46,7 @@ export function Authed({ children }: { children: React.ReactNode }) {
         lastDevice = device;
         warn('');
         if (changed) {
+          invalidateReads();
           writeCachedProfile({ name: user.name, timeZone: zone });
           window.dispatchEvent(new CustomEvent('harbor:zone-changed', { detail: zone }));
         }
@@ -49,19 +56,9 @@ export function Authed({ children }: { children: React.ReactNode }) {
     }
     // Coming back fires focus and visibility together, and people flick between tabs.
     const back = () => { if (Date.now() - checkedAt >= 15_000 || browserZone() !== lastDevice) void loadMe(); };
-    // Where a scheduler delivers reminders the server refuses this, so there is nothing to keep asking for.
-    let scheduled = false;
-    const tick = () => {
-      if (scheduled) return;
-      void fetch('/api/notifications', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'tick' }),
-      }).then(async (response) => {
-        if (response.status === 401) scheduled = (await response.json())?.error === 'Invalid cron authorization.';
-      }).catch(() => { /* Tried again in a minute. */ });
-    };
+    const tick = () => tickIfNeeded(clientTick);
     const onProfileUpdated = (event: Event) => {
+      invalidateReads();
       const latest = readCachedProfile();
       const detail = (event as CustomEvent<{ name?: string; timeZone?: string }>).detail;
       if (detail?.name) {
@@ -75,7 +72,9 @@ export function Authed({ children }: { children: React.ReactNode }) {
       void loadMe();
     };
     const onStorage = (event: StorageEvent) => {
+      if (event.key === 'nexdo:session-change') { invalidateReads(); location.reload(); return; }
       if (event.key !== 'harbor:profile-cache:v1') return;
+      invalidateReads();
       const next = event.newValue ? readCachedProfile() : {};
       if (next.name) setName(next.name);
     };
@@ -85,6 +84,7 @@ export function Authed({ children }: { children: React.ReactNode }) {
       if (!document.hidden && (!lastDevice || browserZone() !== lastDevice)) void loadMe();
       tick();
     }, 60_000);
+    window.addEventListener('harbor:tasks-updated', invalidateSchedule, true);
     window.addEventListener('online', loadMe);
     document.addEventListener('visibilitychange', back);
     window.addEventListener('harbor:profile-updated', onProfileUpdated);
@@ -93,6 +93,7 @@ export function Authed({ children }: { children: React.ReactNode }) {
     return () => {
       controller.abort();
       document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('harbor:tasks-updated', invalidateSchedule, true);
       window.removeEventListener('online', loadMe);
       window.clearInterval(id);
       window.removeEventListener('harbor:profile-updated', onProfileUpdated);

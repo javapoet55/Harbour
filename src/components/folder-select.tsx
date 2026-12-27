@@ -1,4 +1,5 @@
 'use client';
+import { sharedRead, routeReuseMs } from '@/lib/shared-read';
 
 import { useEffect, useState } from 'react';
 import { folderResults, NO_FOLDER_NAME, type Folder } from '@/lib/task-list';
@@ -16,7 +17,7 @@ export function FolderSelect({ value, onChange, folders, className, disabled, id
   useEffect(() => {
     if (folders) return;
     const controller = new AbortController();
-    fetch('/api/projects', { cache: 'no-store', signal: controller.signal })
+    sharedRead('/api/projects', controller.signal, routeReuseMs)
       .then(async (response) => {
         if (!response.ok) throw new Error('folders');
         const data = await response.json();

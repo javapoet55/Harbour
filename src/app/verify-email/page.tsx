@@ -1,4 +1,5 @@
 'use client';
+import { sessionChanged } from '@/lib/shared-read';
 
 import { FormEvent, Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -44,6 +45,7 @@ function VerifyEmailForm() {
         return;
       }
       sessionStorage.removeItem('nexdo-verification-proof');
+      sessionChanged();
       router.push('/');
       router.refresh();
     } finally {

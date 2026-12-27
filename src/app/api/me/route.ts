@@ -10,6 +10,7 @@ async function healthHandlerGET() {
   const memories = await prisma.userMemory.findMany({ where: { userId: user.id, key: { in: ['preference:next_action_enabled', 'preference:switching_threshold'] } }, select: { key: true, value: true } });
   const settings = new Map(memories.map((item) => [item.key, item.value]));
   return NextResponse.json({
+    clientTick: !process.env.HARBOR_CRON_SECRET && process.env.NODE_ENV !== "production",
     user: {
       id: user.id,
       name: user.name,

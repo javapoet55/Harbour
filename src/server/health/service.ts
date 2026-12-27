@@ -51,6 +51,9 @@ export async function getHealth(range: keyof typeof windows = '24H') {
   const rules=ruleDefinitions.map(def=>({...def,...(rulesR.status==='fulfilled'?rulesR.value.find(r=>r.id===def.id):undefined),enabled:rulesR.status==='fulfilled'?(rulesR.value.find(r=>r.id===def.id)?.enabled??true):false}));
   const heartbeats=heartbeatR.status==='fulfilled'?heartbeatR.value:[];
   return {asOf:now.toISOString(),monitoring,range,available,enabled:process.env.NEXDO_HEALTH_ENABLED==='true',truncated,usage,costTrend,processMetrics:snapshot(),modelInventory:Array.from(new Set([process.env.OPENAI_MODEL||'gpt-5.4-mini',process.env.MOMENTS_DRAFT_MODEL||'gpt-4o-mini',process.env.OPENAI_IMAGE_MODEL||'gpt-image-1.5',AIModelConfiguration.quickVoiceTask,'gpt-4o-transcribe','gpt-live-transcribe','gpt-4o-mini-transcribe','gpt-4o-mini-tts'])).filter(m=>/^[a-z0-9][a-z0-9._-]{0,79}$/.test(m)),voiceBuckets:buckets.map((b,i)=>{const from=+since+i*(+now-+since)/24;const to=+since+(i+1)*(+now-+since)/24;return {time:b.time,...summarize(api.filter(e=>e.feature==='Voice'&&+e.createdAt>=from&&+e.createdAt<to),(to-from)/60000)};}),overall:overall(sections.map(s=>s.status)),sections,metrics,buckets,database:{status:database,latency:databaseLatency,stats:databaseStats},
+    apiByRelease:group(api,e=>e.model ?? 'unknown'),
+    webPerformance:group(events.filter(e=>e.kind==='web'), e=>e.service + '/' + e.operation)
+      .map(({name,requests,p50,p95})=>({name,samples:requests,p50,p95})),
     endpoints:group(api,e=>e.operation).sort((a,b)=>b.errors-a.errors),
     ai:group(providers.filter(e=>e.service==='OpenAI'),e=>`${e.model??'Model not reported'} · ${e.feature} · ${e.operation}`),
     integrations:integrations.map(name=>({name,status:state(providers.filter(e=>e.service===name)),...summarize(providers.filter(e=>e.service===name),windows[range]*60)})),

@@ -1,3 +1,4 @@
+import QuartzCore
 import FirebaseCore
 import FirebaseAnalytics
 import WebKit
@@ -41,5 +42,62 @@ import OSLog
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(FirebaseAnalyticsBridge(trustedOrigin: trustedOrigin), name: "firebase")
         return WKWebView(frame: .zero, configuration: configuration)
+    }
+}
+
+/// Only frame timings and aggregate counts. Firebase attaches the app version.
+@MainActor final class AppPerformance: NSObject {
+    private static var launch = 0.0
+    private static var foreground: Double?
+    private static var recorded = Set<String>()
+    private static let logger = Logger(subsystem: "com.pinslots.nexdo", category: "performance")
+    private let metric: String
+    private let startTime: Double
+
+    private init(_ metric: String, since: Double) {
+        self.metric = metric
+        startTime = since
+        super.init()
+        // The run loop retains the target until the first display callback.
+        CADisplayLink(target: self, selector: #selector(frame(_:))).add(to: .main, forMode: .common)
+    }
+
+    static func start() {
+        launch = ProcessInfo.processInfo.systemUptime
+        foreground = launch
+    }
+
+    static func first(_ name: String) {
+        guard recorded.insert(name).inserted else { return }
+        _ = AppPerformance(name, since: launch)
+    }
+
+    static func selected(_ tab: NexdoTab) {
+        _ = AppPerformance("tab_" + tab.rawValue, since: ProcessInfo.processInfo.systemUptime)
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        link.invalidate()
+        let ms = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000)
+        Self.logger.info("\(self.metric, privacy: .public) \(ms) ms")
+        NexdoAnalytics.logEvent("nexdo_frame", parameters: ["screen": metric, "elapsed_ms": ms])
+    }
+
+    static func resume() {
+        if foreground == nil { foreground = ProcessInfo.processInfo.systemUptime }
+    }
+
+    static func background(_ model: AppModel) {
+        guard let start = foreground else { return }
+        foreground = nil
+        let seconds = max(1, Int(ProcessInfo.processInfo.systemUptime - start))
+        let refreshes = model.takeScheduleReads()
+        Task {
+            let requests = await model.momentAPI.takeRequestCount()
+            logger.info("Foreground \(seconds)s, \(requests) requests, \(refreshes) agenda refreshes")
+            NexdoAnalytics.logEvent("nexdo_foreground", parameters: [
+                "requests": requests, "agenda_refreshes": refreshes, "seconds": seconds
+            ])
+        }
     }
 }

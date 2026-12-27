@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { healthRoute } from '@/server/health/telemetry';
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/server/auth';
@@ -13,6 +14,16 @@ async function healthHandlerGET(req: Request) {
       return NextResponse.json({ error: 'Provide a valid date and 1–42 days.' }, { status: 400 });
     }
     const snap = await snapshotForRange(user.id, user.timeZone, days, new Date(), from);
+    const previous = req.headers?.get('x-nexdo-agenda-version');
+    if (previous) {
+      // Native Today uses only this projection. Skip the three unrelated queries.
+      const agenda = { timeZone: user.timeZone, range: { days: snap.range.days },
+        tasks: snap.tasks, events: snap.events, overdue: snap.overdue };
+      const syncVersion = createHash('sha256').update(JSON.stringify([user.id, agenda])).digest('base64url');
+      const headers = { 'Cache-Control': 'private, no-store', Vary: 'X-Nexdo-Agenda-Version' };
+      return previous === syncVersion ? new NextResponse(null, { status: 304, headers })
+        : NextResponse.json({ ...agenda, syncVersion }, { headers });
+    }
     const [waiting, unscheduled, important] = await Promise.all([
       waitingTasks(user.id),
       unscheduledTasks(user.id),

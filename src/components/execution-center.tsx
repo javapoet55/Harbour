@@ -52,7 +52,7 @@ export function ExecutionCenter({ compact = false, emailEnabled = false }: { ema
       } finally { loading = false; }
     }
     // The card on the home page only shows three counts, so it asks for just those, once a minute.
-    const stop = refreshWhileVisible(() => void load(), compact ? 60000 : 15000);
+    const stop = refreshWhileVisible(() => void load(), compact ? 60000 : 15000, { idleMs: compact ? 300_000 : 15000 });
     return () => { controller.abort(); stop(); };
   },[key,version,compact]);
 

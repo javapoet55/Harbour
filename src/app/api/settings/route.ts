@@ -57,12 +57,18 @@ async function healthHandlerPATCH(req: Request) {
       // Automatic sync may only change the zone observed by this signed-in client.
       if (!body.expectedOwner || !body.timeZone || Object.keys(body).length !== 3)
         return NextResponse.json({ error: 'Invalid time zone update.' }, { status: 400 });
-      const result = await prisma.user.updateMany({
-        where: { id: user.id, timeZone: body.previousZone }, data: { timeZone: body.timeZone },
+      // A concurrent device may already have saved the requested zone.
+      const profile = await prisma.user.update({
+        where: { id: user.id, timeZone: { in: [body.previousZone, body.timeZone] } },
+        data: { timeZone: body.timeZone },
+        select: { id: true, name: true, email: true, timeZone: true, preference: true },
+      }).catch((error: unknown) => {
+        if ((error as {code?: string})?.code === 'P2025') return null;
+        throw error;
       });
-      if (!result.count && user.timeZone !== body.timeZone)
+      if (!profile)
         return NextResponse.json({ error: 'Profile changed. Retry with a fresh profile.' }, { status: 409 });
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, profile }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     const savedProfile = await prisma.$transaction(async (tx) => {
       for (const [key, value] of Object.entries(body.nextAction ?? {})) {

@@ -1,6 +1,8 @@
 'use client';
+import { useContentTiming } from './performance-monitor';
 import { dateFormatter } from '@/lib/date-formatter';
 import { VoiceAdd } from './voice-add';
+import { invalidateSchedule, routeReuseMs } from '@/lib/shared-read';
 import { scheduleFetch } from '@/lib/schedule-fetch';
 
 import { useEffect, useRef, useState } from 'react';
@@ -26,6 +28,7 @@ export function CalendarScreen() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  useContentTiming('calendar', !!data && !loading);
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState<AgendaTask | null>(null);
   const [event, setEvent] = useState<CalendarItem | null>(null);
@@ -55,11 +58,10 @@ export function CalendarScreen() {
     // The first answer decides which day is today, and already covers the range that starts on it.
     const answered = cache.fresh === key;
     cache.fresh = '';
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (known) setData(known);
     setLoading(!known); setError('');
     if (known && answered) return;
-    scheduleFetch(`/api/agenda?days=${count}${from ? `&from=${from}` : ''}`, { signal: controller.signal }).then(async (res) => { const payload = await res.json(); if (!res.ok) throw new Error(payload.error || 'Could not load your calendar.'); return payload as AgendaPayload; }).then((payload) => {
+    scheduleFetch(`/api/agenda?days=${count}${from ? `&from=${from}` : ''}`, { signal: controller.signal }, from || revision ? 0 : routeReuseMs).then(async (res) => { const payload = await res.json(); if (!res.ok) throw new Error(payload.error || 'Could not load your calendar.'); return payload as AgendaPayload; }).then((payload) => {
       if (controller.signal.aborted) return;
       const covered = `${from ?? payload.range?.days[0]}|${count}`;
       cache.loaded.set(covered, payload);
@@ -87,7 +89,7 @@ export function CalendarScreen() {
     setNewEvent(true);
   }, [today]);
 
-  const refresh = async () => { setRevision((n) => n + 1); };
+  const refresh = async () => { invalidateSchedule(); setRevision((n) => n + 1); };
   const filtered = (items: CalendarItem[]) => items.filter((item) => (kind === 'all' || item.kind === kind) && (!criticalOnly || item.critical));
   const forDay = (day: string) => data ? filtered(itemsOnDay(data, day, today)) : [];
   const currentItems = selected ? forDay(selected) : [];

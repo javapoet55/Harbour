@@ -46,14 +46,16 @@ it('asks for little while the home page sits open and still notices changes', as
   calls = [];
   await wait(600_000);
   // Ten quiet minutes used to take about 80 requests.
-  expect(calls.length).toBeLessThanOrEqual(26);
+  console.info("Idle requests over ten minutes", calls.length);
+  expect(calls.length).toBeLessThan(10);
   expect(count('POST /api/notifications')).toBe(0);
-  expect(count('GET /api/agenda')).toBe(10);
-  expect(count('GET /api/execution-center')).toBe(10);
+  expect(count('GET /api/agenda')).toBe(2);
+  expect(count('GET /api/execution-center')).toBe(2);
   expect(count('GET /api/schedule-intelligence')).toBe(2);
 
   calls = []; agendaTitle = 'Standup moved';
-  await wait(60_000);
+  window.dispatchEvent(new Event('focus'));
+  await wait(100);
   expect(count('GET /api/schedule-intelligence')).toBe(1);
   expect(count('POST /api/schedule-intelligence')).toBe(1);
 });

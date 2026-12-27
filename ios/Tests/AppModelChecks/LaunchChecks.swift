@@ -47,12 +47,12 @@ private final class Saved: SessionStore, @unchecked Sendable {
         for _ in 0..<300 where !done() { try await Task.sleep(for: .milliseconds(10)) }
         expect(done(), "Timed out: \(what)")
     }
-    @MainActor fileprivate static func model() throws -> (AppModel, Saved) {
+    @MainActor fileprivate static func model(cache: LaunchCache? = nil) throws -> (AppModel, Saved) {
         let cookie = HTTPCookie(properties: [.name: "harbor_session", .value: "test", .domain: "nexdo.test", .path: "/", .secure: "TRUE", .expires: Date().addingTimeInterval(86_400), HTTPCookiePropertyKey("HttpOnly"): "TRUE"])!
         let saved = Saved(try JSONEncoder().encode(SavedSession(cookie, origin: origin)!))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ServerProtocol.self]
-        return (AppModel(api: try APIClient(baseURL: origin, configuration: configuration, store: saved)), saved)
+        return (AppModel(api: try APIClient(baseURL: origin, configuration: configuration, store: saved), launchCache: cache), saved)
     }
     @MainActor static func main() async throws {
         let zone = TimeZone.autoupdatingCurrent.identifier, elsewhere = zone == "Asia/Tokyo" ? "Europe/Paris" : "Asia/Tokyo"
@@ -95,6 +95,81 @@ private final class Saved: SessionStore, @unchecked Sendable {
         expect(account.profile?.timeZone == zone, "The account kept the old time zone")
         let order = ServerProtocol.server.requests.filter { $0 != "GET /api/agenda" && $0 != "GET /api/schedule-intelligence" }
         expect(order == ["GET /api/me", "PATCH /api/settings", "GET /api/me", "GET /api/tasks"], "Requests were \(order)")
+
+        // New servers return the saved profile in the guarded PATCH.
+        ServerProtocol.server.configure { request in
+            switch request.url!.path {
+            case "/api/me": return Reply(body: me(elsewhere))
+            case "/api/settings": return Reply(body: me(zone).replacingOccurrences(of: "\"user\"", with: "\"profile\""))
+            case "/api/tasks": return Reply(body: task)
+            default: return Reply(status: 503)
+            }
+        }
+        (account, _) = try model()
+        await account.restoreSignIn()
+        try await until("settings receipt") { !account.tasks.isEmpty }
+        let travel = ServerProtocol.server.requests.filter { $0 != "GET /api/agenda" && $0 != "GET /api/schedule-intelligence" }
+        expect(travel == ["GET /api/me", "PATCH /api/settings", "GET /api/tasks"], "Unexpected travel reads: \(travel)")
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let cache = LaunchCache(file: file)
+        let day = CalendarDates(timeZone: zone).key(Date())
+        let first = #"{"tasks":[{"id":"one","title":"Cached","status":"PLANNED","priority":"NORMAL","durationMin":30,"syncVersion":"a"}],"activeVersions":["a"],"history":{"total":1,"labels":"x"}}"#
+        let agenda = #"{"timeZone":"\#(zone)","range":{"days":["\#(day)"]},"tasks":[],"overdue":[],"events":[],"syncVersion":"v1"}"#
+        ServerProtocol.server.configure { request in
+            switch request.url!.path {
+            case "/api/me": return Reply(body: me(zone))
+            case "/api/tasks": return Reply(body: first)
+            case "/api/agenda": return Reply(body: agenda)
+            default: return Reply(status: 503)
+            }
+        }
+        (account, _) = try model(cache: cache)
+        await account.restoreSignIn()
+        try await until("first sync") { account.agenda != nil && !account.tasksLoading }
+        expect(account.taskHistoryPending && ServerProtocol.server.requests.filter { $0 == "GET /api/tasks" }.count == 1, "Launch fetched history")
+        ServerProtocol.server.configure { request in
+            switch request.url!.path {
+            case "/api/me": return Reply(body: me(zone), delay: 0.1)
+            case "/api/tasks":
+                if request.url!.query?.contains("scope=history") == true {
+                    return Reply(body: #"{"tasks":[{"id":"two","title":"Done","status":"COMPLETED","priority":"NORMAL","durationMin":30}],"history":{"total":1,"labels":"x"}}"#)
+                }
+                precondition(request.value(forHTTPHeaderField: "X-Nexdo-Task-Versions") == "a")
+                return Reply(body: #"{"tasks":[],"activeVersions":["a"],"history":{"total":1,"labels":"x"}}"#, delay: 0.6)
+            case "/api/agenda":
+                precondition(request.value(forHTTPHeaderField: "X-Nexdo-Agenda-Version") == "v1")
+                return Reply(status: 304, body: "")
+            default: return Reply(status: 503)
+            }
+        }
+        (account, _) = try model(cache: cache)
+        start = Date()
+        await account.restoreSignIn()
+        let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+        print("Cached tasks and agenda at restore: \(elapsed) ms")
+        expect(account.tasks.first?.title == "Cached" && account.agenda != nil && account.tasksLoading, "Did not restore before network")
+        try await until("delta") { !account.tasksLoading }
+        expect(!account.tasksLoadFailed && account.tasks.count == 1 && account.agenda != nil, "Unchanged rows lost")
+        await account.requestTaskHistory()
+        expect(account.tasks.count == 2 && !account.taskHistoryPending, "History missing on demand")
+        await account.reset()
+        let removed = await cache.read()
+        expect(removed == nil, "Logout left cached rows")
+
+        for (owner, tz, server, date) in [
+            ("other", zone, origin, day), ("qa", elsewhere, origin, day),
+            ("qa", zone, URL(string: "https://dev.nexdo.test")!, day), ("qa", zone, origin, "2000-01-01")
+        ] {
+            let rows = try JSONDecoder().decode(TasksResponse.self, from: Data(first.utf8))
+            cache.save(LaunchSnapshot(owner: owner, origin: server, zone: tz, day: date, tasks: rows.tasks, agenda: nil))
+            ServerProtocol.server.configure { $0.url!.path == "/api/me" ? Reply(body: me(zone)) : Reply(status: 503) }
+            (account, _) = try model(cache: cache)
+            await account.restoreSignIn()
+            expect(account.tasks.isEmpty, "Reused a different owner, server, day or zone")
+            try await until("rejected snapshot") { !account.tasksLoading }
+        }
 
         // Failing to load tasks leaves the app open with its retry message.
         ServerProtocol.server.configure { $0.url!.path == "/api/me" ? Reply(body: me(zone)) : Reply(status: 503) }
