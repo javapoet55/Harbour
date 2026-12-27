@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/server/db';
+import { quotaDay } from '@/server/ai-quota';
 import { liveFacts } from '@/server/live-brief';
 const session = vi.hoisted(() => ({ id: '' }));
 vi.mock('@/server/session', () => ({
@@ -77,7 +78,7 @@ describe('live brief', () => {
   });
   it('requires authentication, consent and an unchanged account and zone', async () => {
     session.id = '';
-    expect((await GET()).status).toBe(401);
+    expect((await GET(new Request('https://nexdo.test/api/live-brief'))).status).toBe(401);
     expect((await post()).status).toBe(401);
     session.id = owner;
     expect((await post({ consent: false })).status).toBe(400);
@@ -99,7 +100,7 @@ describe('live brief', () => {
   });
   it('stays hidden and never mints with no key', async () => {
     vi.stubEnv('NUANCE_API_KEY', '');
-    expect(await (await GET()).json()).toMatchObject({ enabled: false });
+    expect(await (await GET(new Request('https://nexdo.test/api/live-brief'))).json()).toMatchObject({ enabled: false });
     expect((await post()).status).toBe(503);
     expect(remote).not.toHaveBeenCalled();
   });
@@ -205,6 +206,27 @@ describe('live brief', () => {
     expect(data.opening).toContain(zone);
     expect(remote.mock.calls[0][1].body).not.toContain(zone);
     expect(remote.mock.calls[0][1].body).not.toContain('Date boundary check');
+  });
+  it('reports the account allowance and rejects excess starts before contacting Nuance', async () => {
+    session.id = other;
+    vi.stubEnv('NUANCE_LIVE_DAILY_LIMIT', '1');
+    const { day, resetsAt } = quotaDay(zone);
+    const request = new Request('https://nexdo.test/api/live-brief?allowance=1');
+    const status = async () => (await (await GET(request)).json()).allowance;
+    await prisma.aiDailyUsage.create({ data: { userId: other, day, feature: 'live_brief_bonus', count: 1 } });
+    try {
+      expect(await status()).toEqual({ remaining: 2, limit: 2, resetsAt: resetsAt.toISOString() });
+      expect((await post({ owner: other })).status).toBe(200);
+      expect(await status()).toMatchObject({ remaining: 1 });
+      expect((await post({ owner: other })).status).toBe(200);
+      const refused = await post({ owner: other });
+      expect(refused.status).toBe(429);
+      expect(await refused.json()).toMatchObject({ code: 'AI_DAILY_LIMIT_REACHED', feature: 'live_brief', limit: 2 });
+      expect(await status()).toMatchObject({ remaining: 0 });
+      expect(remote).toHaveBeenCalledTimes(2);
+    } finally {
+      await prisma.aiDailyUsage.deleteMany({ where: { userId: other, day } });
+    }
   });
   it('refunds quota on provider failures without leaking details', async () => {
     const count = async () =>

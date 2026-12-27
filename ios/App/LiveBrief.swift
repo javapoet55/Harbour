@@ -4,6 +4,11 @@ import LiveKit
 import UserNotifications
 
 private struct BriefConfiguration: Decodable, Sendable {
+    struct Allowance: Decodable, Sendable {
+        let remaining, limit: Int
+        let resetsAt: String
+    }
+    let allowance: Allowance?
     let enabled: Bool
     let persona, owner: String
     var isMeera: Bool { persona.lowercased() == "mira" || persona.lowercased() == "meera" }
@@ -195,6 +200,42 @@ private struct BriefConversation: View {
         _learnHours = AppStorage(wrappedValue: false, briefKey(config.owner, "learnHours"))
     }
     @State private var selected: Int?
+    @State private var allowance: BriefConfiguration.Allowance?
+    @State private var refreshID = UUID()
+
+    private func refreshAllowance() async {
+        guard phase == .active, !call.active else { return }
+        do {
+            let latest: BriefConfiguration = try await model.momentAPI.request("/api/live-brief?allowance=1", timeout: 10)
+            guard !Task.isCancelled, latest.owner == config.owner, model.profile?.id == config.owner else { return }
+            allowance = latest.allowance
+        } catch {
+            if !Task.isCancelled { allowance = nil }
+        }
+    }
+
+    @ViewBuilder private var usage: some View {
+        if let allowance {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(allowance.remaining) of \(allowance.limit) live briefs left today").font(.headline)
+                    .accessibilityIdentifier("brief.remaining")
+                if let reset = try? Date(allowance.resetsAt, strategy: .iso8601.time(includingFractionalSeconds: true)) {
+                    Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))").font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .task(id: reset) {
+                            let delay = reset.timeIntervalSinceNow
+                            guard delay > 0 else { return }
+                            try? await Task.sleep(for: .seconds(delay + 1))
+                            if !Task.isCancelled { await refreshAllowance() }
+                        }
+                }
+                if allowance.remaining == 0 {
+                    Text("Daily limit reached. You can still use Ask NexDo.").foregroundStyle(.orange)
+                    Button("Refresh allowance") { refreshID = UUID() }
+                }
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -260,6 +301,7 @@ private struct BriefConversation: View {
                     VStack(alignment: .leading, spacing: 24) {
                         Image(systemName: "waveform.circle.fill").font(.system(size: 60)).foregroundStyle(.mint)
                         Text("Your personal briefing").font(.largeTitle.bold())
+                        usage
                         Text("Ask about tasks, conflicts or free time. \(config.name) can prepare task and appointment changes. Review each change and tap to confirm it.")
                         Picker("Conversation", selection: $mode) {
                             Text("Morning").tag("morning")
@@ -291,6 +333,7 @@ private struct BriefConversation: View {
                         Text("Starting shares your first name, microphone audio, typed questions and relevant task and calendar details, changes and suggestions with Nuance Labs for this call. Your camera stays off. Calls last up to five minutes.").foregroundStyle(.secondary)
                         Button("Allow and start brief") { call.start(model: model, config: config, length: length, mode: mode, style: style, learnHours: learnHours) }
                             .buttonStyle(.borderedProminent).controlSize(.large)
+                            .disabled(allowance?.remaining == 0)
                         Button("Return to Today") { dismiss() }
                     }.padding(.vertical, 24)
                 }
@@ -318,6 +361,11 @@ private struct BriefConversation: View {
             .padding(24).controlSize(.large).disabled(call.saving)
             .interactiveDismissDisabled().presentationDetents([.medium, .large])
         }
+        .task(id: refreshID) { await refreshAllowance() }
+        .onChange(of: call.active) { _, active in
+            if active { allowance = nil } else { refreshID = UUID() }
+        }
+        .onChange(of: phase) { _, value in if value == .active { refreshID = UUID() } }
         .onDisappear { call.stop() }
         .onChange(of: phase) { _, value in if value == .background { call.stop("Call ended in the background.") } }
         .onChange(of: model.profile?.id) { _, value in if value != config.owner { call.stop(); dismiss() } }
@@ -489,6 +537,14 @@ private struct ChangeReply: Decodable, Sendable {
                         }
                     }
                 }
+            } catch APIError.server(429, let message) {
+                if self.room === room { stop(message) }
+            } catch APIError.response(429) {
+                if self.room === room { stop("Live brief limit reached. Check your allowance or use Ask NexDo.") }
+            } catch APIError.signedOut {
+                if self.room === room { stop("Please sign in again to start a live brief.") }
+            } catch APIError.server(409, _) {
+                if self.room === room { stop("Account or time zone changed. Restart the brief.") }
             } catch {
                 if self.room === room { stop("Couldn’t connect to the live brief. Try again or use Ask NexDo.") }
             }

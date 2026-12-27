@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requireUser } from '@/server/auth';
-import { takeAiQuota, refundAiQuota } from '@/server/ai-quota';
+import { aiQuotaStatus, takeAiQuota, refundAiQuota } from '@/server/ai-quota';
 import { liveFacts, lookup, scheduleTool } from '@/server/live-brief';
 import { personal, personalFacts, speakingStyle, focus } from '@/server/personal-brief';
 import { change, changeTool, propose, decide } from '@/server/live-change';
@@ -32,10 +32,16 @@ const requestSchema = z
   })
   .strict();
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const user = await requireUser();
+    // Today only needs the entry card. Fetch fresh counts when opening the briefing.
+    const status = new URL(request.url).searchParams.get('allowance') === '1'
+      ? await aiQuotaStatus(user)
+      : undefined;
+    const live = status?.features.find((item) => item.feature === 'live_brief');
     return reply({
+      allowance: live && { limit: live.limit, remaining: live.remaining, resetsAt: status?.resetsAt },
       enabled: available() && user.preference?.voiceEnabled !== false,
       persona: persona(),
       owner: user.id,
@@ -92,7 +98,7 @@ export async function POST(request: Request) {
       summary.cards.splice(summary.cards.length - 2, 1);
     const opening = intro + JSON.stringify(summary);
     if (opening.length > 2000) return reply({ error: 'Unable to summarize your day. Use Ask NexDo.' }, 422);
-    await takeAiQuota(user, 'live_brief');
+    await takeAiQuota(user, 'live_brief', now);
     try {
       const result = await fetch('https://api.nuancelabs.ai/session-tokens', {
         method: 'POST',
@@ -151,7 +157,7 @@ export async function POST(request: Request) {
         ...(preferences ? { asOf: now.toISOString() } : {}),
       });
     } catch {
-      await refundAiQuota(user, 'live_brief');
+      await refundAiQuota(user, 'live_brief', now);
       return reply({ error: 'Could not start live video. Try again or use Ask NexDo.' }, 503);
     }
   } catch (e) {
