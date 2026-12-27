@@ -11,6 +11,10 @@ public struct ChosenShoppingOffer: Codable, Equatable, Sendable {
 }
 public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
     public var id:String = UUID().uuidString
+    public var priceCents:Int?
+    public var days:Int?
+    public var interval:Int?
+    public var due:Bool?
     public var name:String = ""
     public var category:String = "Other"
     public var quantity:String = "1"
@@ -31,9 +35,10 @@ public struct GroceryItem: Codable, Identifiable, Equatable, Sendable {
     public init(name:String = "",category:String = "Other",quantity:String = "1",size:String = "",notes:String = "") {
         self.name=name;self.category=category;self.quantity=quantity;self.size=size;self.notes=notes
     }
-    enum CodingKeys:String,CodingKey {case id,name,category,quantity,size,notes,checked,imageData,imageRef,favorite,favoriteAlternatives,brand,barcode,chosenOffer}
+    enum CodingKeys:String,CodingKey {case priceCents,days,interval,due,id,name,category,quantity,size,notes,checked,imageData,imageRef,favorite,favoriteAlternatives,brand,barcode,chosenOffer}
     public func encode(to encoder:Encoder) throws {
         var c=encoder.container(keyedBy:CodingKeys.self)
+        try c.encode(priceCents,forKey:.priceCents)
         try c.encodeIfPresent(brand,forKey:.brand);try c.encodeIfPresent(barcode,forKey:.barcode)
         try c.encodeIfPresent(favorite,forKey:.favorite);try c.encodeIfPresent(favoriteAlternatives,forKey:.favoriteAlternatives)
         try c.encode(id,forKey:.id);try c.encode(name,forKey:.name)
@@ -114,6 +119,12 @@ public struct ShoppingAlternativesResponse: Codable, Equatable, Sendable {
         ],tip:"Compare unit prices and package sizes before replacing \(base).",usedAI:false)
     }
 }
+public struct TripMember:Codable,Equatable,Identifiable,Sendable {
+    public let id:String,name:String,role:String,accepted:Bool
+}
+public struct TripChange:Codable,Equatable,Sendable {
+    public let actor:String,message:String,revision:Int
+}
 public struct GroceryList: Codable, Identifiable, Equatable, Sendable {
     public var id:String
     public var title:String
@@ -128,6 +139,12 @@ public struct GroceryList: Codable, Identifiable, Equatable, Sendable {
     public var storeName:String?
     public var storeAddress:String?
     public var storeZip:String?
+    public var offline:Bool? = nil
+    public var budgetCents:Int? = nil
+    public var role:String? = nil
+    public var members:[TripMember]? = nil
+    public var changes:[TripChange]? = nil
+    public var alerts:Bool? = nil
     public var shareToken:String?
     public var items:[GroceryItem]
     public var needsPhotos:Bool { items.contains { $0.imageRef != nil && $0.imageData == nil } }
@@ -191,4 +208,19 @@ public struct ShoppingTranscript: Sendable {
 public extension GroceryList {
     /// "1 item" / "N items" for list counts shown in the UI.
     static func itemCount(_ count:Int)->String { count == 1 ? "1 item" : "\(count) items" }
+}
+
+public struct CartTotals: Equatable, Sendable {
+    public private(set) var cart = 0, left = 0, missing = 0, estimated = 0
+    public var total: Int { cart + left }
+    public init(items: [GroceryItem], estimates: [String: Int]) {
+        for item in items {
+            guard let price = item.priceCents ?? estimates[item.id] else { missing += 1; continue }
+            if item.priceCents == nil { estimated += 1 }
+            let parts = item.quantity.components(separatedBy: "/")
+            let units = (Double(parts[0]) ?? 1) / (parts.count == 2 ? Double(parts[1]) ?? 1 : 1)
+            let cost = Int((Double(price) * (units > 0 && units <= 10000 ? units : 1)).rounded())
+            if item.checked { cart += cost } else { left += cost }
+        }
+    }
 }

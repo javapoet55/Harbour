@@ -9,6 +9,7 @@ datasource db {
 }
 
 model User {
+  shoppingMembers ShoppingMember[]
   taskFollowUps TaskFollowUp[]
   taskWelcome TaskVoiceClip?
   listenPlays ListenPlay[]
@@ -664,7 +665,30 @@ model MomentEmailAccount {
   updatedAt DateTime @updatedAt
 }
 
+model ShoppingMember {
+  listId String
+  userId String
+  list ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role String
+  accepted Boolean @default(false)
+  alerts Boolean @default(true)
+  @@id([listId,userId])
+  @@index([userId,accepted])
+}
+model ShoppingChange {
+  id String @id @default(cuid())
+  listId String
+  list ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  actor String
+  message String
+  revision Int
+  @@index([listId,revision])
+}
 model ShoppingList {
+  budgetCents Int?
+  members ShoppingMember[]
+  changes ShoppingChange[]
   shoppingTrip ShoppingTrip?
   storeLogoData String?
   storePlaceId String?
@@ -690,6 +714,7 @@ model ShoppingList {
   @@index([userId, date])
 }
 model ShoppingItem {
+  priceCents Int?
   chosenOffer Json?
   id String @id
   listId String

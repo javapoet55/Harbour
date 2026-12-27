@@ -1,3 +1,4 @@
+import {useSession} from '../../../store/session';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -878,3 +879,89 @@ describe('Add by Voice: the microphone permission', () => {
   });
 });
 
+
+describe('Mobile shopping trips',()=>{
+  it.each([
+    ['trip-family','Invite a NexDo member'],
+    ['trip-recipes','Review ingredients'],
+    ['trip-buy','Due only · 0'],
+    ['shopping-start','Keep screen awake'],
+  ])('opens %s without writing to the list',async(id,title)=>{
+    load([list()]);
+    mockParams={id:'l1'};
+    await render(<DetailWithQueries/>);
+    await fireEvent.press(screen.getByTestId(id));
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+  it('shows entered unit prices and separates the checked subtotal',async()=>{
+    load([list({budgetCents:1200,items:[item({priceCents:400,quantity:'2',checked:true}),item({id:'apple',priceCents:301,quantity:'1/2'})]})]);
+    mockParams={id:'l1'};
+    await render(<DetailWithQueries/>);
+    expect(screen.getByText('In cart $8.00  ·  Left $1.51')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Estimated total'));
+    expect(screen.getByText('Save prices')).toBeTruthy();
+  });
+  it('hides owner and edit controls from viewers',async()=>{
+    load([list({role:'view'})]);mockParams={id:'l1'};
+    await render(<DetailWithQueries/>);
+    expect(screen.queryByTestId('shopping-quick-add')).toBeNull();
+    expect(screen.queryByTestId('shopping-complete-trip')).toBeNull();
+    expect(screen.queryByTestId('shopping-shortcut-email')).toBeNull();
+  });
+});
+
+it('restores a pending in-store check on reopen and excludes links, notes and shared lists from offline snapshots',async()=>{
+ const previous=useSession.getState();
+ useSession.setState({status:'signedIn',profile:{id:'offline-user',name:'Shopper',email:'',timeZone:'UTC'}});
+ const key='shopping.cart.offline-user.l1';
+ try{
+  load([list({role:'owner',shareToken:'private',items:[item({notes:'secret'})]}),list({id:'shared',role:'edit'})]);
+  mockParams={id:'l1'};
+  const screen1=await render(<DetailWithQueries/>);
+  await fireEvent.press(screen.getByTestId('shopping-start'));
+  await waitFor(()=>expect(screen.getByRole('checkbox',{name:/Parity milk/})).toBeEnabled());
+  await fireEvent.press(screen.getByRole('checkbox',{name:/Parity milk/}));
+  await waitFor(async()=>expect(JSON.parse((await AsyncStorage.getItem(key))!)).toMatchObject([{id:'milk',checked:true}]));
+  const snapshot=await AsyncStorage.getItem('shopping.active.offline-user');
+  expect(snapshot).toContain('Parity milk');
+  expect(snapshot).not.toMatch(/secret|private|shared/);
+  await screen1.unmount();
+  await render(<DetailWithQueries/>);
+  await waitFor(()=>expect(screen.getByText('In cart · 1 ⌄')).toBeTruthy());
+ }finally{
+  await act(async()=>{useSession.setState(previous)});
+  await AsyncStorage.removeItem(key);
+ }
+});
+
+import * as tripApi from '../../../api';
+import {useConsent} from '../../../store/consent';
+it('requires permission and review before adding recipe ingredients',async()=>{
+ const previous=useConsent.getState();
+ useConsent.setState({ai:false});
+ const rice=item({id:'rice',name:'Rice',size:'cups'});
+ const post=jest.fn().mockResolvedValue({items:[rice]});
+ const api=jest.spyOn(tripApi,'getApi').mockReturnValue({post} as unknown as tripApi.ApiClient);
+ try{
+  load([list()]);
+  mockParams={id:'l1'};
+  mockPost.mockResolvedValueOnce({list:list({items:[...list().items,rice],revision:8})});
+  await render(<DetailWithQueries/>);
+  await fireEvent.press(screen.getByTestId('trip-recipes'));
+  await fireEvent.changeText(screen.getByPlaceholderText('Dish name, recipe text or public URL'),'Chicken biryani');
+  await fireEvent.press(screen.getByText('Review ingredients'));
+  expect(post).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('Allow AI sharing for this session'));
+  await fireEvent(screen.getByLabelText('Share this recipe'),'valueChange',true);
+  await fireEvent.press(screen.getByText('Review ingredients'));
+  await waitFor(()=>expect(screen.getByText('Add 1 to list')).toBeTruthy());
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(post).toHaveBeenCalledWith('/api/shopping/recommendations',expect.objectContaining({servings:4,consent:true}));
+  await fireEvent.press(screen.getByText('Add 1 to list'));
+  expect(mockPost).toHaveBeenCalledWith(expect.objectContaining({operation:'save',revision:7,input:expect.objectContaining({items:expect.arrayContaining([expect.objectContaining({name:'Rice'})])})}));
+ }finally{
+  api.mockRestore();
+  await act(async()=>{useConsent.setState(previous)});
+ }
+});
