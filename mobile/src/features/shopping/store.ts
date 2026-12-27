@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {useSession} from '../../store/session';
 import { createStore, useStore } from 'zustand';
 
 import { messages } from '../../api/client';
@@ -33,6 +35,7 @@ export type ShoppingDeps = {
 };
 
 export type ShoppingState = {
+  invites?:ShoppingSnapshot['invites'];
   lists: GroceryList[];
   busy: boolean;
   error: string | null;
@@ -79,6 +82,7 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
         const snapshot = await deps.lists();
         // Photos already loaded still belong to a list whose revision has not moved.
         set((state) => ({
+          invites:snapshot.invites,
           lists: snapshot.lists.map((list) => {
             const before = state.lists.find((value) => value.id === list.id);
             return before?.revision === list.revision ? withPhotos(list, photosOf(before)) : list;
@@ -167,13 +171,13 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
 
     reset: () => {
       alternativeCache.clear();
-      set({ lists: [], busy: false, error: null });
+      set({ invites:[],lists: [], busy: false, error: null });
     },
   }));
 }
 
 export const shoppingStore = createShoppingStore({
-  lists: () => shoppingApi.lists(),
+  lists: () => mobileLists(),
   photos: (listId) => shoppingApi.photos(listId),
   post: (envelope) => shoppingApi.post(envelope),
   alternatives: (input) => shoppingApi.alternatives(input),
@@ -183,3 +187,31 @@ export const shoppingStore = createShoppingStore({
 export function useShopping<T>(selector: (state: ShoppingState) => T): T {
   return useStore(shoppingStore, selector);
 }
+
+async function mobileLists():Promise<ShoppingSnapshot>{
+ const account=useSession.getState().profile?.id;
+ const key='shopping.active.'+account;
+ try{
+  const snapshot=await shoppingApi.lists(undefined,true);
+  if(account!==useSession.getState().profile?.id)throw new Error('Account changed.');
+  return snapshot;
+ }catch(e){
+  if(account && (e as {code?:string}).code==='NETWORK'){
+   const saved=await AsyncStorage.getItem(key);
+   if(saved)return {lists:JSON.parse(saved).map((l:GroceryList)=>({...l,offline:true}))};
+  }
+  throw e;
+ }
+}
+
+// Never cache a family's copy, link token, notes or photos. Offline snapshots are
+// read-only outside cart mode, so omitted fields cannot be sent back on a save.
+shoppingStore.subscribe((state,previous)=>{
+ const account=useSession.getState().profile?.id;
+ if(!account||state.lists===previous.lists||state.lists.some(l=>l.offline))return;
+ const lists=state.lists.filter(l=>!l.completedAt&&(!l.role||l.role==='owner')).map(l=>({
+  id:l.id,title:l.title,date:l.date,timeZone:l.timeZone,weekly:l.weekly,revision:l.revision,storeName:l.storeName,storePlaceId:l.storePlaceId,
+  budgetCents:l.budgetCents,role:'owner',items:l.items.map(({id,name,category,quantity,size,brand,barcode,checked,priceCents})=>({id,name,category,quantity,size,brand,barcode,checked,priceCents,notes:''}))
+ }));
+ void AsyncStorage.setItem('shopping.active.'+account,JSON.stringify(lists)).catch(()=>{});
+});

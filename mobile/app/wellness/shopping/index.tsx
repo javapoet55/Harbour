@@ -1,3 +1,4 @@
+import {Invitations} from '../../../src/features/shopping/Trips';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -54,6 +55,7 @@ export default function MyListsScreen() {
         <Text accessibilityRole="header" style={[textStyles.largeTitle, styles.bold, styles.largeTitle, { color: theme.colors.ink }]}>
           My Lists
         </Text>
+        <Invitations/>
         {agentEnabled && <Text accessibilityRole="link" style={{color:theme.colors.link}} onPress={()=>void Linking.openURL(new URL("/shopping/agent",getApiUrl()).href).catch(()=>Alert.alert("Could not open Shopping List Agent"))}>Shopping List Agent</Text>}
         <Pressable accessibilityRole="button" onPress={() => setCreate(true)} testID="shopping-create-list">
           <MomentCard>

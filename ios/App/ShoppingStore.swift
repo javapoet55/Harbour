@@ -1,32 +1,56 @@
 import SwiftUI
 
-struct ShoppingSnapshot:Decodable,Sendable {let lists:[GroceryList]}
+struct TripInvite:Codable,Identifiable,Sendable {let id:String,name:String,title:String,role:String}
+struct ShoppingSnapshot:Codable,Sendable {let lists:[GroceryList];var invites:[TripInvite]?}
 struct ShoppingResult:Decodable,Sendable {var list:GroceryList?;var items:[GroceryItem]?;var revision:Int?}
 struct ShoppingInput:Encodable {
+    var budgetCents:Int?
     var title:String;var date:String;var timeZone:String;var weekly:Bool;var items:[GroceryItem]
     var storeLogoData:String
     var storePlaceId:String?;var storeWebsite:String?
     var storeName:String?;var storeAddress:String?;var storeZip:String?
-    init(_ list:GroceryList){storeLogoData=list.storeLogoData ?? "";storePlaceId=list.storePlaceId;storeWebsite=list.storeWebsite;storeName=list.storeName;storeAddress=list.storeAddress;storeZip=list.storeZip;title=list.title;date=list.date;timeZone=list.timeZone;weekly=list.weekly;items=list.items}
+    init(_ list:GroceryList){budgetCents=list.budgetCents ?? 0;storeLogoData=list.storeLogoData ?? "";storePlaceId=list.storePlaceId;storeWebsite=list.storeWebsite;storeName=list.storeName;storeAddress=list.storeAddress;storeZip=list.storeZip;title=list.title;date=list.date;timeZone=list.timeZone;weekly=list.weekly;items=list.items}
 }
 private struct ShoppingAlternativeInput:Encodable {let name:String;let category:String;let quantity:String;let size:String;let brand:String?;let barcode:String?}
 @MainActor final class ShoppingStore:ObservableObject {
+    @Published var invites:[TripInvite]=[]
     @Published var lists:[GroceryList]=[]
     @Published var busy=false
     @Published var error:String?
     private var alternativeCache: [String: (Date, ShoppingAlternativesResponse)] = [:]
     let api:APIClient
     init(api:APIClient){self.api=api}
+    private var cacheURL:URL?
+    func prepareCache(_ account:String?) {
+        guard let account else{return}
+        cacheURL=URL.applicationSupportDirectory.appendingPathComponent("shopping-"+account+".json")
+    }
+    func persistTrips(){
+        guard let cacheURL else{return}
+        let active=lists.filter{$0.completedAt==nil && ($0.role==nil || $0.role=="owner")}.map { list in
+            var copy=list
+            copy.offline=true;copy.shareToken=nil;copy.storeLogoData=nil;copy.members=nil;copy.changes=nil
+            copy.items=copy.items.map{var row=$0;row.imageData=nil;return row}
+            return copy
+        }
+        try? FileManager.default.createDirectory(at:cacheURL.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try? JSONEncoder().encode(active).write(to:cacheURL,options:[.atomic,.completeFileProtection])
+    }
     func refresh() async {
         do{
             // With store logos but without item photos: the open list loads its own (`loadPhotos`).
-            let snapshot:ShoppingSnapshot=try await api.request("/api/shopping?view=logos")
+            let snapshot:ShoppingSnapshot=try await api.request("/api/shopping?view=mobile")
+            invites=snapshot.invites ?? []
             // Photos already loaded still belong to a list whose revision has not moved.
             let known=Dictionary(lists.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
             lists=snapshot.lists.map{list in known[list.id].flatMap{$0.revision==list.revision ? list.withPhotos($0.photos):nil} ?? list}
+            persistTrips()
             error=nil
         }
-        catch{self.error=error.localizedDescription}
+        catch{
+            if error is URLError,lists.isEmpty,let cacheURL,let data=try? Data(contentsOf:cacheURL),let cached=try? JSONDecoder().decode([GroceryList].self,from:data){lists=cached}
+            self.error=error.localizedDescription
+        }
     }
     func action<T:Encodable>(_ operation:String,list:GroceryList?=nil,input:T,idempotencyKey:String?=nil) async -> GroceryList? {
         guard !busy else{return nil};busy=true;error=nil;defer{busy=false}
@@ -34,8 +58,8 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
             let body=ShoppingEnvelope(operation:operation,id:list?.id,revision:list?.revision,input:input,idempotencyKey:idempotencyKey)
             let result:ShoppingResult=try await api.request("/api/shopping",method:"POST",body:JSONEncoder().encode(body))
             let value=result.list.map{$0.withSentPhotos((input as? ShoppingInput)?.items ?? list?.items ?? [])}
-            if let value {lists=GroceryList.placed(value,in:lists)}
-            if operation=="delete",let list {lists.removeAll{$0.id==list.id}}
+            if let value {lists=GroceryList.placed(value,in:lists);persistTrips()}
+            if operation=="delete",let list {lists.removeAll{$0.id==list.id};persistTrips()}
             // The answer says everything about a write, except that completing also finishes the old list.
             if operation=="complete" {await refresh()}
             return value
@@ -54,6 +78,7 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
                 lists[index].revision=revision
                 if let row=lists[index].items.firstIndex(where:{$0.id==itemID}){lists[index].items[row].checked=checked}
             }
+            persistTrips()
             return revision
         } catch{self.error=error.localizedDescription;return nil}
     }

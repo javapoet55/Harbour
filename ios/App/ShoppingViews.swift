@@ -85,6 +85,7 @@ struct ShoppingHome: View {
             TodayBackdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    ShoppingInvitations(store:store)
                     Button { create = true } label: {
                         MomentCard {
                             HStack(spacing: 14) {
@@ -136,7 +137,7 @@ struct ShoppingHome: View {
             .navigationDestination(isPresented: Binding(get: { created != nil && !create }, set: { if !$0 { created = nil } })) {
                 if let created { ShoppingDetail(store: store, initial: created, openSettings: true) }
             }
-            .refreshable { await store.refresh() }.task { await store.refresh() }
+            .refreshable { await store.refresh() }.task { store.prepareCache(model.profile?.id);await store.refresh() }
     }
 }
 private func listTile(_ symbol: String, color: Color) -> some View {
@@ -208,6 +209,21 @@ private struct NewShoppingList: View {
     }
 }
 struct ShoppingDetail:View {
+    @Environment(AppModel.self) private var accountModel
+    @State private var panel:TripPanel?
+    @State private var history=TripHistory()
+    @State private var pendingCart=false
+    private var owner:Bool{list.role==nil || list.role=="owner"}
+    private var tripTools:some View{
+        TripTools(store:store,list:$list,panel:$panel,history:$history,hasPending:$pendingCart,account:accountModel.profile?.id,
+                  blocked:item != nil || settings || voice || cameraAdd || alternativesFor != nil || error != nil,
+                  save:save,complete:finish,share:{sharing=true},removed:{dismiss()})
+        .id(list.id)
+    }
+    private func finish(){
+        guard owner,!pendingCart else{return}
+        if list.remaining>0{completing=true}else{Task{await completeTrip()}}
+    }
     @ObservedObject var store:ShoppingStore
     @Environment(\.dismiss) private var dismiss
     @State private var list:GroceryList
@@ -235,7 +251,7 @@ struct ShoppingDetail:View {
     @FocusState private var quickAddFocused:Bool
     init(store:ShoppingStore,initial:GroceryList,openSettings:Bool=false){self.store=store;_list=State(initialValue:initial);_settings=State(initialValue:openSettings)}
     private var attachedStoreName: String { (list.storeName ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var readOnly:Bool {list.completedAt != nil}
+    private var readOnly:Bool {list.completedAt != nil || list.role=="view" || list.offline==true || pendingCart}
     private var visibleCategories:[String] {GroceryItem.categories.filter{category in list.items.contains{$0.category==category}}}
     private var visibleItems:[GroceryItem] {selectedCategory == "All" ? list.items:list.items.filter{$0.category==selectedCategory}}
     var body:some View {
@@ -250,7 +266,18 @@ struct ShoppingDetail:View {
                         HStack(spacing: 8) {
                             Text("\(list.items.count-list.remaining) added · \(GroceryList.itemCount(list.items.count))").foregroundStyle(.secondary)
                             Spacer(minLength: 0)
-                            if !readOnly {
+                            if list.completedAt==nil,let members=list.members,members.count>1{
+                                Button{panel = .family}label:{
+                                    HStack(spacing:-4){
+                                        ForEach(members.filter(\.accepted).prefix(3)){member in
+                                            Text(String(member.name.prefix(1))).font(.caption.bold()).frame(width:28,height:28)
+                                                .background(Color(uiColor:.secondarySystemGroupedBackground),in:Circle())
+                                                .overlay(Circle().stroke(Color.nexdoIndigo))
+                                        }
+                                    }.frame(minHeight:44)
+                                }.buttonStyle(.borderless).accessibilityLabel("Family members")
+                            }
+                            if !readOnly && owner {
                                 Button { settings = true } label: {
                                     Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
                                         .foregroundStyle(Color.nexdoSecondary).frame(width: 44, height: 44)
@@ -261,9 +288,13 @@ struct ShoppingDetail:View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                     .listRowInsets(EdgeInsets(top:0,leading:16,bottom:3,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if list.completedAt==nil {
+                    tripTools.listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
                 shoppingShortcuts
                     .listRowInsets(EdgeInsets(top:8,leading:16,bottom:8,trailing:16))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                if list.role != "view" && list.offline != true && !pendingCart {
                 HStack(spacing:8){
                         Button{
                             if quick.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {quickAddFocused=true}else{quickAdd()}
@@ -291,6 +322,7 @@ struct ShoppingDetail:View {
                     .overlay(RoundedRectangle(cornerRadius:18,style:.continuous).stroke(Color.nexdoIndigo.opacity(0.10),lineWidth:1))
                     .shadow(color:Color.nexdoInk.opacity(0.07),radius:8,y:3)
                     .listRowInsets(EdgeInsets(top:3,leading:16,bottom:5,trailing:16)).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
                 if !quick.isEmpty {
                     let suggestions=["Bananas","Apples","Tomatoes","Cherry Tomatoes","Spinach","Milk","Eggs","Cheese","Bread","Rice","Pasta","Coffee","Paper towels"].filter{$0.localizedCaseInsensitiveContains(quick)}
                     ForEach(suggestions.prefix(3),id:\.self){name in Button(name){quick=name;quickAdd()}.font(.subheadline)}
@@ -310,6 +342,9 @@ struct ShoppingDetail:View {
                     ForEach(visibleItems){row in
                         VStack(alignment:.leading,spacing:6) {
                             GroceryRow(row:row,readOnly:readOnly,onToggle:{toggle(row)},onEdit:{item=row},onAlternatives:{alternativesFor=row})
+                            if let price=row.priceCents,list.completedAt==nil {
+                                Button((Double(price)/100).formatted(.currency(code:"USD"))+" each"){panel = .budget}.buttonStyle(.borderless).font(.subheadline)
+                            }
                             if let itemOffers = offers?.matches.filter({ $0.itemId == row.id && ["matching", "available", "alternative"].contains($0.category) }), !itemOffers.isEmpty {
                                 NavigationLink {
                                     ShoppingOffersView(store:store,list:list,itemId:row.id,onUpdate:{list=$0})
@@ -343,14 +378,18 @@ struct ShoppingDetail:View {
                     }.accessibilityElement(children: .combine)
                 }
                 ToolbarItem(placement:.topBarTrailing){Menu{
+                    if owner {
                     Button { sharing = true } label: { Label("Share list", systemImage: "square.and.arrow.up") }
                     Button("List settings"){settings=true}.disabled(readOnly)
+                    Button("Schedule Email"){shortcutEmail=true}.disabled(readOnly).accessibilityIdentifier("shopping-shortcut-email")
+                    Button("Complete Shopping"){finish()}.disabled(readOnly || pendingCart).accessibilityIdentifier("shopping-complete-trip")
+                    }
                     Button("Copy list"){copy=true}
                     if !readOnly {
                         Button("Select All"){setAllItemsChecked(true)}.disabled(list.remaining == 0)
                         Button("Unselect All"){setAllItemsChecked(false)}.disabled(list.remaining == list.items.count)
                     }
-                    Button("Delete list",role:.destructive){deleting=true}
+                    if owner{Button("Delete list",role:.destructive){deleting=true}}
                 }label:{Image(systemName:"ellipsis")}.accessibilityLabel("List options")}
             }
             .sheet(item:$item){value in ShoppingItemEditor(store:store,initial:value){updated in var next=list;if let index=next.items.firstIndex(where:{$0.id==updated.id}){next.items[index]=updated}else{next.items.append(updated)};save(next)}}
@@ -397,18 +436,19 @@ struct ShoppingDetail:View {
             }
             .confirmationDialog("Delete this list?",isPresented:$deleting,titleVisibility:.visible){Button("Delete list",role:.destructive){Task{_ = await store.action("delete",list:list,input:[String:String]());if store.error==nil{dismiss()}}}}
             .confirmationDialog("Complete with \(GroceryList.itemCount(list.remaining)) remaining?",isPresented:$completing,titleVisibility:.visible){
+                Button("Carry remaining to next trip"){Task{await completeTrip(carry:true)}}
                 Button("Complete Shopping"){Task{await completeTrip()}}
             }message:{Text("The unchecked items will remain in your shopping history.")}
     }
     private var shoppingActions:some View {
         HStack(spacing:10){
-            Button{if list.remaining > 0{completing=true}else{Task{await completeTrip()}}}label:{
-                Label("Complete Shopping",systemImage:"checkmark.circle.fill")
+            Button{if list.completedAt==nil{panel = .cart}else{copy=true}}label:{
+                Label(list.completedAt==nil ? "Start shopping":"Copy list",systemImage:"cart.fill")
                     .font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.78)
                     .foregroundStyle(Color.white).frame(maxWidth:.infinity,minHeight:52)
                     .background(NexdoTheme.gradient,in:RoundedRectangle(cornerRadius:17,style:.continuous))
             }.buttonStyle(.plain).disabled(store.busy)
-                .accessibilityIdentifier("shopping-complete-trip")
+                .accessibilityIdentifier("shopping-start")
             Button{recommendations=true}label:{
                 Label("Recommendations",systemImage:"sparkles")
                     .font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.78)
@@ -430,13 +470,17 @@ struct ShoppingDetail:View {
     private var shoppingShortcuts:some View {
         let layout = shortcutTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing:8)) : AnyLayout(HStackLayout(alignment:.top,spacing:8))
         return layout {
-            Button {shortcutEmail=true} label: {
-                shortcutCard("Schedule Email",icon:"envelope.fill",color:.nexdoBlue)
-            }.frame(maxWidth:.infinity).disabled(readOnly).accessibilityIdentifier("shopping-shortcut-email")
-            if showsOffersShortcut {
-            Button {shortcutOffers=true} label: {
-                shortcutCard("View Offers" + (offers.map { " (\($0.matches.count))" } ?? ""),icon:"tag",color:.nexdoIndigo)
-            }.frame(maxWidth:.infinity).accessibilityIdentifier("shopping-shortcut-offers")
+            if list.completedAt==nil {
+                Button{panel = .again}label:{shortcutCard("Buy again",icon:"arrow.clockwise",color:.nexdoIndigo)}.disabled(readOnly)
+                Button{panel = .recipe}label:{shortcutCard("Recipes",icon:"fork.knife",color:.nexdoBlue)}.disabled(readOnly)
+            }
+            if owner && showsOffersShortcut {
+                Button {shortcutOffers=true} label: {
+                    shortcutCard("Offers" + (offers.map { " (\($0.matches.count))" } ?? ""),icon:"tag",color:.nexdoIndigo)
+                }.accessibilityIdentifier("shopping-shortcut-offers")
+            }
+            if list.completedAt==nil{
+                Button{panel = .family}label:{shortcutCard("Family" + (list.members.map{" · "+String($0.filter(\.accepted).count)} ?? ""),icon:"person.2.fill",color:.nexdoBlue)}
             }
         }.buttonStyle(.plain)
     }
@@ -516,9 +560,9 @@ struct ShoppingDetail:View {
         } else { next.items[index].favorite = !(next.items[index].favorite ?? false) }
         return await persistAlternative(next)
     }
-    @MainActor private func completeTrip() async {
+    @MainActor private func completeTrip(carry:Bool=false) async {
         let finished=list
-        guard let next=await store.action("complete",list:finished,input:[String:String]()) else{return}
+        guard let next=await store.action("complete",list:finished,input:["carry":carry]) else{return}
         list=next
         completion=ShoppingCompletionSummary(
             listName:finished.title,

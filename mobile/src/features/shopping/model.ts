@@ -52,13 +52,14 @@ function present<K extends string, V>(key: K, value: V | null | undefined): Part
  * would make the server drop the item's chosen offer (src/server/shopping/service.ts:68).
  */
 export function listInput(
-  list: Pick<GroceryList, 'title' | 'date' | 'timeZone' | 'weekly' | 'items' | 'storePlaceId' | 'storeWebsite' | 'storeName' | 'storeAddress' | 'storeZip' | 'storeLogoData'>,
+  list: Pick<GroceryList, 'budgetCents' | 'title' | 'date' | 'timeZone' | 'weekly' | 'items' | 'storePlaceId' | 'storeWebsite' | 'storeName' | 'storeAddress' | 'storeZip' | 'storeLogoData'>,
 ): ShoppingInput {
   return {
     title: list.title,
     date: list.date,
     timeZone: list.timeZone,
     weekly: list.weekly,
+    ...(list.budgetCents!==undefined?{budgetCents:list.budgetCents}:{}),
     storeLogoData: logoForSave(list),
     ...present('storePlaceId', list.storePlaceId),
     ...present('storeWebsite', list.storeWebsite),
@@ -71,6 +72,7 @@ export function listInput(
       ...present('favorite', item.favorite),
       ...present('favoriteAlternatives', item.favoriteAlternatives),
       id: item.id,
+      ...(item.priceCents!==undefined?{priceCents:item.priceCents}:{}),
       name: item.name,
       category: item.category,
       quantity: item.quantity,
