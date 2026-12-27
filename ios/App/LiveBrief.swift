@@ -219,7 +219,7 @@ private struct BriefConversation: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(allowance.remaining) of \(allowance.limit) live briefs left today").font(.headline)
                     .accessibilityIdentifier("brief.remaining")
-                if let reset = try? Date(allowance.resetsAt, strategy: .iso8601.time(includingFractionalSeconds: true)) {
+                if let reset = try? Date(allowance.resetsAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
                     Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))").font(.subheadline)
                         .foregroundStyle(.secondary)
                         .task(id: reset) {
