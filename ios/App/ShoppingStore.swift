@@ -85,8 +85,36 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
         catch APIError.signedOut { throw APIError.signedOut }
         catch { try Task.checkCancellation(); throw error }
     }
-    func credential() async throws -> VoiceTaskSession {
-        try await api.request("/api/realtime/transcription-session",method:"POST",body:JSONSerialization.data(withJSONObject:["consent":true,"scope":"shopping"]),timeout:25)
+    private var usageWrite: Task<Void, Error>?
+    private var pendingUsage: (id: UUID, seconds: Int)?
+
+    func remainingVoiceSeconds() async throws -> Int {
+        if let pendingUsage, usageWrite == nil {
+            recordDictation(pendingUsage.id, seconds: pendingUsage.seconds)
+        }
+        try await usageWrite?.value
+        let usage: VoiceUsage = try await api.request("/api/voice/usage", timeout: 10)
+        return usage.remainingSeconds
+    }
+
+    func recordDictation(_ id: UUID, seconds: Int) {
+        struct Receipt: Encodable { let sessionId: UUID; let durationSeconds: Int }
+        pendingUsage = (id, seconds)
+        usageWrite = Task { [weak self, api] in
+            defer { self?.usageWrite = nil }
+            let data = try JSONEncoder().encode(Receipt(sessionId: id, durationSeconds: seconds))
+            // A retry with the same session ID cannot charge twice.
+            for attempt in 0...1 {
+                do {
+                    let _: VoiceUsage = try await api.request("/api/voice/usage", method: "POST", body: data, timeout: 10)
+                    self?.pendingUsage = nil
+                    return
+                } catch {
+                    if attempt == 1 { throw error }
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
     }
 }
 struct ShoppingEnvelope<T:Encodable>:Encodable {let operation:String;let id:String?;let revision:Int?;let input:T;var idempotencyKey:String?=nil;var light="logos"}
