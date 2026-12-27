@@ -1,8 +1,7 @@
-import { useConsent } from '../../store/consent';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useEffect, useState, useRef } from 'react';
-import { ScrollView, View, TextInput, Pressable, AppState, Alert, Switch } from 'react-native';
+import { ScrollView, View, TextInput, Pressable, AppState, Alert, Switch, ActivityIndicator } from 'react-native';
 import { Text } from '../../components/Text';
 import { useTheme } from '../../theme';
 import { getApi } from '../../api';
@@ -96,7 +95,6 @@ type Props = {
 };
 export function TripTools({ list, panel, open, update, save, complete, removed, blocked, share, pendingChanged }: Props) {
   const { colors: c } = useTheme();
-  const aiAllowed = useConsent((s) => s.ai);
   const uid = useSession((s) => s.profile?.id);
   const key = 'shopping.cart.' + uid + '.' + list.id;
   const orderKey = 'shopping.order.' + uid + '.' + (list.storePlaceId || list.storeName || list.id);
@@ -126,7 +124,17 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   const [selected, select] = useState<string[]>([]);
   const [budget, setBudget] = useState('');
   const [prices, setPrices] = useState<Record<string, string>>({});
-  const [consent, setConsent] = useState(false);
+  const [dietary, setDietary] = useState('');
+  const [cuisine, setCuisine] = useState('');
+  const [listed, setListed] = useState<string[]>([]);
+  const perServing = useRef(new Map<string, number>());
+  const session = useRef(0);
+  function clearRecipe() {
+    setRows([]);
+    select([]);
+    setListed([]);
+    fail('');
+  }
   const [busy, setBusy] = useState(false);
   const [base, setBase] = useState(list.revision);
   const due = history.suggestions.filter((i) => i.due);
@@ -245,7 +253,10 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   useEffect(() => {
     setText('');
     fail('');
-    setConsent(false);
+    session.current++;
+    setDietary('');
+    setCuisine('');
+    setListed([]);
     setBase(list.revision);
     const items = panel === 'Buy again' ? history.suggestions : [];
     setRows(items);
@@ -341,17 +352,22 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
     });
   const review = () =>
     void run(async () => {
-      const result = await getApi().post<{ items: Item[] }>('/api/shopping/recommendations', {
-        consent,
+      const current = session.current;
+      const result = await getApi().post<{ items: Item[]; alreadyListed?: string[] }>('/api/shopping/recommendations', {
+        consent: true, dietary, cuisine,
         prompt: text,
         servings,
         listName: list.title,
         itemNames: list.items.map((i) => i.name),
-      });
+      }, { timeoutMs: 40000 });
+      if (current !== session.current) return;
+      clearRecipe();
+      setListed(result.alreadyListed ?? []);
       if (!result.items?.length) {
-        fail('No new ingredients found. Check your recipe.');
+        if (!result.alreadyListed?.length) fail('No ingredients found. Try another dish or recipe.');
         return;
       }
+      perServing.current = new Map(result.items.map(i => [i.id, Number(i.quantity) / servings]));
       setRows(result.items);
       select(result.items.map((i) => i.id));
     });
@@ -610,8 +626,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
                   value={text}
                   onChangeText={(v) => {
                     setText(v);
-                    setRows([]);
-                    select([]);
+                    clearRecipe();
                   }}
                 />
                 <View style={row}>
@@ -623,42 +638,34 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
                       label={d < 0 ? '−' : '＋'}
                       disabled={busy || servings + d < 1 || servings + d > 12}
                       action={() => {
-                        setServings(servings + d);
-                        setRows([]);
-                        select([]);
+                        const next = servings + d;
+                        setServings(next);
+                        setRows(rows.map(i => {
+                          const amount = perServing.current.get(i.id);
+                          return amount ? {...i, quantity: String(Math.max(0.0001, +(amount * next).toFixed(4)))} : i;
+                        }));
                       }}
                     />
                   ))}
                 </View>
-                {!aiAllowed && (
-                  <>
-                    <Text style={hint}>
-                      For this session, NexDo can send requests to OpenAI. Ask AI may also share relevant tasks, calendar details
-                      and notes. You can withdraw permission in Account.
-                    </Text>
-                    <Link
-                      label="Allow AI sharing for this session"
-                      action={() => useConsent.getState().setConsent({ ai: true })}
-                    />
-                  </>
-                )}
-                <View style={row}>
-                  <Text style={{ ...hint, flex: 1 }}>Share this recipe with OpenAI for ingredient suggestions</Text>
-                  <Switch accessibilityLabel="Share this recipe" value={consent} onValueChange={setConsent} disabled={busy} />
-                </View>
-                <Link
-                  label={busy ? 'Preparing…' : 'Review ingredients'}
-                  disabled={busy || !text.trim() || !consent || !aiAllowed}
-                  action={review}
-                />
+                <TextInput editable={!busy} style={input} placeholderTextColor={c.secondary}
+                  placeholder="Cuisine or region (optional)" value={cuisine} maxLength={100}
+                  onChangeText={v => { setCuisine(v); clearRecipe(); }} />
+                <TextInput editable={!busy} style={input} placeholderTextColor={c.secondary}
+                  placeholder="Dietary preferences (optional)" value={dietary} maxLength={200}
+                  onChangeText={v => { setDietary(v); clearRecipe(); }} />
+                <Text style={hint}>Tap Generate ingredients to share this dish, recipe or link, servings and preferences with OpenAI for this request only. Review before adding.</Text>
+                {busy ? <ActivityIndicator accessibilityLabel="Generating ingredients" /> :
+                  <Link label="Generate ingredients" disabled={!text.trim()} action={review} />}
+                {!!listed.length && <Text style={hint}>Already on your list: {listed.join(', ')}</Text>}
+                {!!rows.length && <Text style={hint}>Review ingredients · Check labels for allergens. Numeric quantities scale with servings.</Text>}
                 {voice && (
                   <VoiceSheet
                     visible
                     onClose={() => setVoice(false)}
                     onAdd={(items) => {
                       setText(items.map((i) => i.name).join(', '));
-                      setRows([]);
-                      select([]);
+                      clearRecipe();
                     }}
                   />
                 )}
@@ -701,7 +708,12 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
                           value={i.quantity}
                           maxLength={40}
                           style={{ ...input, width: 72 }}
-                          onChangeText={(quantity) => setRows(rows.map((r) => (r.id === i.id ? { ...r, quantity } : r)))}
+                          onChangeText={(quantity) => {
+                            const n = Number(quantity);
+                            if (Number.isFinite(n) && n > 0) perServing.current.set(i.id, n / servings);
+                            else perServing.current.delete(i.id);
+                            setRows(rows.map((r) => (r.id === i.id ? { ...r, quantity } : r)));
+                          }}
                         />
                       </View>
                     ))}

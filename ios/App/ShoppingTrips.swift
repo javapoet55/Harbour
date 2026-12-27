@@ -90,7 +90,12 @@ private struct TripWatch: Decodable, Sendable {
   var list: GroceryList?
   var removed: Bool?
 }
+private struct RecipePreview: Decodable, Sendable {
+  let items: [GroceryItem]
+  let alreadyListed: [String]?
+}
 private struct RecipeRequest: Encodable {
+  let dietary: String, cuisine: String
   let prompt: String, servings: Int, listName: String, itemNames: [String], consent: Bool
 }
 private struct CartPatch: Codable, Equatable, Sendable {
@@ -127,9 +132,11 @@ struct TripTools: View {
   @State private var servings = 4
   @State private var selected = Set<String>()
   @State private var rows: [GroceryItem] = []
-  @Environment(AppModel.self) private var model
-  private var aiAllowed:Bool{model.aiConsent}
-  @State private var recipeConsent = false
+  @State private var dietary = ""
+  @State private var cuisine = ""
+  @State private var listed: [String] = []
+  @State private var scale = RecipeScale()
+  @State private var recipeSession = UUID()
   @State private var voice = false
   @State private var busy = false
   @State private var edit = true
@@ -210,7 +217,10 @@ struct TripTools: View {
         }.onAppear {
           input = ""
           message = ""
-          recipeConsent = false
+          recipeSession = UUID()
+          dietary = ""
+          cuisine = ""
+          listed = []
           base = list.revision
           priorIdle = UIApplication.shared.isIdleTimerDisabled
           budget = list.budgetCents.map { String(Double($0) / 100) } ?? ""
@@ -527,19 +537,35 @@ struct TripTools: View {
               input = items.map(\.name).joined(separator: ", ")
             }
           }
-        if !aiAllowed {
-          Text("For this session, NexDo can send requests to OpenAI. Ask AI may also share relevant tasks, calendar details and notes. You can withdraw permission in Account.").font(.caption)
-          Button("Allow AI sharing for this session"){model.aiConsent=true}
+        TextField("Cuisine or region (optional)", text: $cuisine)
+        TextField("Dietary preferences (optional)", text: $dietary)
+        Text("Tap Generate ingredients to share this dish, recipe or link, servings and preferences with OpenAI for this request only. Review before adding.").font(.footnote)
+        if busy {
+          ProgressView("Generating ingredients…")
+        } else {
+          Button("Generate ingredients") { recipe() }
+            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        Toggle("Share this recipe with OpenAI for ingredient suggestions", isOn: $recipeConsent)
-        Button(busy ? "Preparing…" : "Review ingredients") { recipe() }.disabled(
-          input.isEmpty || busy || !recipeConsent || !aiAllowed)
-      }.onChange(of: input) {
+      }
+      .disabled(busy)
+      .onChange(of: [input, cuisine, dietary]) {
         rows = []
+        listed = []
         selected = []
+        message = ""
       }.onChange(of: servings) {
-        rows = []
-        selected = []
+        for index in rows.indices {
+          if let updated = scale.quantity(id: rows[index].id, servings: servings) {
+            rows[index].quantity = updated
+          }
+        }
+      }
+      if !listed.isEmpty {
+        Text("Already on your list: " + listed.joined(separator: ", "))
+      }
+      if !rows.isEmpty {
+        Text("Review ingredients · Check labels for allergens. Numeric quantities scale with servings.")
+          .font(.footnote)
       }
     } else {
       Button("Due only") { selected = Set(rows.filter { $0.due == true }.map(\.id)) }
@@ -573,7 +599,12 @@ struct TripTools: View {
             }
           }.buttonStyle(.plain)
           Spacer()
-          TextField("Qty", text: $row.quantity).multilineTextAlignment(.trailing).frame(width: 70)
+          TextField("Qty", text: Binding(
+            get: { row.quantity },
+            set: { value in
+              row.quantity = value
+              if kind == .recipe { scale.record(id: row.id, quantity: value, servings: servings) }
+            })).multilineTextAlignment(.trailing).frame(width: 70)
         }
       }
       Button("Add \(selected.count) to list") {
@@ -584,7 +615,7 @@ struct TripTools: View {
         var next = list
         next.items += rows.filter { selected.contains($0.id) }
         guard next.items.count <= 300,
-          rows.allSatisfy({ !$0.quantity.isEmpty && $0.quantity.count <= 40 })
+          rows.filter({ selected.contains($0.id) }).allSatisfy({ !$0.quantity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.quantity.count <= 40 })
         else {
           message = "Check quantities and the 300 item limit."
           return
@@ -595,16 +626,23 @@ struct TripTools: View {
     }
   }
   private func recipe() {
+    let session = recipeSession
+    let body = RecipeRequest(
+      dietary: dietary, cuisine: cuisine, prompt: input, servings: servings, listName: list.title,
+      itemNames: list.items.map(\.name), consent: true)
     run {
-      let body = RecipeRequest(
-        prompt: input, servings: servings, listName: list.title, itemNames: list.items.map(\.name),
-        consent: recipeConsent)
-      let result: ShoppingResult = try await store.api.request(
+      let result: RecipePreview = try await store.api.request(
         "/api/shopping/recommendations", method: "POST", body: JSONEncoder().encode(body))
-      guard body.prompt == input, body.servings == servings else { return }
-      rows = result.items ?? []
+      guard session == recipeSession, panel == .recipe, body.prompt == input,
+            body.servings == servings, body.dietary == dietary, body.cuisine == cuisine else { return }
+      listed = result.alreadyListed ?? []
+      rows = result.items
+      scale = RecipeScale()
+      for item in rows {
+        scale.record(id: item.id, quantity: item.quantity, servings: servings)
+      }
       selected = Set(rows.map(\.id))
-      if rows.isEmpty { message = "No new ingredients found. Check your recipe." }
+      if rows.isEmpty && listed.isEmpty { message = "No ingredients found. Try another dish or recipe." }
     }
   }
 }
