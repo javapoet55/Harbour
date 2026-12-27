@@ -224,3 +224,24 @@ public struct CartTotals: Equatable, Sendable {
         }
     }
 }
+
+/// Preserve original precision across repeated serving changes and scale numeric edits.
+public struct RecipeScale: Sendable {
+    private var amounts: [String: Double] = [:]
+    public init() {}
+
+    public mutating func record(id: String, quantity: String, servings: Int) {
+        guard let value = Double(quantity.trimmingCharacters(in: .whitespacesAndNewlines)),
+              value.isFinite, value > 0, servings > 0 else {
+            amounts[id] = nil // Keep free-form edits such as "to taste".
+            return
+        }
+        amounts[id] = value / Double(servings)
+    }
+
+    public func quantity(id: String, servings: Int) -> String? {
+        guard let amount = amounts[id] else { return nil }
+        let value = max(0.0001, (amount * Double(servings) * 10000).rounded() / 10000)
+        return value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...4)))
+    }
+}
