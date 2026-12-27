@@ -56,4 +56,42 @@ import Testing
         #expect(GroceryList.placed(try list(id: "new"), in: [today, old]).map(\.id) == ["new", "today", "old"])
         #expect(GroceryList.placed(try list(date: "2026-12-27", id: "old"), in: [today, old]).map(\.id) == ["old", "today"])
     }
+
+    @Test func offlinePhotoCacheRespectsOwnerAndActiveReferences() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = ShoppingPhotoCache(url: dir.appendingPathComponent("owner.sqlite"))
+        let loaded = try list().withPhotos(["milk": "cGhvdG8="])
+        let offline = try JSONDecoder().decode(GroceryList.self, from: JSONEncoder().encode(loaded))
+        #expect(offline.needsPhotos)
+        cache.update([loaded])
+        cache.update([offline])
+        let reopened = ShoppingPhotoCache(url: cache.url)
+        #expect(await reopened.read(offline) == loaded.photos)
+        let other = ShoppingPhotoCache(url: dir.appendingPathComponent("other.sqlite"))
+        #expect(await other.read(offline).isEmpty)
+        var shared = loaded
+        shared.role = "edit"
+        #expect(await cache.read(shared).isEmpty)
+        cache.update([shared])
+        #expect(await cache.read(offline).isEmpty)
+        cache.update([loaded])
+        var removed = loaded
+        removed.items[0].imageData = nil
+        cache.update([removed])
+        #expect(await cache.read(offline).isEmpty)
+    }
+
+    @Test func searchMatchesCheckedItemsBrandsAndBarcodesWithoutChangingTheList() throws {
+        var items = try list().items
+        items[0].checked = true
+        items[0].brand = "Café"
+        items[0].barcode = "12345"
+        #expect(items.matchingShoppingQuery("  CAFE  mIlk ") == [items[0]])
+        #expect(items.matchingShoppingQuery("12345") == [items[0]])
+        #expect(items.matchingShoppingQuery("Pantry") == [items[1]])
+        #expect(items.matchingShoppingQuery("missing").isEmpty)
+        #expect(items.matchingShoppingQuery(" ") == items)
+    }
 }

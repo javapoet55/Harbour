@@ -15,6 +15,7 @@ import {
   type ShoppingSnapshot,
   type TranscriptionSession,
 } from '../../api/shopping';
+import { cachePhotos, cachedPhotos } from './photoCache';
 import { photosOf, placed, toggled, withPhotos, withSentPhotos } from './model';
 
 /**
@@ -71,6 +72,7 @@ export const ALTERNATIVES_CACHE_MS = 300_000;
 const ALTERNATIVES_CACHE_LIMIT = 30;
 
 export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date.now) {
+  let warmup = 0;
   const alternativeCache = new Map<string, { at: number; response: ShoppingAlternativesResponse }>();
   return createStore<ShoppingState>()((set, get) => ({
     lists: [],
@@ -78,6 +80,8 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
     error: null,
 
     async refresh() {
+      const generation = ++warmup;
+      const account = useSession.getState().profile?.id;
       try {
         const snapshot = await deps.lists();
         // Photos already loaded still belong to a list whose revision has not moved.
@@ -89,6 +93,22 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
           }),
           error: null,
         }));
+        if (account && !snapshot.lists.some(l => l.offline)) {
+          // One request at a time, separate from the visible list's load.
+          void (async () => {
+            for (const list of get().lists) {
+              if (list.completedAt || (list.role && list.role !== 'owner') ||
+                  !list.items.some(item => item.imageRef && !item.imageData)) continue;
+              const saved = await cachedPhotos(account, list);
+              if (generation !== warmup || account !== useSession.getState().profile?.id) return;
+              const current = get().lists.find(l => l.id === list.id);
+              if (current?.revision === list.revision &&
+                  current.items.some(item => item.imageRef && !item.imageData && !saved.has(item.imageRef))) {
+                await get().loadPhotos(list.id);
+              }
+            }
+          })();
+        }
       } catch (error) {
         set({ error: describe(error) });
       }
@@ -133,11 +153,20 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
     },
 
     async loadPhotos(listId) {
+      const account = useSession.getState().profile?.id;
+      const source = get().lists.find(l => l.id === listId);
+      if (source?.offline && account) return cachedPhotos(account, source);
       try {
         const photos = await deps.photos(listId);
+        if (account !== useSession.getState().profile?.id ||
+            source?.revision !== get().lists.find(l => l.id === listId)?.revision) return null;
         set((state) => ({ lists: state.lists.map((value) => (value.id === listId ? withPhotos(value, photos) : value)) }));
         return photos;
       } catch {
+        if (source && account && account === useSession.getState().profile?.id) {
+          const saved = await cachedPhotos(account, source);
+          if (saved.size) return saved;
+        }
         return null;
       }
     },
@@ -170,6 +199,7 @@ export function createShoppingStore(deps: ShoppingDeps, now: () => number = Date
     setError: (error) => set({ error }),
 
     reset: () => {
+      warmup++;
       alternativeCache.clear();
       set({ invites:[],lists: [], busy: false, error: null });
     },
@@ -198,20 +228,21 @@ async function mobileLists():Promise<ShoppingSnapshot>{
  }catch(e){
   if(account && (e as {code?:string}).code==='NETWORK'){
    const saved=await AsyncStorage.getItem(key);
-   if(saved)return {lists:JSON.parse(saved).map((l:GroceryList)=>({...l,offline:true}))};
+   if(saved && account === useSession.getState().profile?.id)return {lists:JSON.parse(saved).map((l:GroceryList)=>({...l,offline:true}))};
   }
   throw e;
  }
 }
 
-// Never cache a family's copy, link token, notes or photos. Offline snapshots are
+// Never cache a family's copy, link token, notes or inline images. Offline snapshots are
 // read-only outside cart mode, so omitted fields cannot be sent back on a save.
 shoppingStore.subscribe((state,previous)=>{
  const account=useSession.getState().profile?.id;
  if(!account||state.lists===previous.lists||state.lists.some(l=>l.offline))return;
+ void cachePhotos(account,state.lists,previous.lists);
  const lists=state.lists.filter(l=>!l.completedAt&&(!l.role||l.role==='owner')).map(l=>({
   id:l.id,title:l.title,date:l.date,timeZone:l.timeZone,weekly:l.weekly,revision:l.revision,storeName:l.storeName,storePlaceId:l.storePlaceId,
-  budgetCents:l.budgetCents,role:'owner',items:l.items.map(({id,name,category,quantity,size,brand,barcode,checked,priceCents})=>({id,name,category,quantity,size,brand,barcode,checked,priceCents,notes:''}))
+  budgetCents:l.budgetCents,role:'owner',items:l.items.map(({id,name,category,quantity,size,brand,barcode,checked,imageRef,priceCents})=>({id,name,category,quantity,size,brand,barcode,checked,imageRef,priceCents,notes:''}))
  }));
  void AsyncStorage.setItem('shopping.active.'+account,JSON.stringify(lists)).catch(()=>{});
 });

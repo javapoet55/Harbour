@@ -307,3 +307,14 @@ struct ShoppingCategoryDraft {
         }
     }
 }
+
+extension Array where Element == GroceryItem {
+    func matchingShoppingQuery(_ query: String) -> [GroceryItem] {
+        let terms = query.split(whereSeparator: { $0.isWhitespace })
+        guard !terms.isEmpty else { return self }
+        return filter { item in
+            let fields = [item.name, item.category, item.brand ?? "", item.barcode ?? ""].joined(separator: " ")
+            return terms.allSatisfy { fields.localizedStandardContains(String($0)) }
+        }
+    }
+}
