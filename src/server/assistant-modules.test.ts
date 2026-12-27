@@ -26,6 +26,21 @@ it('preserves quantities and sizes, prevents duplicate create, stale edits and f
  await expect(executeModuleTool(owner,'retry','edit_shopping_items',edit)).rejects.toThrow();
  expect((await executeModuleTool(other,'read','find_shopping_lists',{query:''})).lists).toEqual([]);
 });
+it('keeps the list in its own order when the assistant adds, checks or removes an item',async()=>{
+ await executeModuleTool(owner,'order','create_shopping_list',{title:'Ordered',date:'2030-09-21',weekly:false,items:['Apples','Bread','Cheese','Dates'].map(name=>({name,quantity:'1',size:'',notes:''}))});
+ const list=await prisma.shoppingList.findFirstOrThrow({where:{userId:owner,title:'Ordered'},include:{items:{orderBy:{sortOrder:'asc'}}}});
+ // The owner drags the list into the opposite order, so it no longer matches the order the rows were stored in.
+ for(const [index,item] of [...list.items].reverse().entries())await prisma.shoppingItem.update({where:{id:item.id},data:{sortOrder:index}});
+ const names=async()=>(await prisma.shoppingItem.findMany({where:{listId:list.id},orderBy:{sortOrder:'asc'}})).map(i=>i.name);
+ expect(await names()).toEqual(['Dates','Cheese','Bread','Apples']);
+ await executeModuleTool(owner,'order-add','edit_shopping_items',{listId:list.id,revision:0,operation:'add',itemIds:[],items:[{name:'Eggs',quantity:'12',size:'',notes:''}]});
+ expect(await names()).toEqual(['Dates','Cheese','Bread','Apples','Eggs']);
+ await executeModuleTool(owner,'order-check','edit_shopping_items',{listId:list.id,revision:1,operation:'check',itemIds:[list.items[1].id],items:[]});
+ await executeModuleTool(owner,'order-remove','edit_shopping_items',{listId:list.id,revision:2,operation:'remove',itemIds:[list.items[2].id],items:[]});
+ expect(await names()).toEqual(['Dates','Bread','Apples','Eggs']);
+ expect(await prisma.shoppingItem.findFirstOrThrow({where:{listId:list.id,name:'Bread'}})).toMatchObject({checked:true});
+ expect(await prisma.shoppingItem.findFirstOrThrow({where:{listId:list.id,name:'Eggs'}})).toMatchObject({category:'Dairy & Eggs',quantity:'12'});
+});
 it('updates a moment while rejecting stale dates',async()=>{
  const moment=await prisma.importantMoment.findFirstOrThrow({where:{userId:owner}});
  const args={momentId:moment.id,updatedAt:moment.updatedAt.toISOString(),title:'Updated occasion',date:'2030-10-20',yearly:false};

@@ -237,7 +237,7 @@ function ShareListBody({ initial, onUpdate, onWeeklyEmail }: { initial: GroceryL
       </FormSection>
       <FormSection header="View-only link">
         <FormRow>
-          <FormText caption>Anyone with the link can view this list and its edits. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.</FormText>
+          <FormText caption>Anyone with the link can view this list’s checked items. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.</FormText>
         </FormRow>
         {url ? (
           <>

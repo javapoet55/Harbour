@@ -49,3 +49,26 @@ Deploy the API before the updated iOS client. Device QA: capture a labeled multi
 The iOS Shopping Recommendations screen uses authenticated `POST /api/shopping/recommendations` with the question, list title and item names. The endpoint supplies this context to GPT and returns structured suggestions without mutation tools or approval actions. General grocery questions such as “What practical essentials are missing from this list?” are supported. Responses do not add items automatically. Provider failures keep retry available; requests are limited to 30 per user per hour per server instance, with one in flight per user. The existing OpenAI key and model setting are used.
 
 My Lists uses its Create New List card instead of a duplicate navigation-bar plus button. Task search resets to all statuses, priorities and dates, including undated and old completed tasks; open matches appear first. Business-result cards use a single map symbol and white selection-button text. Generated outreach asks only for availability and labels numeric locations `Zip:`. Recognizable legacy generated drafts refresh on read; personalized copy is preserved, and newly saved drafts are explicitly marked as edited.
+
+## Typed and dictated items, repeat completion and store details (December 26)
+
+**Reading typed text.** `parse` turns typed, pasted or dictated text into items on the server, for the iPhone app, the Android app, the web app and the assistant. It now:
+
+- keeps a name whole when "and" or a number belongs to it: "half and half", "mac and cheese", "two percent milk", "seven grain bread", "7 Up", "vitamin A", "can opener";
+- reads pasted lists with bullets, check boxes or numbers ("- milk", "[ ] eggs", "1. bread") and dictation with full stops and filler ("We need milk. Also get eggs please.");
+- reads amounts written as "1 1/2 pounds of beef", "one and a half pounds", "a couple of lemons", "2x paper towels", "bananas x3", "1 lb. ground beef", "two 12 oz cans of tuna";
+- drops parts that are not items (a lone number, "and", "buy").
+
+**Aisle.** `categoryFor` picks the category from the last word that names a kind of food, after a short list of whole phrases. "Peanut butter" is Pantry, "orange juice" is Drinks, "butternut squash" and "eggplant" are Produce, "aluminum foil" is Household, "pepperoni pizza" is Frozen. A word inside another word no longer counts ("scanner" is not a can, "pecans" are not cans, "watermelon" is not water).
+
+**Completing twice.** `complete` on a trip that is already complete returns the same answer as the first time, whatever revision the request carries: the next weekly list, or the completed list itself for a one-off list or when the next list has been deleted. It never makes a second next list. A phone that lost the first answer can retry safely. On both phones Complete Shopping is off on a completed list.
+
+**Store details.** A save keeps the store's website and place unless the request itself changes the store's name, address or ZIP. A client that sends no store fields (the web app, the assistant) no longer clears them.
+
+**Web.** Every typed item and every suggestion goes through `parse`, as on the phones, so one typed item also gets its amount and aisle. If the server cannot be reached the text is still added as typed.
+
+**Assistant.** An assistant edit reads the list in its saved order, so adding, checking or removing an item keeps the order the owner set.
+
+**Shared link wording.** The shared page shows the checked items of the list. The share sheet on both phones now says so, as the web app does.
+
+**iPhone dates.** My Lists and List settings show and pick the shopping date in the list's own time zone.

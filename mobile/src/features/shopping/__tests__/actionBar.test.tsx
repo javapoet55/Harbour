@@ -34,6 +34,17 @@ describe('ShoppingActionBar labels', () => {
     expect(screen.getByLabelText('Recommendations')).toBeTruthy();
   });
 
+  it('turns Complete Shopping off for a trip that is already complete, and leaves Recommendations on', async () => {
+    const onComplete = jest.fn();
+    const onRecommendations = jest.fn();
+    await render(<ShoppingActionBar busy={false} completed onComplete={onComplete} onRecommendations={onRecommendations} />);
+    expect(screen.getByTestId('shopping-complete-trip').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByTestId('shopping-complete-trip'));
+    expect(onComplete).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('shopping-ai-recommendations'));
+    expect(onRecommendations).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the full size when every word already fits', async () => {
     await renderBar();
     await layout(screen.getByText('Complete Shopping').parent!, 120);

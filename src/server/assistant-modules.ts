@@ -71,7 +71,8 @@ export async function executeModuleTool(userId:string,key:string,name:string,inp
   return {success:true,list:'list' in result && result.list ? {id:result.list.id,title:result.list.title} : null};
  }
  const p=a as z.infer<typeof moduleSchemas.edit_shopping_items>;
- const list=await prisma.shoppingList.findFirst({where:{id:p.listId,userId},include:{items:true}});
+ // In the list's own order: the save below keeps whatever order it is given.
+ const list=await prisma.shoppingList.findFirst({where:{id:p.listId,userId},include:{items:{orderBy:{sortOrder:'asc'}}}});
  if(!list)throw new Error('Shopping list not found.');
  if(p.itemIds.some(id=>!list.items.some(i=>i.id===id)))throw new Error('Item no longer exists. Refresh the list.');
  if(p.operation==='update' && (p.itemIds.length!==1||p.items.length!==1))throw new Error('Choose one item to update.');

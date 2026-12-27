@@ -136,22 +136,26 @@ export function ShoppingDetail({ id }: { id: string }) {
     return names.map((category) => ({ category, items: draft.items.filter((item) => item.category === category) }));
   }, [draft]);
 
-  async function addTyped(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = quick.trim();
+  /**
+   * Adds what was typed, or a suggestion. The server reads it, as it does for the phones: "2 gallons of milk"
+   * becomes 2 × gallon of milk in Dairy, and several items can be typed at once. If the server cannot be
+   * reached the text is still added, one item per comma or line, to be tidied by hand.
+   */
+  async function addText(text: string) {
     if (!text || adding || readOnly) return;
     setAdding(true);
     let items: GroceryItem[];
-    if (/[,\n]| and /i.test(text)) {
-      try { items = await parse(text); } catch { items = []; }
-      if (items.length === 0) items = text.split(/[,\n]+/).map((part) => part.trim()).filter(Boolean).map((name) => ({ ...newItem(crypto.randomUUID()), name }));
-    } else {
-      items = [{ ...newItem(crypto.randomUUID()), name: text }];
-    }
+    try { items = await parse(text); } catch { items = []; }
+    if (items.length === 0) items = text.split(/[,\n]+/).map((part) => part.trim()).filter(Boolean).map((name) => ({ ...newItem(crypto.randomUUID()), name }));
     items = items.map((item) => ({ ...item, id: /^[0-9a-f-]{36}$/i.test(item.id) ? item.id : crypto.randomUUID() }));
     edit((list) => appended(list, items));
     setQuick('');
     setAdding(false);
+  }
+
+  function addTyped(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void addText(quick.trim());
   }
 
   async function replaceItem(original: GroceryItem, alternative: ShoppingAlternative) {
@@ -237,7 +241,7 @@ export function ShoppingDetail({ id }: { id: string }) {
         <input aria-label="Add an item" placeholder="Add an item, or several separated by commas" maxLength={400} autoComplete="off" value={quick} disabled={adding} onChange={(event) => setQuick(event.target.value)} />
         <button type="submit" disabled={adding || quick.trim() === ''}>{adding ? 'Adding…' : 'Add'}</button>
       </form>
-      {suggestions.length > 0 && <div className="sp-suggest">{suggestions.map((name) => <button key={name} type="button" onClick={() => { edit((list) => appended(list, [{ ...newItem(crypto.randomUUID()), name }])); setQuick(''); }}>{name}</button>)}</div>}
+      {suggestions.length > 0 && <div className="sp-suggest">{suggestions.map((name) => <button key={name} type="button" disabled={adding} onClick={() => void addText(name)}>{name}</button>)}</div>}
     </>}
 
     {notice && <p className="nx-notice" role="status">{notice}</p>}

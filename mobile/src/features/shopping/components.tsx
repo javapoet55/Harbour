@@ -331,8 +331,10 @@ export function StickyActionBar({ children, onHeight, style, testID }: { childre
  * (outlined), both disabled while the store is busy. Each label is
  * `.lineLimit(2).minimumScaleFactor(0.78)`: it wraps between words and shrinks rather than split one.
  */
-export function ShoppingActionBar({ busy, onComplete, onRecommendations, onHeight }: { busy: boolean; onComplete: () => void; onRecommendations: () => void; onHeight?: (height: number) => void }) {
+export function ShoppingActionBar({ busy, completed = false, onComplete, onRecommendations, onHeight }: { busy: boolean; completed?: boolean; onComplete: () => void; onRecommendations: () => void; onHeight?: (height: number) => void }) {
   const theme = useTheme();
+  // A trip that is already complete cannot be completed again: the button stays, dimmed, and does nothing.
+  const completeOff = busy || completed;
   // `Color.nexdoActionForeground` (61788dc): white in dark, the brand indigo in light, for the Recommendations
   // label and its sparkles (`shopping-list-detail-v4-dark`). The shared token since Run C (§63).
   const actionForeground = theme.colors.actionForeground;
@@ -341,13 +343,13 @@ export function ShoppingActionBar({ busy, onComplete, onRecommendations, onHeigh
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Complete Shopping"
-        accessibilityState={{ disabled: busy }}
-        disabled={busy}
+        accessibilityState={{ disabled: completeOff }}
+        disabled={completeOff}
         onPress={onComplete}
         style={styles.actionButton}
         testID="shopping-complete-trip"
       >
-        <LinearGradient colors={SHOPPING_GRADIENT} end={{ x: 1, y: 0.5 }} start={{ x: 0, y: 0.5 }} style={[styles.actionFill, busy && styles.dimmed]}>
+        <LinearGradient colors={SHOPPING_GRADIENT} end={{ x: 1, y: 0.5 }} start={{ x: 0, y: 0.5 }} style={[styles.actionFill, completeOff && styles.dimmed]}>
           <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
           <FittedText containerStyle={styles.actionLabel} minimumFontScale={0.78} numberOfLines={2} style={[styles.actionText, { color: '#FFFFFF' }]}>
             Complete Shopping

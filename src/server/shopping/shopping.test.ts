@@ -38,8 +38,27 @@ describe('shopping lists',()=>{
   expect(result.list.date).toBe('2030-09-28');expect(result.list.items[0].checked).toBe(false);
   expect(result.list.items[0].size).toBe('1 gallon');
   expect((await prisma.shoppingList.findUniqueOrThrow({where:{id:created.list.id}})).completedAt).not.toBeNull();
-  await expect(shoppingAction(owner,{operation:'complete',id:created.list.id,revision:0})).rejects.toThrow('changed');
+  // A repeat (the answer was lost, or a second device) gets the same next list and writes nothing.
+  const completedAt=(await prisma.shoppingList.findUniqueOrThrow({where:{id:created.list.id}})).completedAt;
+  for(const revision of [0,1,7]){
+   const again=await shoppingAction(owner,{operation:'complete',id:created.list.id,revision});if(!('list'in again)||!again.list)throw Error();
+   expect(again.list.id).toBe(result.list.id);
+  }
   expect(await prisma.shoppingList.count({where:{generatedFrom:created.list.id}})).toBe(1);
+  expect(await prisma.shoppingList.findUniqueOrThrow({where:{id:created.list.id}})).toMatchObject({completedAt,revision:1});
+  // Once next week's list is deleted, the repeat answers with the completed trip itself.
+  await shoppingAction(owner,{operation:'delete',id:result.list.id});
+  const alone=await shoppingAction(owner,{operation:'complete',id:created.list.id,revision:0});if(!('list'in alone)||!alone.list)throw Error();
+  expect(alone.list).toMatchObject({id:created.list.id});expect(alone.list.completedAt).not.toBeNull();
+  await expect(shoppingAction(other,{operation:'complete',id:created.list.id,revision:1})).rejects.toThrow('not found');
+ });
+ it('answers a repeated completion of a one-off list with that list, and still refuses a stale one that is open',async()=>{
+  const created=await shoppingAction(owner,{operation:'create',input:{...input(),weekly:false}});if(!('list'in created)||!created.list)throw Error();
+  await expect(shoppingAction(owner,{operation:'complete',id:created.list.id,revision:5})).rejects.toMatchObject({status:409});
+  const done=await shoppingAction(owner,{operation:'complete',id:created.list.id,revision:0});if(!('list'in done)||!done.list)throw Error();
+  const again=await shoppingAction(owner,{operation:'complete',id:created.list.id,revision:0});if(!('list'in again)||!again.list)throw Error();
+  expect(again.list.id).toBe(created.list.id);expect(again.list.completedAt).toEqual(done.list.completedAt);
+  expect(await prisma.shoppingList.count({where:{generatedFrom:created.list.id}})).toBe(0);
  });
  it('only shares explicitly, revokes access and deletes owned items',async()=>{
   const created=await shoppingAction(owner,{operation:'create',input:input()});if(!('list'in created)||!created.list)throw Error();
@@ -93,6 +112,15 @@ it('persists Places identity, copies it weekly, and clears it on legacy-client s
  const legacy={...input(),storeName:'Other store',storeAddress:'New address',storeZip:'94582'};
  const saved=await shoppingAction(owner,{operation:'save',id:next.list.id,revision:0,input:legacy});if(!('list'in saved)||!saved.list)throw Error('Missing saved list');
  expect(saved.list).toMatchObject({storePlaceId:null,storeWebsite:null});
+});
+it('keeps the store’s website and place when a client that sends no store fields saves the list',async()=>{
+ const data={...input(),storeName:'Costco',storeAddress:'Test address',storeZip:'94526',storePlaceId:'test-place',storeWebsite:'https://www.costco.com/warehouse'};
+ const created=await shoppingAction(owner,{operation:'create',input:data});if(!('list'in created)||!created.list)throw Error('Missing list');
+ const saved=await shoppingAction(owner,{operation:'save',id:created.list.id,revision:0,input:{...input(),title:'Renamed'}});if(!('list'in saved)||!saved.list)throw Error('Missing saved list');
+ expect(saved.list).toMatchObject({title:'Renamed',storeName:'Costco',storeAddress:'Test address',storeZip:'94526',storePlaceId:'test-place',storeWebsite:data.storeWebsite});
+ // Clearing the store on purpose (an empty name) still drops its identity.
+ const cleared=await shoppingAction(owner,{operation:'save',id:created.list.id,revision:1,input:{...input(),storeName:''}});if(!('list'in cleared)||!cleared.list)throw Error('Missing cleared list');
+ expect(cleared.list).toMatchObject({storeName:'',storePlaceId:null,storeWebsite:null});
 });
 
 function logoList(result: Awaited<ReturnType<typeof shoppingAction>>) {

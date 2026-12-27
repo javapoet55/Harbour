@@ -77,11 +77,17 @@ export async function shoppingAction(userId:string,raw:unknown,idempotencyKey?:s
   if(p.operation==='revoke'){await tx.shoppingList.update({where:{id:list.id},data:{shareToken:null}});return {list:await savedList(tx,list.id,light)};}
   // Deleting expresses the owner's intent regardless of which device last edited the list.
   if(p.operation==='delete'){await tx.shoppingList.delete({where:{id:list.id}});return {ok:true};}
+  // Completing a trip that is already complete (the first answer was lost on the way back, or another device
+  // got there first) is answered as it was the first time, whatever revision the caller still holds. Nothing
+  // is written, so a weekly trip still has exactly one next list.
+  if(p.operation==='complete'&&list.completedAt){
+   const next=list.weekly?await tx.shoppingList.findFirst({where:{userId,generatedFrom:list.id},orderBy:{createdAt:'asc'},select:{id:true}}):null;
+   return {list:await savedList(tx,next?.id??list.id,light)};
+  }
   if(p.revision!==list.revision)throw new MomentError('This list changed on another device. Refresh before saving.',409);
   const claim=await tx.shoppingList.updateMany({where:{id:list.id,userId,revision:p.revision},data:{revision:{increment:1}}});
   if(!claim.count)throw new MomentError('This list changed. Refresh and try again.',409);
   if(p.operation==='complete'){
-   if(list.completedAt)return {list:await savedList(tx,list.id,light)};
    await tx.shoppingList.update({where:{id:list.id},data:{completedAt:new Date()}});
    if(!list.weekly){
     // A one-off list has no next trip, so its email schedule ends with it.
@@ -111,8 +117,11 @@ export async function shoppingAction(userId:string,raw:unknown,idempotencyKey?:s
   if(list.completedAt)throw new MomentError('Copy this completed list to make changes.');
   const {items,logoRef,...data}=listInput.parse(p.input);
   data.storeLogoData=await referencedLogo(tx,userId,{...data,logoRef})??data.storeLogoData;
-  // Do not retain a previous store's identity when an older client changes location.
-  if (data.storeName !== list.storeName || data.storeAddress !== list.storeAddress || data.storeZip !== list.storeZip) {
+  // Do not retain a previous store's identity when an older client changes location. A field the client
+  // did not send is not a change: a client that knows nothing of stores must not strip the store's website
+  // and place from a list just by saving it.
+  const moved=(sent:string|null|undefined,stored:string|null)=>sent!==undefined&&sent!==stored;
+  if (moved(data.storeName,list.storeName) || moved(data.storeAddress,list.storeAddress) || moved(data.storeZip,list.storeZip)) {
     data.storeWebsite ??= null; data.storePlaceId ??= null;
   }
   if (data.storeName !== undefined && data.storeName !== list.storeName && data.storeLogoData === undefined) data.storeLogoData = null;

@@ -183,7 +183,7 @@ describe('List detail', () => {
     expect(screen.getByText('2 items')).toBeTruthy();
     expect(
       screen.getByText(
-        'Anyone with the link can view this list and its edits. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.',
+        'Anyone with the link can view this list’s checked items. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.',
       ),
     ).toBeTruthy();
   });
@@ -520,6 +520,11 @@ describe('List detail', () => {
     expect(screen.getByTestId('grocery-edit-milk').props.accessibilityState?.disabled ?? screen.getByTestId('grocery-edit-milk').props.disabled).toBeTruthy();
     expect(screen.queryByTestId('shopping-header-settings')).toBeNull();
     expect(screen.getByTestId('shopping-shortcut-email').props.accessibilityState.disabled).toBe(true);
+    // The trip is over: Complete Shopping is off, so it cannot run the celebration or post again.
+    expect(screen.getByTestId('shopping-complete-trip').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByTestId('shopping-complete-trip'));
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(screen.getByTestId('shopping-ai-recommendations').props.accessibilityState.disabled).toBe(false);
     await fireEvent.press(screen.getByTestId('list-options'));
     expect(screen.queryByTestId('list-menu-select-all')).toBeNull();
     expect(screen.getByTestId('list-menu-settings').props.accessibilityState.disabled).toBe(true);

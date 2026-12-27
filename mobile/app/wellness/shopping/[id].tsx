@@ -513,7 +513,7 @@ export default function ShoppingDetailScreen() {
         </KeyboardAwareScrollView>
       </View>
 
-      <ShoppingActionBar busy={busy} onComplete={onComplete} onRecommendations={() => setRecommendations(true)} onHeight={setBarHeight} />
+      <ShoppingActionBar busy={busy} completed={readOnly} onComplete={onComplete} onRecommendations={() => setRecommendations(true)} onHeight={setBarHeight} />
 
       {/* The options `Menu` (:342-352): the shared popover, anchored to "…", with no dimming (UI-parity pass 2). */}
       <PopoverMenu

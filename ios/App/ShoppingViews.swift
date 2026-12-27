@@ -116,7 +116,8 @@ struct ShoppingHome: View {
                                             Text(GroceryList.itemCount(list.items.count) + (list.completedAt == nil ? "" : " · Completed")).font(.caption).foregroundStyle(Color.nexdoSecondary)
                                         }
                                         Spacer(minLength: 4)
-                                        Text(MomentDates.date(list.date, zone: list.timeZone), format: .dateTime.month(.abbreviated).day()).font(.caption).foregroundStyle(Color.nexdoSecondary)
+                                        // In the list's own time zone: a list made in another zone must not show the day before.
+                                        Text(MomentDates.date(list.date, zone: list.timeZone), format: Date.FormatStyle(timeZone: TimeZone(identifier: list.timeZone) ?? .current).month(.abbreviated).day()).font(.caption).foregroundStyle(Color.nexdoSecondary)
                                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.nexdoSecondary)
                                     }.padding(.vertical, 4).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
@@ -407,7 +408,8 @@ struct ShoppingDetail:View {
                     .font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.78)
                     .foregroundStyle(Color.white).frame(maxWidth:.infinity,minHeight:52)
                     .background(NexdoTheme.gradient,in:RoundedRectangle(cornerRadius:17,style:.continuous))
-            }.buttonStyle(.plain).disabled(store.busy)
+            // A trip that is already complete cannot be completed again.
+            }.buttonStyle(.plain).disabled(store.busy || readOnly).opacity(readOnly ? 0.45 : 1)
                 .accessibilityIdentifier("shopping-complete-trip")
             Button{recommendations=true}label:{
                 Label("Recommendations",systemImage:"sparkles")
@@ -675,7 +677,9 @@ struct ShoppingSettings:View {
     }
     var body:some View{NavigationStack{Form{
         TextField("List name",text:$initial.title)
+        // The picker works in the list's own time zone, so the day shown and the day saved are the same day.
         DatePicker("Shopping date",selection:Binding(get:{MomentDates.date(initial.date,zone:initial.timeZone)},set:{initial.date=MomentDates.day($0,zone:initial.timeZone)}),displayedComponents:.date)
+            .environment(\.timeZone,TimeZone(identifier:initial.timeZone) ?? .current)
         Toggle("Repeat weekly",isOn:$initial.weekly)
         Text("Next week’s list is created when you complete this trip.")
         Section {
@@ -851,7 +855,7 @@ private struct ShoppingShare:View {
         Section("Share via Messages, Mail, or another app"){ShareLink(item:list.shareText){Label("Share list as text",systemImage:"square.and.arrow.up")}}
         Section("Scheduled sharing"){NavigationLink("Weekly email to store manager"){ShoppingEmailView(store:store,list:list)}}
         Section("View-only link"){
-            Text("Anyone with the link can view this list and its edits. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.").font(.caption)
+            Text("Anyone with the link can view this list’s checked items. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.").font(.caption)
             if let url {ShareLink(item:url){Label("Share Link",systemImage:"link")};Button("Revoke Link",role:.destructive){Task{if let saved=await store.action("revoke",list:list,input:[String:String]()){list=saved;self.url=nil;onUpdate(saved)}}}.disabled(store.busy)}
             else{Button("Create Share Link"){Task{if let saved=await store.action("share",list:list,input:[String:String]()){list=saved;onUpdate(saved);updateURL()}}}.disabled(store.busy)}
         }
