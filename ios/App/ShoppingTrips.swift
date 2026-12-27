@@ -136,6 +136,7 @@ struct TripTools: View {
   @State private var cuisine = ""
   @State private var listed: [String] = []
   @State private var scale = RecipeScale()
+  @State private var showRecipeInfo = false
   @State private var recipeSession = UUID()
   @State private var voice = false
   @State private var busy = false
@@ -539,12 +540,29 @@ struct TripTools: View {
           }
         TextField("Cuisine or region (optional)", text: $cuisine)
         TextField("Dietary preferences (optional)", text: $dietary)
-        Text("Tap Generate ingredients to share this dish, recipe or link, servings and preferences with OpenAI for this request only. Review before adding.").font(.footnote)
         if busy {
           ProgressView("Generating ingredients…")
         } else {
-          Button("Generate ingredients") { recipe() }
-            .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          HStack {
+            Button("Generate ingredients") { recipe() }
+              .fontWeight(.bold)
+              .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Spacer()
+            Button {
+              showRecipeInfo = true
+            } label: {
+              Image(systemName: "info.circle")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("How recipe sharing works")
+            .alert("Recipe sharing", isPresented: $showRecipeInfo) {
+              Button("OK", role: .cancel) {}
+            } message: {
+              Text("Generate ingredients shares your dish, recipe or link, servings and preferences with OpenAI for this request only. Review the ingredients before adding them to your list.")
+            }
+          }
+          .buttonStyle(.borderless)
         }
       }
       .disabled(busy)
