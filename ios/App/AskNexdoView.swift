@@ -205,6 +205,10 @@ struct AskNexdoView: View {
                                 Text("Type a question or tell Nexdo what to plan, create, or change.").font(.subheadline).foregroundStyle(.secondary)
                             }
                             field
+                            if shoppingContext != nil && !model.aiConsent {
+                                Text("Get Recommendations shares your question, list name and item names with OpenAI for this request only.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
                             HStack { Spacer(); controls }
                             Text(shoppingContext == nil ? "Try a prompt":"Try asking about your list").font(.headline).padding(.top, 16)
                             ForEach(promptSuggestions,id:\.self) { example in
@@ -260,7 +264,7 @@ struct AskNexdoView: View {
                     if let query = failedQuery {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Nexdo couldn’t complete that request. Please try again.")
-                            Button("Retry") { request(query, speakResponse: lastRequestWasVoice) }.disabled(blocked)
+                            Button("Retry") { request(query, speakResponse: lastRequestWasVoice, shoppingTap: shoppingContext != nil) }.disabled(blocked)
                         }.font(.subheadline).padding(.vertical, 12)
                     }
                 }.padding(.horizontal, 20).padding(.bottom, model.turn == nil && !textPage ? 4 : 20)
@@ -382,7 +386,7 @@ struct AskNexdoView: View {
     }
 
     @ViewBuilder private var controls: some View {
-        Button { request(prompt) } label: {
+        Button { request(prompt, shoppingTap: shoppingContext != nil) } label: {
             Group {
                 if submitting { ProgressView().tint(.white) }
                 else { Text(shoppingContext == nil ? "Ask Nexdo":"Get Recommendations").font(.subheadline.weight(.semibold)) }
@@ -415,7 +419,7 @@ struct AskNexdoView: View {
         }.padding(24)
     }
 
-    private func request(_ text: String, speakResponse: Bool = false) {
+    private func request(_ text: String, speakResponse: Bool = false, shoppingTap: Bool = false) {
         guard !blocked else { return }
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, query.count <= 4000 else { return }
@@ -427,7 +431,8 @@ struct AskNexdoView: View {
             if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == query { prompt = "" }
             return
         }
-        guard model.aiConsent else {
+        let shareOnce = shoppingTap && textPage && shoppingContext != nil && !model.aiConsent
+        guard model.aiConsent || shareOnce else {
             pendingQuery = query
             showConsent = true
             return
@@ -440,7 +445,7 @@ struct AskNexdoView: View {
         failedQuery = nil
         requestTask = Task {
             let succeeded:Bool
-            if let shoppingContext { succeeded = await model.askShopping(query, context:shoppingContext) }
+            if let shoppingContext { succeeded = await model.askShopping(query, context: shoppingContext, shareOnce: shareOnce) }
             else { succeeded = await model.ask(query) }
             guard !Task.isCancelled else { submitting = false; return }
             if succeeded {

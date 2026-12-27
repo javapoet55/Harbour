@@ -288,9 +288,8 @@ export class SwipeToDelete extends Component<SwipeProps, { revealed: boolean }> 
 }
 
 function SwipeDeleteButton({ onPress, testID }: { onPress: () => void; testID?: string }) {
-  const theme = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Delete" onPress={onPress} style={[styles.swipeDelete, { backgroundColor: theme.colors.danger }]} testID={testID}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Delete" onPress={onPress} style={styles.swipeDelete} testID={testID}>
       <Text style={styles.swipeDeleteText}>Delete</Text>
     </Pressable>
   );
@@ -407,7 +406,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
   swipe: { overflow: 'hidden' },
   swipeActions: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, flexDirection: 'row', justifyContent: 'flex-end' },
-  swipeDelete: { width: SWIPE_ACTION, alignItems: 'center', justifyContent: 'center' },
+  swipeDelete: { width: SWIPE_ACTION, backgroundColor: '#D6156B', alignItems: 'center', justifyContent: 'center' },
   swipeDeleteText: { color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '600' },
   stickyBar: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' },
   stickyDivider: { position: 'absolute', left: 0, right: 0, top: 0, height: StyleSheet.hairlineWidth },

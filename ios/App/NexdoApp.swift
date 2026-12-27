@@ -241,15 +241,15 @@ final class AppModel {
 
     // A reply (including a 401) belongs only to the account and grant that sent it.
     // Re-enabling sharing must never revive an earlier request.
-    private func assistantResponse<T: Sendable>(_ send: () async throws -> T) async throws -> T {
-        guard aiConsent, let owner = profile?.id else { throw CancellationError() }
+    private func assistantResponse<T: Sendable>(shoppingShareOnce: Bool = false, _ send: () async throws -> T) async throws -> T {
+        guard aiConsent || shoppingShareOnce, let owner = profile?.id else { throw CancellationError() }
         try Task.checkCancellation()
         let generation = assistantGeneration
         let result: Result<T, Error>
         do { result = .success(try await send()) }
         catch { result = .failure(error) }
         try Task.checkCancellation()
-        guard aiConsent, generation == assistantGeneration, profile?.id == owner else {
+        guard aiConsent || shoppingShareOnce, generation == assistantGeneration, profile?.id == owner else {
             throw CancellationError()
         }
         return try result.get()
@@ -1412,13 +1412,13 @@ final class AppModel {
     }
 
     @discardableResult
-    func askShopping(_ text:String, context:ShoppingRecommendationContext) async -> Bool {
-        guard aiConsent,!busy,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return false}
+    func askShopping(_ text: String, context: ShoppingRecommendationContext, shareOnce: Bool = false) async -> Bool {
+        guard aiConsent || shareOnce, !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         var succeeded=false
         await perform(errorMessage:"Shopping recommendations are unavailable. Please try again.") {
             struct Input:Encodable{let prompt:String;let listName:String;let itemNames:[String]}
             let input=Input(prompt:text,listName:context.listName,itemNames:context.itemNames)
-            let result: AssistantTurn = try await assistantResponse {
+            let result: AssistantTurn = try await assistantResponse(shoppingShareOnce: shareOnce) {
                 try await api.request("/api/shopping/recommendations",method:"POST",body:JSONEncoder().encode(input),timeout:40)
             }
             turn=result;lastAssistantPrompt=text;contextID=nil;succeeded=true
