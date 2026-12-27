@@ -227,15 +227,13 @@ struct ShoppingItemEditor:View {
     }
     @discardableResult private func attach(_ image:UIImage)->Bool{
         recognitionNotice=nil
-        let rendered = resized(image, maxEdge: 480)
-        for quality in [0.8,0.6,0.4,0.2] {
-            if let data=rendered.jpegData(compressionQuality:quality),data.count<=67000 {
-                initial.imageData=data.base64EncodedString()
-                // Keep a sharper copy for local label reading only, never in the saved item.
-                recognitionJPEG=resized(image, maxEdge: 1440).jpegData(compressionQuality:0.85)
-                error=nil
-                return true
-            }
+        if let rendered = resized(image, maxEdge: CGFloat(ShoppingItemImage.maxEdge)).cgImage,
+           let data = ShoppingItemImage.jpeg(rendered) {
+            initial.imageData=data.base64EncodedString()
+            // Keep a sharper copy for local label reading only, never in the saved item.
+            recognitionJPEG=resized(image, maxEdge: 1440).jpegData(compressionQuality:0.85)
+            error=nil
+            return true
         }
         error="This image is too detailed. Choose a simpler or cropped photo."
         return false
@@ -291,7 +289,7 @@ struct ShoppingItemEditor:View {
             let response:Result=try await store.api.request("/api/shopping/image",method:"POST",body:JSONEncoder().encode(Input(name:initial.name,brand:initial.brand,details:imageDetails,consent:aiConsent)),timeout:150)
             guard generation==run else{return}
             guard let data=Data(base64Encoded:response.data),let image=UIImage(data:data) else{throw APIError.invalidResponse}
-            if data.count <= 67000, data.starts(with: [0xff, 0xd8, 0xff]), max(image.size.width,image.size.height) <= 480 {
+            if data.count <= ShoppingItemImage.maxBytes, data.starts(with: [0xff, 0xd8, 0xff]), max(image.size.width,image.size.height) <= CGFloat(ShoppingItemImage.maxEdge) {
                 initial.imageData = response.data
                 recognitionJPEG = nil
             } else if !attach(image) {

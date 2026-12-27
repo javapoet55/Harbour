@@ -9,7 +9,7 @@ import { Text } from '../../components/Text';
 import { brand, inputText, textStyles, useTheme } from '../../theme';
 import { KeyboardDoneBar, MomentSheet } from '../moments/components';
 import { FormField, FormRow, FormScroll, FormSection, FormText, FormToggle, MenuPicker } from '../moments/form';
-import { base64ToCacheFile, CAMERA_DENIED, choosePhoto, encodeItemImage, manipulatorEncoder, PHOTO_UNREADABLE, takePicture } from './image';
+import { base64ToCacheFile, discardImageFile, CAMERA_DENIED, choosePhoto, encodeItemImage, manipulatorEncoder, PHOTO_UNREADABLE, takePicture } from './image';
 import { CATEGORIES } from './model';
 
 /**
@@ -181,7 +181,12 @@ function ItemEditorBody({ initialItem, launchCamera, onSave, onClose }: { initia
       const response = await shoppingApi.image({ name: initial.name, details: imageDetails, consent: aiConsent });
       if (generation.current !== run) return;
       if (typeof response.data !== 'string' || response.data === '') throw new Error(PHOTO_UNREADABLE);
-      await attach(base64ToCacheFile(response.data));
+      const file = base64ToCacheFile(response.data);
+      try {
+        await attach(file);
+      } finally {
+        discardImageFile(file);
+      }
     } catch (caught) {
       if (generation.current === run) setError(caught instanceof Error ? caught.message : PHOTO_UNREADABLE);
     } finally {

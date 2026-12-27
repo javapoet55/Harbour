@@ -16,9 +16,9 @@ function encoder(width: number, height: number, bytesByQuality: Record<number, n
 }
 
 describe('item image pipeline (ShoppingItemEditor.swift:68-80)', () => {
-  it('bounds the longer edge to 480 px and never enlarges', () => {
-    expect(targetSize(4032, 3024)).toEqual({ width: 480, height: 360 });
-    expect(targetSize(1080, 1920)).toEqual({ width: 270, height: 480 });
+  it('bounds the longer edge to 320 px and never enlarges', () => {
+    expect(targetSize(4032, 3024)).toEqual({ width: 320, height: 240 });
+    expect(targetSize(1080, 1920)).toEqual({ width: 180, height: 320 });
     expect(targetSize(300, 200)).toEqual({ width: 300, height: 200 });
     expect(targetSize(0, 0)).toEqual({ width: 1, height: 1 });
   });
@@ -29,20 +29,32 @@ describe('item image pipeline (ShoppingItemEditor.swift:68-80)', () => {
     expect(base64Bytes('AA==')).toBe(1);
   });
 
-  it('steps the JPEG quality down until it fits in 67,000 bytes', async () => {
-    const { fake, calls } = encoder(4032, 3024, { 0.8: 90_000, 0.6: 70_000, 0.4: 60_000 });
+  it('steps the JPEG quality down until it fits in 20,000 bytes', async () => {
+    const { fake, calls } = encoder(4032, 3024, { 0.74: 34_000, 0.6: 21_000, 0.48: 20_000 });
     const data = await encodeItemImage('file:///photo.heic', fake);
     expect(base64Bytes(data)).toBeLessThanOrEqual(MAX_BYTES);
-    expect(calls.map((call) => call.quality)).toEqual([0.8, 0.6, 0.4]);
-    expect(calls.every((call) => call.size.width === 480 && call.size.height === 360)).toBe(true);
+    expect(calls.map((call) => call.quality)).toEqual([0.74, 0.6, 0.48]);
+    expect(calls.every((call) => call.size.width === 320 && call.size.height === 240)).toBe(true);
     // The JPEG is always encoded from the image flattened onto white.
     expect(calls.every((call) => call.uri === 'file:///photo.heic#flat')).toBe(true);
   });
 
-  it('refuses an image that is still too big at 0.2', async () => {
-    const { fake, calls } = encoder(480, 480, { 0.8: 99_000, 0.6: 99_000, 0.4: 99_000, 0.2: 68_000 });
+  it('reduces dimensions for noisy photos and releases the temporary bitmap', async () => {
+    const { fake, calls } = encoder(1200, 900, {0.74: 32_000, 0.60: 27_000, 0.48: 21_000, 0.58: 17_000});
+    fake.release = jest.fn();
+    const data = await encodeItemImage('file:///large.jpg', fake);
+    expect(base64Bytes(data)).toBe(17_000);
+    expect(calls[3].size).toEqual({width: 240, height: 180});
+    expect(fake.release).toHaveBeenCalledWith('file:///large.jpg#flat');
+  });
+
+  it('refuses images over the cap even after resizing and cleans up on failure', async () => {
+    const { fake, calls } = encoder(480, 480, { 0.74: 99_000, 0.6: 99_000, 0.48: 99_000, 0.58: 68_000, 0.44: 25_000 });
+    fake.release = jest.fn();
     await expect(encodeItemImage('file:///busy.jpg', fake)).rejects.toThrow(IMAGE_TOO_DETAILED);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(6);
+    expect(calls[5].size).toEqual({width: 192, height: 192});
+    expect(fake.release).toHaveBeenCalledTimes(1);
   });
 });
 

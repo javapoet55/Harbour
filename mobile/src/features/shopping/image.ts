@@ -5,10 +5,9 @@ import * as ImagePicker from 'expo-image-picker';
 import UPNG from 'upng-js';
 
 /**
- * `attach(_:)` (ios/App/ShoppingItemEditor.swift:68-80): every item image — a photo, a camera shot or
- * AI artwork — is redrawn to at most 480 px on its longer edge (never enlarged) and re-encoded as JPEG
- * at 0.8, 0.6, 0.4 then 0.2 until it fits in 67,000 bytes. Redrawing is what strips the camera's EXIF
- * and location metadata, and JPEG is what the server requires (`/9j/…`).
+ * Match the native shopping editor. Bound decoded dimensions as well as saved
+ * bytes. Reduce JPEG quality before reducing resolution on high-detail photos.
+ * Redrawing strips location and EXIF metadata.
  *
  * Swift draws onto an OPAQUE white canvas first (`UIColor.white.setFill()`, `format.opaque = true`), so a
  * transparent PNG becomes a picture on white. Android's JPEG encoder drops alpha instead, and every
@@ -19,16 +18,20 @@ import UPNG from 'upng-js';
  * The loop is pure and tested with a fake encoder; `manipulatorEncoder` is the device half.
  */
 
-export const MAX_EDGE = 480;
-export const MAX_BYTES = 67_000;
-export const QUALITIES = [0.8, 0.6, 0.4, 0.2] as const;
+export const MAX_EDGE = 320;
+export const MAX_BYTES = 20_000;
+const STEPS = [
+  { edge: MAX_EDGE, qualities: [0.74, 0.60, 0.48] },
+  { edge: 240, qualities: [0.58, 0.44] },
+  { edge: 192, qualities: [0.48] },
+];
 export const IMAGE_TOO_DETAILED = 'This image is too detailed. Choose a simpler or cropped photo.';
 export const PHOTO_UNREADABLE = 'Could not open that photo. Choose another image.';
 export const CAMERA_DENIED = 'Camera access is off. Enable it for Nexdo in Settings, or choose a photo.';
 
-/** `ratio = min(1, 480 / max(w, h))`, `size = max(1, w * ratio)` — Swift's target size. */
-export function targetSize(width: number, height: number): { width: number; height: number } {
-  const ratio = Math.min(1, MAX_EDGE / Math.max(width, height, 1));
+/** `ratio = min(1, edge / max(w, h))`, `size = max(1, w * ratio)` — Swift's target size. */
+export function targetSize(width: number, height: number, edge = MAX_EDGE): { width: number; height: number } {
+  const ratio = Math.min(1, edge / Math.max(width, height, 1));
   return { width: Math.max(1, Math.round(width * ratio)), height: Math.max(1, Math.round(height * ratio)) };
 }
 
@@ -39,6 +42,8 @@ export function base64Bytes(value: string): number {
 }
 
 export type ImageEncoder = {
+  /** Only release scratch files created by this encoder. */
+  release?(uri: string): void;
   /** The source image's pixel size. */
   size(uri: string): Promise<{ width: number; height: number }>;
   /** Redraws at `size` onto opaque white; resolves to the URI to encode (the source when it was opaque). */
@@ -52,11 +57,37 @@ export async function encodeItemImage(uri: string, encoder: ImageEncoder): Promi
   const source = await encoder.size(uri);
   const size = targetSize(source.width, source.height);
   const opaque = await encoder.flatten(uri, size);
-  for (const quality of QUALITIES) {
-    const data = await encoder.jpeg(opaque, size, quality);
-    if (base64Bytes(data) <= MAX_BYTES) return data;
+  try {
+    for (const { edge, qualities } of STEPS) {
+      const target = targetSize(source.width, source.height, edge);
+      for (const quality of qualities) {
+        const data = await encoder.jpeg(opaque, target, quality);
+        if (data && base64Bytes(data) <= MAX_BYTES) return data;
+      }
+    }
+    throw new Error(IMAGE_TOO_DETAILED);
+  } finally {
+    if (opaque !== uri) encoder.release?.(opaque);
   }
-  throw new Error(IMAGE_TOO_DETAILED);
+}
+
+/** Only pass temporary paths created for this conversion. */
+export function discardImageFile(uri: string) {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch { /* An already purged cache file is harmless. */ }
+}
+
+/** Compact oversized photos from previous versions for offline use only. */
+export async function compactCachedPhoto(data: string): Promise<string> {
+  if (base64Bytes(data) <= MAX_BYTES) return data;
+  const uri = base64ToCacheFile(data);
+  try {
+    return await encodeItemImage(uri, manipulatorEncoder);
+  } finally {
+    discardImageFile(uri);
+  }
 }
 
 /**
@@ -115,6 +146,7 @@ function base64ToBytes(value: string): Uint8Array {
 
 /** `expo-image-manipulator`, already used by the Phase 7 profile photo. */
 export const manipulatorEncoder: ImageEncoder = {
+  release: discardImageFile,
   async size(uri) {
     const image = await ImageManipulator.manipulate(uri).renderAsync();
     return { width: image.width, height: image.height };
@@ -124,6 +156,7 @@ export const manipulatorEncoder: ImageEncoder = {
     context.resize(size);
     const image = await context.renderAsync();
     const png = await image.saveAsync({ format: SaveFormat.PNG, base64: true });
+    discardImageFile(png.uri);
     if (!png.base64) throw new Error(PHOTO_UNREADABLE);
     const bytes = base64ToBytes(png.base64);
     const decoded = UPNG.decode(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
@@ -138,6 +171,7 @@ export const manipulatorEncoder: ImageEncoder = {
     context.resize(size);
     const image = await context.renderAsync();
     const saved = await image.saveAsync({ compress: quality, format: SaveFormat.JPEG, base64: true });
+    discardImageFile(saved.uri);
     if (!saved.base64) throw new Error(PHOTO_UNREADABLE);
     return saved.base64;
   },

@@ -1111,7 +1111,7 @@ struct GroceryArtwork:View {
     let item:GroceryItem
     var artworkSize: CGFloat? = nil
     private var words:Set<String> {Set(item.name.lowercased().split{!$0.isLetter}.map(String.init))}
-    private var asset:String? {
+    var asset:String? {
         if !words.isDisjoint(with:["onion","onions"]){return "grocery-onion"}
         if words.contains("milk"){return "grocery-milk"}
         if !words.isDisjoint(with:["mango","mangoes","mangos"]){return "grocery-mango"}

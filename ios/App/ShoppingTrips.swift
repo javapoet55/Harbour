@@ -126,9 +126,7 @@ struct TripTools: View {
   @State private var retry = 0
   @State private var pending: [CartPatch] = []
   @State private var ready = false
-  @State private var awake = false
-  @State private var priorIdle = false
-  @State private var expanded = false
+  @State private var finishAfterDismiss = false
   @State private var discard = false
   @State private var order = GroceryItem.categories
   @State private var input = ""
@@ -186,7 +184,7 @@ struct TripTools: View {
       if due > 0 && editable { Button("\(due) staples due · Buy again") { panel = .again } }
     }.buttonStyle(.borderless)
       .task(id: account) {
-        guard account != nil else { return }
+        guard account != nil, !ready else { return }
         if let data = try? Data(contentsOf: file),
           let edits = try? JSONDecoder().decode([CartPatch].self, from: data), !edits.isEmpty
         {
@@ -198,20 +196,31 @@ struct TripTools: View {
         ready = true
       }
       .task(id: syncID) {
-        guard ready, phase == .active, !store.busy, !blocked else { return }
-        if !pending.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
-        while !Task.isCancelled {
-          await poll()
-          try? await Task.sleep(for: .seconds(panel == .cart ? 4 : 12))
-        }
+        if panel != .cart { await syncLoop() }
       }
       .task(id: list.items.map { $0.id + ($0.chosenOffer?.id ?? "") }) { await loadHistory() }
-      .sheet(item: $panel) { kind in
+      .fullScreenCover(isPresented: Binding(
+        get: { panel == .cart }, set: { if !$0 && panel == .cart { panel = nil } }
+      ), onDismiss: {
+        if finishAfterDismiss { finishAfterDismiss = false; complete() }
+      }) {
+        cart
+          .task(id: syncID) { if panel == .cart { await syncLoop() } }
+          .task(id: "\(list.id)-\(list.revision)-\(list.needsPhotos)-\(list.offline == true)") {
+            guard list.needsPhotos else { return }
+            let id = list.id
+            let photos = await store.loadPhotos(id)
+            if !Task.isCancelled, list.id == id { list = list.withPhotos(photos) }
+          }
+      }
+      .sheet(item: Binding<TripPanel?>(
+        get: { panel == .cart ? nil : panel }, set: { if panel != .cart { panel = $0 } }
+      )) { kind in
         NavigationStack {
           Form {
             if !message.isEmpty { Text(message).foregroundStyle(.red) }
             switch kind {
-            case .cart: cart
+            case .cart: EmptyView()
             case .family: family
             case .budget: budgetForm
             case .again, .recipe: review(kind)
@@ -228,7 +237,6 @@ struct TripTools: View {
           cuisine = ""
           listed = []
           base = list.revision
-          priorIdle = UIApplication.shared.isIdleTimerDisabled
           budget = list.budgetCents.map { String(Double($0) / 100) } ?? ""
           prices = Dictionary(
             uniqueKeysWithValues: list.items.map {
@@ -236,11 +244,6 @@ struct TripTools: View {
             })
           rows = kind == .again ? history.suggestions : []
           selected = Set(rows.filter { $0.due == true }.map(\.id))
-        }.onDisappear {
-          if kind == .cart {
-            UIApplication.shared.isIdleTimerDisabled = priorIdle
-            awake = false
-          }
         }
       }
   }
@@ -258,6 +261,16 @@ struct TripTools: View {
         }
       }
     } catch { if panel == .again { message = error.localizedDescription } }
+  }
+  // A full-screen presentation can suspend the presenting view's tasks.
+  // Only the visible view owns the sync loop.
+  private func syncLoop() async {
+    guard ready, phase == .active, !store.busy, !blocked else { return }
+    if !pending.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
+    while !Task.isCancelled {
+      await poll()
+      try? await Task.sleep(for: .seconds(panel == .cart ? 4 : 12))
+    }
   }
   private func poll() async {
     let original = list.revision
@@ -286,11 +299,12 @@ struct TripTools: View {
         {
           notice = change.actor + " " + change.message
         }
-        if !pending.isEmpty {
+        let cartUpdate = !pending.isEmpty
+        if cartUpdate {
           message = ""
           persist([])
         }
-        list = next.withPhotos(list.photos)
+        list = cartUpdate || (original == next.revision && list.offline != true) ? next.withPhotos(list.photos) : next
         store.lists = GroceryList.placed(list, in: store.lists)
         store.persistTrips()
       }
@@ -331,18 +345,21 @@ struct TripTools: View {
     }
     persist(pending.filter { $0.id != item.id } + [p])
   }
-  @ViewBuilder private var cart: some View {
-    let items = shown.items
-    let checked = items.filter(\.checked)
-    Section {
-      Text("\(checked.count) of \(items.count) in cart").font(.headline)
-      TripSummary(list: shown, history: history)
-      Toggle("Keep screen awake", isOn: $awake).onChange(of: awake) { _, v in
-        UIApplication.shared.isIdleTimerDisabled = v || priorIdle
-      }
-      if offline || hasPending {
-        Button("\(offline ? "Offline · ":"")\(pending.count) pending · Retry") { retry += 1 }.tint(
-          .orange)
+  private var cart: some View {
+    InStoreView(
+      list: shown, history: history, order: order, editable: ready && editable,
+      owner: owner, canFinish: ready && !hasPending && !offline && list.offline != true && !blocked,
+      close: { panel = nil }, finish: { finishAfterDismiss = true; panel = nil },
+      moveFirst: { category in
+        order = [category] + order.filter { $0 != category }
+        UserDefaults.standard.set(order, forKey: orderKey)
+      }, change: change
+    ) {
+      if !message.isEmpty { Text(message).foregroundStyle(.red) }
+      if offline || list.offline == true || hasPending {
+        Button("\(offline || list.offline == true ? "Offline · " : "")\(pending.count) pending · Retry") {
+          retry += 1
+        }.tint(.orange)
       }
       if hasPending && !message.isEmpty {
         Button("Discard pending edits", role: .destructive) { discard = true }.confirmationDialog(
@@ -354,58 +371,6 @@ struct TripTools: View {
           }
         }
       }
-    }
-    ForEach(GroceryItem.categoryOptions(items, startingWith: order), id: \.self) { category in
-      let group = items.filter { !$0.checked && $0.category == category }
-      if !group.isEmpty {
-        Section {
-          cartRows(group)
-        } header: {
-          HStack {
-            Text("\(category) · \(group.count)")
-            Spacer()
-            if order.first != category {
-              Button("Move first") {
-                order = [category] + order.filter { $0 != category }
-                UserDefaults.standard.set(order, forKey: orderKey)
-              }
-            }
-          }
-        }
-      }
-    }
-    DisclosureGroup("In cart · \(checked.count)", isExpanded: $expanded) { cartRows(checked) }
-    if owner {
-      Button("Complete Shopping") {
-        panel = nil
-        complete()
-      }.disabled(hasPending || offline || list.offline == true)
-    }
-  }
-  private func cartRows(_ items: [GroceryItem]) -> some View {
-    ForEach(items) { item in
-      HStack {
-        Button {
-          change(item)
-        } label: {
-          HStack {
-            Image(systemName: item.checked ? "checkmark.circle.fill" : "circle").font(.title)
-              .foregroundStyle(Color.nexdoIndigo)
-            VStack(alignment: .leading) {
-              Text(item.name).font(.headline)
-              Text(item.amountLabel + (item.priceCents.map { " · " + money($0) + " each" } ?? ""))
-                .font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-          }.frame(minHeight: 56).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityValue(item.checked ? "In cart" : "Needed")
-        if editable, let n = Int(item.quantity), n > 0, n < 10000 {
-          Stepper(
-            "Quantity", value: Binding(get: { n }, set: { change(item, quantity: String($0)) }),
-            in: 1...10000
-          ).labelsHidden()
-        }
-      }.disabled(!ready || !editable)
     }
   }
   private func command(_ value: FamilyCommand) {

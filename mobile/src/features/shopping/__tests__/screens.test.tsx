@@ -991,7 +991,7 @@ describe('Mobile shopping trips',()=>{
     ['trip-family','Invite a NexDo member'],
     ['trip-recipes','Generate ingredients'],
     ['trip-buy','Due only · 0'],
-    ['shopping-start','Keep screen awake'],
+    ['shopping-start','In store'],
   ])('opens %s without writing to the list',async(id,title)=>{
     load([list()]);
     mockParams={id:'l1'};
@@ -1035,7 +1035,7 @@ it('restores a pending in-store check on reopen and excludes links, notes and sh
   expect(snapshot).not.toMatch(/secret|private|shared/);
   await screen1.unmount();
   await render(<DetailWithQueries/>);
-  await waitFor(()=>expect(screen.getByText('In cart · 1 ⌄')).toBeTruthy());
+  await waitFor(()=>expect(screen.getByText('In cart (1)')).toBeTruthy());
  }finally{
   await act(async()=>{useSession.setState(previous)});
   await AsyncStorage.removeItem(key);
