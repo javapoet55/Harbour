@@ -59,9 +59,11 @@ private func money(_ cents: Int) -> String {
 struct TripSummary: View {
   let list: GroceryList
   let history: TripHistory
+  var compact = false
+  @Environment(\.dynamicTypeSize) private var textSize
   var body: some View {
     let totals = CartTotals(items: list.items, estimates: history.prices)
-    VStack(alignment: .leading, spacing: 7) {
+    VStack(alignment: .leading, spacing: compact ? 3 : 7) {
       HStack {
         Text("Estimated total")
         Spacer()
@@ -78,11 +80,14 @@ struct TripSummary: View {
       }
       Text("In cart \(money(totals.cart))  ·  Left \(money(totals.left))").font(.subheadline)
       if totals.missing + totals.estimated > 0 {
-        Text(
-          "\(totals.missing) unpriced excluded · \(totals.estimated) estimated from history or offers"
-        ).font(.caption).foregroundStyle(.secondary)
+        let details = "\(totals.missing) unpriced excluded · \(totals.estimated) estimated from history or offers"
+        Text(compact ? "\(totals.missing) unpriced · \(totals.estimated) estimated" : details)
+          .font(.caption).foregroundStyle(.secondary)
+          .lineLimit(compact && !textSize.isAccessibilitySize ? 1 : nil)
+          .minimumScaleFactor(0.85)
+          .accessibilityLabel(details)
       }
-    }.padding(14).background(
+    }.padding(.horizontal, 14).padding(.vertical, compact ? 8 : 14).background(
       Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
   }
 }
@@ -170,7 +175,7 @@ struct TripTools: View {
       Button {
         panel = .budget
       } label: {
-        TripSummary(list: shown, history: history)
+        TripSummary(list: shown, history: history, compact: true)
       }.buttonStyle(.plain)
       if !notice.isEmpty { Button(notice + "  ×") { notice = "" } }
       if offline || list.offline == true {
