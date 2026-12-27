@@ -2,6 +2,18 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func shoppingSearchMatchesAllWordsAcrossFieldsWithoutChangingItems() {
+    var yogurt = GroceryItem(name: "Greek yogurt", category: "Dairy & Eggs", notes: "plain")
+    yogurt.brand = "Café"
+    yogurt.checked = true
+    let items = [GroceryItem(name: "Bananas", category: "Produce"), yogurt]
+    #expect(GroceryList.searchItems(items, query: "Greek yogurt.") == [yogurt])
+    #expect(GroceryList.searchItems(items, query: "  CAFE, plain   yog ") == [yogurt])
+    #expect(GroceryList.searchItems(items, query: "dairy") == [yogurt])
+    #expect(GroceryList.searchItems(items, query: "yogurt bananas").isEmpty)
+    #expect(GroceryList.searchItems(items, query: " ").map(\.id) == items.map(\.id))
+}
+
 @Test func shoppingTranscriptCollectsMultipleTurnsWithoutDuplicates(){
     var transcript=ShoppingTranscript()
     transcript.append(id:"one",text:"six ",completed:false)

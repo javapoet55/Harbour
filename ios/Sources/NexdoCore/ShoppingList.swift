@@ -206,6 +206,16 @@ public struct ShoppingTranscript: Sendable {
     public var hasPending:Bool {!partial.isEmpty}
 }
 public extension GroceryList {
+    /// Search the full list, including checked items. Dictation can add punctuation.
+    static func searchItems(_ items: [GroceryItem], query: String) -> [GroceryItem] {
+        let terms = query.split { $0.isWhitespace || $0.isPunctuation }.map(String.init)
+        guard !terms.isEmpty else { return items }
+        return items.filter { item in
+            let text = [item.name, item.brand ?? "", item.category, item.notes].joined(separator: " ")
+            return terms.allSatisfy { text.localizedStandardContains($0) }
+        }
+    }
+
     /// "1 item" / "N items" for list counts shown in the UI.
     static func itemCount(_ count:Int)->String { count == 1 ? "1 item" : "\(count) items" }
 }

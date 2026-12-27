@@ -9,6 +9,17 @@ import { logoForSave } from './listLogo';
 /** `GroceryItem.categories` (ShoppingList.swift:28), in Swift's section order. */
 export const CATEGORIES = ['Produce', 'Dairy & Eggs', 'Meat & Seafood', 'Bakery', 'Pantry', 'Frozen', 'Drinks', 'Household', 'Other'] as const;
 
+/** A keyboard may supply trailing punctuation when the user dictates a search. */
+export function searchItems(items: GroceryItem[], query: string): GroceryItem[] {
+  const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const terms = normalize(query).split(/[\s\p{P}]+/u).filter(Boolean);
+  if (terms.length === 0) return items;
+  return items.filter((item) => {
+    const text = normalize([item.name, item.brand, item.category, item.notes].join(' '));
+    return terms.every((term) => text.includes(term));
+  });
+}
+
 /** `GroceryItem(category:)`: a new, unchecked item with Swift's defaults. */
 export function newItem(id: string, category = 'Other'): GroceryItem {
   return { id, name: '', category, quantity: '1', size: '', notes: '', imageData: null, checked: false };

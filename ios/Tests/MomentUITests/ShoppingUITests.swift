@@ -11,6 +11,26 @@ import XCTest
         XCTAssertTrue(app.navigationBars["My Lists"].waitForExistence(timeout: 15))
     }
     func openList(){app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Weekly Shopping List")).firstMatch.tap();XCTAssertTrue(app.navigationBars["Shopping List"].waitForExistence(timeout:5))}
+    func testSearchFiltersTheListAndPreservesQuickAdd() {
+        openList()
+        let draft = app.textFields["shopping-quick-add"]
+        draft.tap()
+        draft.typeText("Flour")
+        app.buttons["shopping-search"].tap()
+        let search = app.textFields["shopping-search-input"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("Milk.")
+        XCTAssertTrue(app.buttons["Edit Milk"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Edit Bananas"].exists)
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(app.buttons["Edit Bananas"].waitForExistence(timeout: 5))
+        search.typeText("xyz123")
+        XCTAssertTrue(app.staticTexts["No matching items"].waitForExistence(timeout: 5))
+        app.buttons["shopping-search-cancel"].tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertEqual(draft.value as? String, "Flour")
+    }
+
     func testPhotoIdentificationCanBeDeclinedAndRetried() {
         app.terminate()
         app.launchArguments.append("-shopping-photo-preview")

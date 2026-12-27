@@ -11,6 +11,7 @@ import { MomentSheet } from '../moments/components';
 import { shoppingStore, useShopping } from './store';
 import { CATEGORIES } from './model';
 import { VoiceSheet } from './VoiceSheet';
+import { useAccessibilityTextSize } from '../wellness/useAccessibilityTextSize';
 
 export type Panel = 'Buy again' | 'Recipes' | 'Budget & cart' | 'Family' | 'In store';
 const money = (v: number) => '$' + (v / 100).toFixed(2);
@@ -296,8 +297,10 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   const { cart, left, total, missing, estimated } = totals(shown, estimates);
   const limit = list.budgetCents;
   const checked = shown.items.filter((i) => i.checked);
-  const summary = (
-    <View style={card}>
+  const largeText = useAccessibilityTextSize();
+  const priceDetails = `${missing} unpriced excluded · ${estimated} estimated from history or offers`;
+  const summary = (compact = false) => (
+    <View style={[card, compact && { paddingVertical: 8, gap: 3 }]}>
       <View style={row}>
         <Text style={label}>Estimated total</Text>
         <Text style={{ ...label, color: limit && total > limit ? c.danger : c.link }}>
@@ -326,8 +329,14 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
         In cart {money(cart)} · Left {money(left)}
       </Text>
       {!!(missing || estimated) && (
-        <Text style={hint}>
-          {missing} unpriced excluded · {estimated} estimated from history or offers
+        <Text
+          style={[hint, compact && { fontSize: 13, lineHeight: 17 }]}
+          numberOfLines={compact && !largeText ? 1 : undefined}
+          adjustsFontSizeToFit={compact && !largeText}
+          minimumFontScale={0.85}
+          accessibilityLabel={priceDetails}
+        >
+          {compact ? `${missing} unpriced · ${estimated} estimated` : priceDetails}
         </Text>
       )}
     </View>
@@ -429,7 +438,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
   return (
     <>
       <Pressable onPress={() => open('Budget & cart')} accessibilityRole="button">
-        {summary}
+        {summary(true)}
       </Pressable>
       {!!notice && <Link label={notice + '  ×'} action={() => notify('')} />}
       {offline && <Link label="Offline · Retry sync" action={() => setSync((v) => v + 1)} />}
@@ -446,7 +455,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
                 <Text style={label}>
                   {checked.length} of {list.items.length} in cart
                 </Text>
-                {summary}
+                {summary()}
                 <View style={row}>
                   <Text style={hint}>Keep screen awake</Text>
                   <Switch value={awake} onValueChange={setAwake} />
@@ -578,7 +587,7 @@ export function TripTools({ list, panel, open, update, save, complete, removed, 
             )}
             {panel === 'Budget & cart' && (
               <>
-                {summary}
+                {summary()}
                 <Text style={hint}>Recorded this month · {money(history.spending)}</Text>
                 {!!history.savings && (
                   <Text style={hint}>Potential savings · {money(history.savings)} (one per selected offer)</Text>
