@@ -353,7 +353,7 @@
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nexdo reads your selected calendars to display events and suggest birthday and anniversary moments for your review.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Nexdo uses the camera when you choose to attach a photo to a shopping item.";
 				INFOPLIST_KEY_NSContactsUsageDescription = "Nexdo uses Contacts to let you choose who to call, message, or email for your tasks. Phone numbers and email addresses stay on this device; matching contact names may be shared during voice clarification. For Important Moments, only recipient details you review and save are synced to your Nexdo account.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Nexdo records your voice to transcribe questions and create tasks with OpenAI.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "NexDo uses the microphone for on-device shopping dictation, spoken questions and tasks.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -400,7 +400,7 @@
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Nexdo reads your selected calendars to display events and suggest birthday and anniversary moments for your review.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Nexdo uses the camera when you choose to attach a photo to a shopping item.";
 				INFOPLIST_KEY_NSContactsUsageDescription = "Nexdo uses Contacts to let you choose who to call, message, or email for your tasks. Phone numbers and email addresses stay on this device; matching contact names may be shared during voice clarification. For Important Moments, only recipient details you review and save are synced to your Nexdo account.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Nexdo records your voice to transcribe questions and create tasks with OpenAI.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "NexDo uses the microphone for on-device shopping dictation, spoken questions and tasks.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

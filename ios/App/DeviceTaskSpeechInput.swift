@@ -5,6 +5,12 @@ import OSLog
 /// Stream bounded microphone frames into local speech recognition. Audio
 /// session, request lifecycle and buffer ownership stay on the serial queue.
 final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let shopping: Bool
+    init(shopping: Bool = false) {
+        self.shopping = shopping
+        super.init()
+    }
+
     private let queue = DispatchQueue(label: "com.nexdo.task.dictation", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private var captureID = UUID()
@@ -47,7 +53,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         }
         queue.async { [self] in
             reset()
-            guard let recognizer = SFSpeechRecognizer(locale: Locale.current),
+            guard let recognizer = SFSpeechRecognizer(locale: shopping ? Locale(identifier: "en-US") : Locale.current),
                   recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
                 send(.failed("On-device dictation is unavailable. Check your iPhone’s Dictation language and try again."))
                 return
@@ -164,8 +170,8 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
 
     private func consume(_ data: Data) {
         guard !data.isEmpty else { return }
-        guard byteCount + data.count <= 40 * 48000 else {
-            fail("Recording timed out. Try a shorter task.")
+        guard byteCount + data.count <= (shopping ? 300 : 40) * 48000 else {
+            fail(shopping ? "Five minutes reached. Review your items." : "Recording timed out. Try a shorter task.")
             return
         }
         if AVAudioApplication.shared.isInputMuted {

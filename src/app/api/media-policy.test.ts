@@ -21,6 +21,14 @@ it('rejects raw uploads and live sessions before quota or credentials even with 
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({code:'AI_UNSCREENED_INPUT'});
     }
+    const shopping = await dictation(new Request('https://example.org', {
+      method: 'POST', body: JSON.stringify({ consent: true, scope: 'shopping' }),
+    }));
+    expect(shopping.status).toBe(403);
+    const legacy = await shopping.json();
+    expect(legacy.code).toBe('AI_UNSCREENED_INPUT');
+    expect(legacy.error).toContain('keyboard microphone');
+    expect(legacy.error).not.toContain('Listen');
     const calendar = await session(new Request('https://example.org', {
       method: 'POST', body: JSON.stringify({ consent: true, scope: 'calendar' }),
     }));
