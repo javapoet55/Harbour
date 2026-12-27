@@ -393,10 +393,11 @@ struct ShoppingDetail:View {
                 Section {
                     ForEach(rows){row in
                         VStack(alignment:.leading,spacing:6) {
-                            GroceryRow(row:row,readOnly:readOnly,onToggle:{toggle(row)},onEdit:{item=row},onAlternatives:{alternativesFor=row})
-                            if let price=row.priceCents,list.completedAt==nil {
-                                Button((Double(price)/100).formatted(.currency(code:"USD"))+" each"){panel = .budget}.buttonStyle(.borderless).font(.subheadline)
-                            }
+                            GroceryRow(
+                                row: row, readOnly: readOnly, onToggle: { toggle(row) },
+                                onEdit: { item = row }, onAlternatives: { alternativesFor = row },
+                                onPrice: list.completedAt == nil ? { panel = .budget } : nil
+                            )
                             if let itemOffers = offers?.matches.filter({ $0.itemId == row.id && ["matching", "available", "alternative"].contains($0.category) }), !itemOffers.isEmpty {
                                 NavigationLink {
                                     ShoppingOffersView(store:store,list:list,itemId:row.id,onUpdate:{list=$0})
@@ -1078,26 +1079,57 @@ private struct GroceryRow:View {
     let onToggle:()->Void
     let onEdit:()->Void
     let onAlternatives:()->Void
+    let onPrice: (() -> Void)?
+
+    private var amount: some View {
+        Text(row.amountLabel).font(.system(size: amountFontSize)).foregroundStyle(Color.nexdoSecondary)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var amountAndPrice: some View {
+        if let cents = row.priceCents, let onPrice {
+            let price = Button((Double(cents) / 100).formatted(.currency(code: "USD")) + " each", action: onPrice)
+                .buttonStyle(.borderless).font(.subheadline)
+                .accessibilityHint("Opens Budget & cart")
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) { amount; price }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 3) { amount; price }
+            }
+        } else {
+            amount
+        }
+    }
+
     var body:some View {
+        let notes = row.listNotes
         HStack(spacing:11) {
             Button(action:onToggle){
                 Image(systemName:row.checked ? "checkmark.square.fill":"square")
                     .font(.title3).foregroundStyle(row.checked ? Color.nexdoBlue:Color.nexdoSecondary.opacity(0.65))
             }.buttonStyle(.plain).disabled(readOnly)
                 .accessibilityLabel(row.checked ? "Uncheck "+row.name:"Check "+row.name)
-            Button(action:onEdit){
-                HStack(spacing:11) {
-                    GroceryArtwork(item:row)
-                    VStack(alignment:.leading,spacing:3){
-                        Text(row.name).font(.system(size:nameFontSize,weight:.semibold)).foregroundStyle(Color.nexdoInk).strikethrough(row.checked)
-                        Text(row.amountLabel).font(.system(size:amountFontSize)).foregroundStyle(Color.nexdoSecondary)
-                        if !row.notes.isEmpty{Text(row.notes).font(.system(size:notesFontSize)).foregroundStyle(.secondary).lineLimit(1)}
+            HStack(spacing: 11) {
+                GroceryArtwork(item: row).allowsHitTesting(false).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.name).font(.system(size: nameFontSize, weight: .semibold))
+                        .foregroundStyle(Color.nexdoInk).strikethrough(row.checked)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    amountAndPrice
+                    if !notes.isEmpty {
+                        Text(notes).font(.system(size: notesFontSize)).foregroundStyle(.secondary).lineLimit(1)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    Spacer(minLength:4)
                 }
-                .frame(maxWidth:.infinity,alignment:.leading)
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(readOnly).accessibilityLabel("Edit "+row.name)
+                Spacer(minLength: 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                // Keep the whole item editable without nesting the price button in the edit button.
+                Button(action: onEdit) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain).disabled(readOnly).accessibilityLabel("Edit " + row.name)
+                    .accessibilityValue([row.amountLabel, notes].filter { !$0.isEmpty }.joined(separator: ", "))
+            }
             if row.supportsFoodAlternatives {
                 Button(action:onAlternatives){Image(systemName:"star.fill").font(.body.weight(.semibold)).foregroundStyle(Color.nexdoBlue).frame(width:38,height:38)}
                     .buttonStyle(.plain).disabled(readOnly).accessibilityLabel("Show alternatives for \(row.name)")

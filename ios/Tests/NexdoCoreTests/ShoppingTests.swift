@@ -2,6 +2,17 @@ import Foundation
 import Testing
 @testable import NexdoCore
 
+@Test func shoppingListHidesSuggestionAttributionAndKeepsPersonalNotes() {
+    let item = GroceryItem(name: "Eggs", notes: " Suggested by NexDo \r\n  Check expiry  ")
+    #expect(item.listNotes == "Check expiry")
+    #expect(GroceryItem(notes: "  suggested by NexDo  ").listNotes.isEmpty)
+    #expect(GroceryItem(notes: " \n ").listNotes.isEmpty)
+    #expect(GroceryItem(notes: "Try the brand suggested by NexDo").listNotes == "Try the brand suggested by NexDo")
+    #expect(GroceryList.searchItems([item], query: "NexDo").isEmpty)
+    #expect(GroceryList.searchItems([item], query: "expiry") == [item])
+    #expect(item.notes == " Suggested by NexDo \r\n  Check expiry  ")
+}
+
 @Test func shoppingSearchMatchesAllWordsAcrossFieldsWithoutChangingItems() {
     var yogurt = GroceryItem(name: "Greek yogurt", category: "Dairy & Eggs", notes: "plain")
     yogurt.brand = "Café"

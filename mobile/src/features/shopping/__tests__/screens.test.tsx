@@ -1,7 +1,7 @@
 import {useSession} from '../../../store/session';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { Alert, AppState, Platform, Share, StyleSheet, Text } from 'react-native';
 
 const mockPush = jest.fn();
@@ -37,7 +37,7 @@ jest.mock('../../../api/shopping', () => ({
   shoppingOffersApi: { offers: (...args: unknown[]) => mockOffers(...args), choose: jest.fn(), storeHours: (...args: unknown[]) => mockHours(...args) },
   shoppingStoresApi: { search: jest.fn(), brand: jest.fn(async () => ({ brand: { displayName: '', logoUrl: null } })), recognize: jest.fn(), recommendations: jest.fn() },
 }));
-const mockOffers = jest.fn();
+const mockOffers = jest.fn().mockResolvedValue({ matches: [] });
 const mockHours = jest.fn();
 
 function DetailWithQueries() {
@@ -257,7 +257,7 @@ describe('List detail', () => {
 
   it('finds checked items by name, brand, category and notes on a read-only offline list', async () => {
     load([list({ offline: true, role: 'view', items: [
-      item({ name: 'Greek yogurt', checked: true, brand: 'Café', notes: 'plain' }),
+      item({ name: 'Greek yogurt', checked: true, brand: 'Café', notes: 'Suggested by NexDo\nplain' }),
       item({ id: 'banana', name: 'bananas', category: 'Produce' }),
     ] })]);
     mockParams = { id: 'l1' };
@@ -268,6 +268,8 @@ describe('List detail', () => {
     expect(screen.getByText('Greek yogurt')).toBeTruthy();
     expect(screen.queryByText('bananas')).toBeNull();
     expect(screen.getByLabelText('Uncheck Greek yogurt')).toBeDisabled();
+    await fireEvent.changeText(field, 'NexDo');
+    expect(screen.getByText('No matching items')).toBeTruthy();
     await fireEvent.changeText(field, 'yogurt bananas');
     expect(screen.getByText('No matching items')).toBeTruthy();
     await fireEvent.changeText(field, '   ');
@@ -1000,6 +1002,35 @@ describe('Mobile shopping trips',()=>{
     expect(screen.getByText(title)).toBeTruthy();
     expect(mockPost).not.toHaveBeenCalled();
   });
+  it('places tappable prices beside quantities and shows only personal notes', async () => {
+    const eggs = item({ id: 'eggs', name: 'Eggs', priceCents: 499, quantity: '1', size: '', notes: 'Suggested by NexDo' });
+    const lentils = item({ id: 'lentils', name: 'Lentils', priceCents: 249, notes: ' Suggested by NexDo \r\nCheck expiry' });
+    load([list({ items: [eggs, lentils, item({ notes: 'Try the brand suggested by NexDo' })] })]);
+    mockParams = { id: 'l1' };
+    await render(<DetailWithQueries />);
+    const details = screen.getByTestId('grocery-details-eggs');
+    expect(StyleSheet.flatten(details.props.style).flexDirection).toBe('row');
+    expect(within(details).getByText('1')).toBeTruthy();
+    expect(within(details).getByText('$4.99 each')).toBeTruthy();
+    expect(within(screen.getByTestId('grocery-details-lentils')).getByText('$2.49 each')).toBeTruthy();
+    expect(screen.queryByText('Suggested by NexDo')).toBeNull();
+    expect(screen.getByText('Check expiry')).toBeTruthy();
+    expect(screen.getByText('Try the brand suggested by NexDo')).toBeTruthy();
+    expect(screen.getByTestId('grocery-edit-eggs').props.accessibilityValue.text).toBe('1');
+    await fireEvent.press(screen.getByText('$4.99 each'));
+    expect(screen.getByText('Save prices')).toBeTruthy();
+    expect(screen.queryByText('Edit Item')).toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('leaves the unit price off completed lists', async () => {
+    load([list({ completedAt: '2026-12-27T15:00:00Z', items: [item({ priceCents: 499 })] })]);
+    mockParams = { id: 'l1' };
+    await render(<DetailWithQueries />);
+    expect(screen.getByTestId('grocery-amount-milk')).toBeTruthy();
+    expect(screen.queryByText('$4.99 each')).toBeNull();
+  });
+
   it('shows entered unit prices and separates the checked subtotal',async()=>{
     load([list({budgetCents:1200,items:[item({priceCents:400,quantity:'2',checked:true}),item({id:'apple',priceCents:301,quantity:'1/2'})]})]);
     mockParams={id:'l1'};
