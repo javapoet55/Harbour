@@ -1,3 +1,6 @@
+import { emailDeliveryMocked, emailProvider } from '@/providers';
+import { shoppingInvitationEmail } from '@/server/email/shopping-invitation';
+import { consumeLimit } from '@/server/signup/abuse';
 import { sourceForList } from './offers/domain';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -55,8 +58,15 @@ const familyInput = z.object({
 });
 export async function family(userId: string, id: string, raw: unknown) {
   const p = familyInput.parse(raw);
-  return prisma.$transaction(async (db) => {
-    const list = await db.shoppingList.findUnique({ where: { id }, select: { userId: true, revision: true, completedAt: true } });
+  const invitation = await prisma.$transaction(async (db) => {
+    let email: string | undefined;
+    const list = await db.shoppingList.findUnique({
+      where: { id },
+      select: {
+        userId: true, revision: true, completedAt: true, title: true,
+        user: p.action === 'invite' ? { select: { name: true } } : false,
+      },
+    });
     if (!list || list.completedAt) throw new MomentError('List unavailable.', 404);
     const owner = list.userId === userId;
     const key = { listId: id, userId };
@@ -80,15 +90,18 @@ export async function family(userId: string, id: string, raw: unknown) {
       if (p.action === 'invite') {
         const account = await db.user.findUnique({
           where: { email: z.string().email().parse(p.email).toLowerCase() },
-          select: { id: true, emailVerifiedAt: true },
+          select: { id: true, emailVerifiedAt: true, email: true, deletedAt: true },
         });
-        if (!account?.emailVerifiedAt || account.id === userId) throw new MomentError('Use another verified NexDo account.');
-        if ((await db.shoppingMember.count({ where: { listId: id } })) >= 21) throw new MomentError('Member limit reached.');
-        await db.shoppingMember.upsert({
-          where: { listId_userId: { listId: id, userId: account.id } },
-          create: { listId: id, userId: account.id, role: p.role },
-          update: {},
-        });
+        if (!account?.emailVerifiedAt || account.deletedAt || account.id === userId) throw new MomentError('Use another verified NexDo account.');
+        const key = { listId: id, userId: account.id };
+        const existing = await db.shoppingMember.findUnique({ where: { listId_userId: key } });
+        if (existing?.accepted) throw new MomentError('Already a member.');
+        if (existing && existing.role !== p.role) throw new MomentError('Change the pending invitation’s role in Members first.');
+        if (!existing) {
+          if ((await db.shoppingMember.count({ where: { listId: id } })) >= 21) throw new MomentError('Member limit reached.');
+          await db.shoppingMember.create({ data: { ...key, role: p.role } });
+        }
+        email = account.email;
       } else {
         if (!p.target || p.target === userId) return deny();
         const where = { listId: id, userId: p.target };
@@ -101,8 +114,22 @@ export async function family(userId: string, id: string, raw: unknown) {
       data: { revision: { increment: 1 } },
     });
     if (!claim.count) throw new MomentError('List changed. Try again.', 409);
-    return { ok: true };
+    return email ? { to: email, senderName: list.user.name, listName: list.title, role: p.role } : null;
   });
+  if (!invitation) return { ok: true };
+  const { to, ...details } = invitation;
+  // Membership is durable before notifying. A provider failure must not undo it.
+  if (emailDeliveryMocked()) return { ok: true, invitationEmail: 'unavailable' };
+  try {
+    await consumeLimit('shopping-invite-pair', userId + ':' + to, 1, 60_000);
+    await consumeLimit('shopping-invite-owner', userId, 30, 86_400_000);
+    await consumeLimit('shopping-invite-recipient', to, 10, 86_400_000);
+    const result = await emailProvider.send({ to, ...shoppingInvitationEmail(details) });
+    return { ok: true, invitationEmail: result.status === 'SENT' ? 'sent' : 'unavailable' };
+  } catch (error) {
+    const limited = error instanceof Error && error.message === 'AUTH_RATE_LIMITED';
+    return { ok: true, invitationEmail: limited ? 'limited' : 'unavailable' };
+  }
 }
 
 type Product = { name: string; size: string; brand?: string | null; barcode?: string | null };

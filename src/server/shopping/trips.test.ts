@@ -1,3 +1,7 @@
+import { clearLimit } from '@/server/signup/abuse';
+import { vi } from 'vitest';
+import * as providers from '@/providers';
+
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/server/db';
@@ -84,4 +88,66 @@ it('carries only unchecked items and recommends only real purchases with previou
   expect(stats.estimates[fresh.items[0].id]).toBe(500);
   expect(stats.suggestions).toEqual([]);
   expect(stats.spending).toBe(1000);
+});
+
+it('emails a verified member after commit, limits retries and never grants access automatically', async () => {
+  const { id } = await create();
+  await clearLimit('shopping-invite-pair', a + ':' + b + '@example.com');
+  const send = vi.spyOn(providers.emailProvider, 'send').mockResolvedValue({ id: 'simulated', status: 'SENT' });
+  vi.spyOn(providers, 'emailDeliveryMocked').mockReturnValue(false);
+  try {
+    const invite = { action: 'invite', email: ' ' + b.toUpperCase() + '@example.com ', role: 'view' };
+    await expect(family(b, id, invite)).rejects.toThrow();
+    await expect(family(a, id, { ...invite, email: 'unknown@example.com' })).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(await family(a, id, invite)).toMatchObject({ invitationEmail: 'sent' });
+    const [message] = send.mock.calls[0];
+    expect(message.to).toBe(b + '@example.com');
+    expect(message.subject).toBe(`${a} shared a shopping list with you`);
+    expect(message.text).toContain('Trip · View only');
+    expect(message.text).toContain('Shopping List → My Lists');
+    expect(message.html).toContain('/email/shopping-invite/download.png');
+    expect(message.html).toContain('View only');
+    expect(message.html).not.toContain('/shared/shopping/');
+    expect(message.html).not.toContain(id);
+    expect(JSON.stringify(send.mock.calls)).not.toContain('Milk');
+    expect(await family(a, id, invite)).toMatchObject({ invitationEmail: 'limited' });
+    await expect(family(a, id, { ...invite, role: 'edit' })).rejects.toThrow();
+    expect(await watchTrip(b, id, -1)).toEqual({ removed: true });
+    await family(b, id, { action: 'accept' });
+    await expect(family(a, id, invite)).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally { vi.restoreAllMocks(); }
+});
+
+it('sends the stored owner, title and edit permission without exposing the share link or accepting on delivery', async () => {
+  const { id } = await create();
+  const shared = await shoppingAction(a, { operation: 'share', id });
+  if (!('list' in shared) || !shared.list?.shareToken) throw Error('Missing share token');
+  await clearLimit('shopping-invite-pair', a + ':' + b + '@example.com');
+  const send = vi.spyOn(providers.emailProvider, 'send').mockResolvedValue({ id: 'simulated', status: 'SENT' });
+  vi.spyOn(providers, 'emailDeliveryMocked').mockReturnValue(false);
+  try {
+    await family(a, id, { action: 'invite', email: b + '@example.com', role: 'edit', senderName: 'Fake', title: 'Fake' });
+    expect(send).toHaveBeenCalledTimes(1);
+    const [message] = send.mock.calls[0];
+    expect(message.subject).toBe(`${a} shared a shopping list with you`);
+    expect(message.text).toContain('Trip · Can edit');
+    expect(message.html).toContain('Can edit');
+    expect(JSON.stringify(message)).not.toContain(shared.list.shareToken);
+    expect(await watchTrip(b, id, -1)).toEqual({ removed: true });
+    await family(b, id, { action: 'decline' });
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally { vi.restoreAllMocks(); }
+});
+
+it('keeps the in-app invitation on simulated mail failure', async () => {
+  const { id } = await create();
+  await clearLimit('shopping-invite-pair', a + ':' + b + '@example.com');
+  vi.spyOn(providers.emailProvider, 'send').mockRejectedValue(new Error('offline'));
+  vi.spyOn(providers, 'emailDeliveryMocked').mockReturnValue(false);
+  try {
+    expect(await family(a, id, { action: 'invite', email: b + '@example.com' })).toMatchObject({ invitationEmail: 'unavailable' });
+    expect((await mobileSnapshot(b)).invites.some(i => i.id === id)).toBe(true);
+  } finally { vi.restoreAllMocks(); }
 });
