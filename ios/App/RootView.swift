@@ -381,6 +381,12 @@ private struct NexdoTabShell: View {
         }
     }
     private func openBriefModule(_ tab: NexdoTab) {
+        if tab == .today {
+            endBriefing()
+            openStart(of: .today)
+            showingAsk = false
+            return
+        }
         guard tab == .tasks || tab == .calendar else { return }
         if tab == .tasks {
             // Clears any old search, status and priority filters.

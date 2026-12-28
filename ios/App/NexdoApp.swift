@@ -233,6 +233,14 @@ final class AppModel {
     @ObservationIgnored let focusChanges = PassthroughSubject<Void, Never>()
     var busy = false
     var error: String?
+    @ObservationIgnored var askWelcomeCache = AskWelcomeCache.device
+    // Called only from an explicit action that explains OpenAI data sharing.
+    func allowAskByVoice() {
+        guard profile != nil else { return }
+        aiConsent = true
+        voiceConsent = true
+    }
+
     var voiceConsent = false
     var aiConsent = false
     private(set) var lastSignedInFirstName = UserDefaults.standard.string(forKey: "nexdo.lastSignedInFirstName")
@@ -1454,6 +1462,8 @@ final class AppModel {
         return try summary.taskGroups(from: response.tasks)
     }
     func withdrawConsent() {
+        askWelcomeCache?.checking.clear()
+        askWelcomeCache?.clear()
         assistantGeneration = UUID()
         voiceConsent = false
         aiConsent = false

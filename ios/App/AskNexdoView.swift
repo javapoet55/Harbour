@@ -69,6 +69,7 @@ struct AskNexdoView: View {
     @State private var pendingQuery: String?
     @State private var showConsent = false
     @State private var showingVoice = false
+    @State private var returnHomeAfterVoice = false
     @State private var voicePresentationID = UUID()
     @State private var voiceError: String?
     @State private var preparingSpeech = false
@@ -306,7 +307,15 @@ struct AskNexdoView: View {
         .sheet(isPresented: $showConsent, onDismiss: { pendingQuery = nil }) {
             consentView.presentationDetents([.medium, .large])
         }
-        .fullScreenCover(isPresented: $showingVoice) { AddTaskByVoiceView(askMode: true).id(voicePresentationID) }
+        .fullScreenCover(isPresented: $showingVoice, onDismiss: {
+            guard returnHomeAfterVoice else { return }
+            returnHomeAfterVoice = false
+            openBriefModule?(.today)
+        }) {
+            AddTaskByVoiceView(askMode: true, onGoodbye: {
+                returnHomeAfterVoice = model.turn?.confirmation == nil
+            }).id(voicePresentationID)
+        }
         .onAppear {
             if startWithVoice && !openedInitialVoice { openedInitialVoice = true; showingVoice = true }
         }

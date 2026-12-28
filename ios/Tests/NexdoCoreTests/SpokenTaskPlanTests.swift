@@ -15,6 +15,22 @@ import Testing
     }
 }
 
+@Test func spokenTaskMissingFramesRetryOnlyBeforeFirstRealSample() {
+    for short in [false, true] {
+        var engine = TaskVoiceSignal(shortAnswer: short)
+        #expect(engine.startupTimeout == 1.5)
+        #expect(engine.startupFailure == .restart)
+        #expect(engine.sample(seconds: 0.1, rms: 0.00001, peak: 0.00003) == .ready)
+        #expect(engine.startupFailure == .none)
+        var fallback = TaskVoiceSignal(retry: true, shortAnswer: short)
+        #expect(fallback.startupTimeout == 6)
+        #expect(fallback.startupFailure == .silent)
+        #expect(fallback.sample(seconds: 5.9, rms: 0, peak: 0) == .none)
+        #expect(fallback.sample(seconds: 0.1, rms: 0.00001, peak: 0.00003) == .ready)
+        #expect(fallback.startupFailure == .none)
+    }
+}
+
 @Test func spokenTaskChecksRealSamplesBeforeListeningAndRetriesSilenceOnce() {
     var mic = TaskVoiceSignal()
     #expect(mic.sample(seconds: 0, rms: 1, peak: 1) == .none)
@@ -245,4 +261,50 @@ import Testing
     for words in ["yes", "save anyway", "4 PM", "3 pm", "5", "5:30", "cancel", "not 5 PM", "5 PM tomorrow"] {
         #expect(event.movingAfterDuplicate(words, in: zone, now: now) == nil)
     }
+}
+
+@Test func askReplyVoiceComparisonAndSignOff() {
+    #expect(AskReplyVoice.standard.forReply("Hello") == .standard)
+    #expect(AskReplyVoice.realtime.forReply(String(repeating: "a", count: 500)) == .realtime)
+    #expect(AskReplyVoice.realtime.forReply(String(repeating: "🛒", count: 251)) == .standard)
+    #expect(AskReplyVoice.farewell(" Sri Kumar ") == "Bye, Sri!")
+    #expect(AskReplyVoice.farewell("qa@example.test") == "Bye!")
+    #expect(AskReplyVoice.farewell("") == "Bye!")
+    for phrase in ["I am done.", "I'm done", "That’s all", "That is all", "Bye!"] {
+        #expect(SpokenTurn(phrase).endsSession)
+    }
+    for phrase in ["I am done with my meeting", "Remind me to say bye", "That's all I need to buy"] {
+        #expect(!SpokenTurn(phrase).endsSession)
+    }
+}
+
+@Test func askWelcomeCacheIsBoundToNameAccountAndAudio() throws {
+    let cache = AskWelcomeCache(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    defer { cache.clear() }
+    let line = AskReplyVoice.greeting("  Sri Kumar")
+    #expect(line == "Hi Sri, how may I help you?")
+    #expect(AskReplyVoice.greeting("qa@example.test") == "Hi there, how may I help you?")
+    let audio = Data("RIFF0000WAVE".utf8) + Data(repeating: 0, count: 64)
+    cache.save(audio, owner: "a", line: line)
+    #expect(cache.load(owner: "a", line: line) == audio)
+    #expect(cache.load(owner: "b", line: line) == nil)
+    cache.save(audio, owner: "a", line: line)
+    #expect(cache.load(owner: "a", line: AskReplyVoice.greeting("New Name")) == nil)
+    cache.save(audio, owner: "a", line: line)
+    try Data(contentsOf: cache.file).dropLast().write(to: cache.file)
+    #expect(cache.load(owner: "a", line: line) == nil)
+    cache.save(Data("bad".utf8), owner: "a", line: line)
+    #expect(cache.load(owner: "a", line: line) == nil)
+}
+
+@Test func askThanksClosesOnlyForCompleteSignOffs() {
+    for phrase in ["Thank you.", "Thanks!", "Thank you, I am done, Bye.", "Okay, thank you!",
+                   "That’s all. Thank you so much!", "I’m done, thanks", "Thank you, goodbye"] {
+        #expect(SpokenTurn(phrase).endsAskSession)
+    }
+    for phrase in ["Thank you, can you check tomorrow?", "Thanks for the tip", "Thank you notes",
+                   "Remind me to say thank you", "Bye for now but first check my tasks", "Okay", ""] {
+        #expect(!SpokenTurn(phrase).endsAskSession)
+    }
+    #expect(!SpokenTurn("Thank you").endsSession)
 }

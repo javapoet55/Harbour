@@ -394,10 +394,12 @@ struct TaskRefreshChecks {
             default: preconditionFailure("Ask microphone used an unexpected route: \(request.url!.path)")
             }
         }
-        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) { dismissed = true }
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .standard) { dismissed = true }
         expect(session.phase == .idle && MockProtocol.state.count("/api/voice/usage") == 0, "Voice requires consent")
-        account.voiceConsent = true
-        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) { dismissed = true }
+        account.aiConsent = false
+        account.allowAskByVoice()
+        expect(account.aiConsent && account.voiceConsent, "Ask mic opt-in permits immediate startup")
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .standard) { dismissed = true }
         try await wait { session.capturing }
         mic.emit(.words("What is due today?", final: true))
         mic.emit(.words("What is due today?", final: true))
@@ -414,7 +416,7 @@ struct TaskRefreshChecks {
         expect(MockProtocol.state.count("/api/assistant") == 2 && MockProtocol.state.count("/api/speech") == 2, "Duplicate turn")
         // A playback error must leave the answer visible. Closing during a
         // subsequent reply must invalidate both playback and dictation callbacks.
-        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .standard) {}
         try await wait { session.capturing }
         mic.emit(.words("What is due today?", final: true))
         try await wait { VoicePlayback.heldFarewell != nil }
@@ -429,12 +431,71 @@ struct TaskRefreshChecks {
         stalePlayback?(true)
         mic.emit(.words("Move it to tomorrow", final: true))
         expect(session.phase == .idle && MockProtocol.state.count("/api/assistant") == 4, "Closed voice session restarted")
+        for phrase in ["I am done", "That’s all!", "Bye", "Thank you", "Thank you, I am done, Bye", "Thanks!"] {
+            let standard = phrase == "Thanks!"
+            dismissed = false
+            MockProtocol.state.configure { request in
+                switch request.url?.path {
+                case "/api/voice/usage":
+                    return Reply(body: #"{"month":"2026-12","usedSeconds":15,"limitMinutes":100,"remainingSeconds":5985,"asOf":"2026-12-24"}"#)
+                case "/api/speech" where standard:
+                    let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+                    expect(payload == ["text": "Bye, QA!"], "Unexpected Standard farewell")
+                    return Reply(body: "hold-farewell", headers: ["Content-Type": "audio/mpeg"])
+                case "/api/voice/task-reply" where !standard:
+                    let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                    expect(payload["consent"] as? Bool == true && payload["text"] as? String == "Bye, QA!" && payload.count == 2, "Unexpected Realtime payload")
+                    return Reply(body: "hold-farewell", headers: ["Content-Type": "audio/wav"])
+                default: preconditionFailure("Goodbye invoked another API")
+                }
+            }
+            var home = false
+            await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: standard ? .standard : .realtime, onGoodbye: { home = true }) { dismissed = true }
+            try await wait { session.capturing }
+            mic.emit(.words("Thank you", final: false))
+            mic.emit(.words(phrase, final: true))
+            try await wait { VoicePlayback.heldFarewell != nil }
+            mic.emit(.words("Duplicate", final: true))
+            expect(session.phase == .closing && !session.capturing && !dismissed && !home, "Mic must close before farewell")
+            VoicePlayback.heldFarewell?(true)
+            expect(home && dismissed && session.phase == .idle && MockProtocol.state.count(standard ? "/api/speech" : "/api/voice/task-reply") == 1, "Goodbye must end once")
+        }
+        let welcomeCache = AskWelcomeCache(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { welcomeCache.clear(); welcomeCache.checking.clear() }
+        account.askWelcomeCache = welcomeCache
+        MockProtocol.state.configure { request in
+            switch request.url?.path {
+            case "/api/voice/usage":
+                return Reply(body: #"{"month":"2026-12","usedSeconds":15,"limitMinutes":100,"remainingSeconds":5985,"asOf":"2026-12-24"}"#)
+            case "/api/voice/task-reply":
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect(["Hi QA, how may I help you?", "Checking…"].contains(payload["text"] as? String ?? "") && payload["consent"] as? Bool == true, "Incorrect welcome")
+                return Reply(body: "RIFF0000WAVE" + String(repeating: "0", count: 64), headers: ["Content-Type": "audio/wav"])
+            default: preconditionFailure("Unexpected greeting API")
+            }
+        }
+        for _ in 0..<2 {
+            let fresh = SpokenTaskSession(input: SpeechFixture())
+            await fresh.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
+            try await wait { fresh.capturing }
+            try await wait { welcomeCache.checking.load(owner: account.profile!.id, line: "Checking…") != nil }
+            expect(fresh.reply == "Hi QA, how may I help you?", "Missing greeting")
+            fresh.stop()
+            await fresh.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
+            try await wait { fresh.capturing }
+            fresh.stop()
+        }
+        expect(MockProtocol.state.count("/api/voice/task-reply") == 2, "Welcome and Checking must each be generated once")
+        expect(MockProtocol.state.count("/api/voice/usage") == 4, "Local clip bypassed allowance checks")
         MockProtocol.state.configure { _ in
             Reply(body: #"{"month":"2026-12","usedSeconds":6000,"limitMinutes":100,"remainingSeconds":0,"asOf":"2026-12-24"}"#)
         }
-        await session.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .realtime) {}
         expect(session.limitReached && !session.capturing, "Ask must respect the monthly voice allowance")
         await account.reset()
+        expect(!FileManager.default.fileExists(atPath: welcomeCache.file.path), "Greeting survived sign out")
+        expect(!FileManager.default.fileExists(atPath: welcomeCache.checking.file.path), "Checking survived sign out")
+        print("PASS: personalized Marin welcome, local replay, allowance and sign out")
         print("PASS: Ask AI mic consent, local dictation, screened turns, playback, follow-up, approval and voice allowance")
     }
 
