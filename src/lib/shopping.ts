@@ -316,6 +316,7 @@ export function completionSummary(finished: { title: string; items: { checked: b
  * characters. Null for a token that is not 64 hex characters.
  */
 export function shareUrl(origin: string, token: string): string | null {
+  if (/^all-[0-9a-f]{64}$/.test(token)) return `${origin.replace(/\/+$/, '')}/shared/shopping/${token}`;
   if (!/^[0-9a-fA-F]{64}$/.test(token)) return null;
   const bytes = token.match(/../g)!.map((pair) => parseInt(pair, 16));
   const binary = String.fromCharCode(...bytes);

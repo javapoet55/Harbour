@@ -1,3 +1,10 @@
+import { clearLimit } from '@/server/signup/abuse';
+import { vi } from 'vitest';
+import * as providers from '@/providers';
+import SharedShopping from '@/app/shared/shopping/[token]/page';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { shareUrl } from '@/lib/shopping';
+
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/server/db';
@@ -84,4 +91,62 @@ it('carries only unchecked items and recommends only real purchases with previou
   expect(stats.estimates[fresh.items[0].id]).toBe(500);
   expect(stats.suggestions).toEqual([]);
   expect(stats.spending).toBe(1000);
+});
+
+it('emails a verified member after commit, limits retries and never grants access automatically', async () => {
+  const { id } = await create();
+  await clearLimit('shopping-invite-pair', a + ':' + b + '@example.com');
+  const send = vi.spyOn(providers.emailProvider, 'send').mockResolvedValue({ id: 'simulated', status: 'SENT' });
+  vi.spyOn(providers, 'emailDeliveryMocked').mockReturnValue(false);
+  try {
+    const invite = { action: 'invite', email: ' ' + b.toUpperCase() + '@example.com ', role: 'view' };
+    await expect(family(b, id, invite)).rejects.toThrow();
+    await expect(family(a, id, { ...invite, email: 'unknown@example.com' })).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    expect(await family(a, id, invite)).toMatchObject({ invitationEmail: 'sent' });
+    expect(send.mock.calls[0][0]).toMatchObject({ to: b + '@example.com', text: expect.stringContaining('My Lists') });
+    expect(JSON.stringify(send.mock.calls)).not.toContain('Milk');
+    expect(await family(a, id, invite)).toMatchObject({ invitationEmail: 'limited' });
+    await expect(family(a, id, { ...invite, role: 'edit' })).rejects.toThrow();
+    expect(await watchTrip(b, id, -1)).toEqual({ removed: true });
+    await family(b, id, { action: 'accept' });
+    await expect(family(a, id, invite)).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally { vi.restoreAllMocks(); }
+});
+
+it('keeps the in-app invitation on simulated mail failure', async () => {
+  const { id } = await create();
+  await clearLimit('shopping-invite-pair', a + ':' + b + '@example.com');
+  vi.spyOn(providers.emailProvider, 'send').mockRejectedValue(new Error('offline'));
+  vi.spyOn(providers, 'emailDeliveryMocked').mockReturnValue(false);
+  try {
+    expect(await family(a, id, { action: 'invite', email: b + '@example.com' })).toMatchObject({ invitationEmail: 'unavailable' });
+    expect((await mobileSnapshot(b)).invites.some(i => i.id === id)).toBe(true);
+  } finally { vi.restoreAllMocks(); }
+});
+
+it('renders all items only for explicitly created full links and stops serving revoked links', async () => {
+  const { id } = await create();
+  const share = async (scope?: string) => {
+    const r = await shoppingAction(a, { operation: 'share', id, input: { scope } });
+    if (!('list' in r) || !r.list?.shareToken) throw Error();
+    return r.list.shareToken;
+  };
+  const read = async (token: string) => renderToStaticMarkup(await SharedShopping({ params: Promise.resolve({ token }) }));
+  await expect(shoppingAction(b, { operation: 'share', id })).rejects.toThrow();
+  const legacy = await share();
+  expect(await share('all')).toBe(legacy);
+  expect(await read(legacy)).toContain('Milk');
+  expect(await read(legacy)).not.toContain('Rice');
+  await expect(read('all-' + legacy)).rejects.toThrow();
+  await shoppingAction(a, { operation: 'revoke', id });
+  const token = await share('all');
+  expect(shareUrl('https://dev.example/', token)).toBe('https://dev.example/shared/shopping/' + token);
+  const html = await read(token);
+  expect(html).toContain('Rice');
+  expect(html).toContain('Milk');
+  expect(html).toContain('View only');
+  await shoppingAction(a, { operation: 'revoke', id });
+  await expect(read(token)).rejects.toThrow();
 });

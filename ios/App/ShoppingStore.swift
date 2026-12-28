@@ -2,7 +2,7 @@ import SwiftUI
 
 struct TripInvite:Codable,Identifiable,Sendable {let id:String,name:String,title:String,role:String}
 struct ShoppingSnapshot:Codable,Sendable {let lists:[GroceryList];var invites:[TripInvite]?}
-struct ShoppingResult:Decodable,Sendable {var list:GroceryList?;var items:[GroceryItem]?;var revision:Int?}
+struct ShoppingResult:Decodable,Sendable {var invitationEmail:String?;var list:GroceryList?;var items:[GroceryItem]?;var revision:Int?}
 struct ShoppingInput:Encodable {
     var budgetCents:Int?
     var title:String;var date:String;var timeZone:String;var weekly:Bool;var items:[GroceryItem]

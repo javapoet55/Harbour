@@ -309,7 +309,7 @@ export function ShareSheet({ list, busy, error, onCreateLink, onRevokeLink, onCl
       <button type="button" className="nx-secondary sp-wide" onClick={() => void copy('text', shareText(list))}><Copy size={17} aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 8 }} />{copied === 'text' ? 'Copied' : 'Copy list as text'}</button>
       <hr />
       <p className="nx-label">VIEW-ONLY LINK</p>
-      <p className="nx-hint">Anyone with the link can view this list’s checked items. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.</p>
+      <p className="nx-hint">Anyone with the link can view {list.shareToken?.startsWith('all-') ? 'all items and notes' : 'checked items and their notes'}. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.</p>
       {url ? <>
         <input className="nx-field" readOnly aria-label="View-only link" value={url} onFocus={(event) => event.currentTarget.select()} />
         <div className="sp-link-actions">
