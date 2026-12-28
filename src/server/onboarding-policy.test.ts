@@ -32,7 +32,7 @@ describe('onboarding email policies', () => {
     const email = renderOnboardingEmail('<script> name', 'Example & Co', token);
     expect(email.html).not.toContain('<script>');
     expect(email.html).toContain('Example &amp; Co');
-    expect(email.text).toContain('positive or negative');
+    expect(email.text).toContain('Review NexDo on the App Store');
     expect(email.html).toContain('6812225981');
     expect(email.text).toContain('/api/onboarding/unsubscribe?token='+token);
   });
