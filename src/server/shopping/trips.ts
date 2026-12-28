@@ -1,5 +1,5 @@
 import { emailDeliveryMocked, emailProvider } from '@/providers';
-import { renderEmail } from '@/server/email/template';
+import { shoppingInvitationEmail } from '@/server/email/shopping-invitation';
 import { consumeLimit } from '@/server/signup/abuse';
 import { sourceForList } from './offers/domain';
 import { randomUUID } from 'node:crypto';
@@ -58,9 +58,15 @@ const familyInput = z.object({
 });
 export async function family(userId: string, id: string, raw: unknown) {
   const p = familyInput.parse(raw);
-  const recipient = await prisma.$transaction(async (db) => {
+  const invitation = await prisma.$transaction(async (db) => {
     let email: string | undefined;
-    const list = await db.shoppingList.findUnique({ where: { id }, select: { userId: true, revision: true, completedAt: true } });
+    const list = await db.shoppingList.findUnique({
+      where: { id },
+      select: {
+        userId: true, revision: true, completedAt: true, title: true,
+        user: p.action === 'invite' ? { select: { name: true } } : false,
+      },
+    });
     if (!list || list.completedAt) throw new MomentError('List unavailable.', 404);
     const owner = list.userId === userId;
     const key = { listId: id, userId };
@@ -108,22 +114,17 @@ export async function family(userId: string, id: string, raw: unknown) {
       data: { revision: { increment: 1 } },
     });
     if (!claim.count) throw new MomentError('List changed. Try again.', 409);
-    return email;
+    return email ? { to: email, senderName: list.user.name, listName: list.title, role: p.role } : null;
   });
-  if (!recipient) return { ok: true };
+  if (!invitation) return { ok: true };
+  const { to, ...details } = invitation;
   // Membership is durable before notifying. A provider failure must not undo it.
   if (emailDeliveryMocked()) return { ok: true, invitationEmail: 'unavailable' };
   try {
-    await consumeLimit('shopping-invite-pair', userId + ':' + recipient, 1, 60_000);
+    await consumeLimit('shopping-invite-pair', userId + ':' + to, 1, 60_000);
     await consumeLimit('shopping-invite-owner', userId, 30, 86_400_000);
-    await consumeLimit('shopping-invite-recipient', recipient, 10, 86_400_000);
-    const content = renderEmail({
-      preheader: 'Review a shopping list invitation in NexDo.',
-      heading: 'Shopping list invitation',
-      intro: 'Open NexDo, go to Shopping List, then My Lists to accept or decline.',
-      footerNote: 'A NexDo member invited you to a shopping list.',
-    });
-    const result = await emailProvider.send({ to: recipient, subject: 'NexDo shopping list invitation', ...content });
+    await consumeLimit('shopping-invite-recipient', to, 10, 86_400_000);
+    const result = await emailProvider.send({ to, ...shoppingInvitationEmail(details) });
     return { ok: true, invitationEmail: result.status === 'SENT' ? 'sent' : 'unavailable' };
   } catch (error) {
     const limited = error instanceof Error && error.message === 'AUTH_RATE_LIMITED';
