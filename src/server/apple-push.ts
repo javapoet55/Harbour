@@ -31,6 +31,7 @@ export async function sendApplePush(platform: string, token: string, shopping: b
   if (platform !== applePlatform() || !/^(?:[0-9a-f]{2}){16,256}$/.test(token)) return { status: 0 };
   const bearer = await providerToken();
   const origin = platform === 'apns-sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+  const topic = platform === 'apns-sandbox' ? 'com.pinslots.nexdo.preview' : 'com.pinslots.nexdo';
   const id = randomUUID();
   return new Promise(resolve => {
     const session = connect(origin);
@@ -45,7 +46,7 @@ export async function sendApplePush(platform: string, token: string, shopping: b
     const request = session.request({
       ':method': 'POST', ':path': '/3/device/' + token,
       authorization: 'bearer ' + bearer,
-      'apns-id': id, 'apns-topic': 'com.pinslots.nexdo', 'apns-push-type': 'alert',
+      'apns-id': id, 'apns-topic': topic, 'apns-push-type': 'alert',
       'apns-priority': '10', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 900),
       'content-type': 'application/json',
     });

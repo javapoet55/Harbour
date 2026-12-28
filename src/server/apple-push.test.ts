@@ -8,9 +8,9 @@ vi.mock('node:http2', () => ({ connect }));
 afterEach(() => { vi.unstubAllEnvs(); connect.mockReset(); });
 
 it.each([
-  ['87ef667d-83c1-4e44-b999-da36996d4cfd', 'apns-sandbox', 'https://api.sandbox.push.apple.com', 200],
-  ['ae671585-c210-4f49-b8f8-9047e9f38182', 'apns-production', 'https://api.push.apple.com', 410],
-] as const)('sends only to the correct APNs environment %s', async (env, platform, host, status) => {
+  ['87ef667d-83c1-4e44-b999-da36996d4cfd', 'apns-sandbox', 'https://api.sandbox.push.apple.com', 'com.pinslots.nexdo.preview', 200],
+  ['ae671585-c210-4f49-b8f8-9047e9f38182', 'apns-production', 'https://api.push.apple.com', 'com.pinslots.nexdo', 410],
+] as const)('sends only to the correct APNs environment %s', async (env, platform, host, topic, status) => {
   vi.stubEnv('RAILWAY_ENVIRONMENT_ID', env);
   vi.stubEnv('APNS_KEY_ID', 'TESTKEY');
   vi.stubEnv('APNS_TEAM_ID', 'TESTTEAM');
@@ -22,11 +22,12 @@ it.each([
   const request = vi.fn((_headers: Record<string,string>) => stream);
   connect.mockReturnValue(Object.assign(new EventEmitter(), { request, destroy: vi.fn() }));
   await sendApplePush('other', token, false);
+  await sendApplePush(platform === 'apns-sandbox' ? 'apns-production' : 'apns-sandbox', token, false);
   expect(connect).not.toHaveBeenCalled();
   const result = await sendApplePush(platform, token, false);
   expect(connect).toHaveBeenCalledWith(host);
   expect(request.mock.calls[0][0]).toMatchObject({
-    ':method': 'POST', ':path': '/3/device/' + token, 'apns-topic': 'com.pinslots.nexdo',
+    ':method': 'POST', ':path': '/3/device/' + token, 'apns-topic': topic,
     'apns-push-type': 'alert', authorization: expect.stringMatching(/^bearer /),
   });
   expect(end).toHaveBeenCalledWith(JSON.stringify({
