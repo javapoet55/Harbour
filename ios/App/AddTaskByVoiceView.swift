@@ -55,8 +55,10 @@ struct AddTaskByVoiceView: View {
     private let askMode: Bool
     private let calendarOnly: Bool
     private let foodContext: FoodVoiceContext?
+    private let onGoodbye: (() -> Void)?
 
-    init(askMode: Bool = false, calendarOnly: Bool = false, foodContext: FoodVoiceContext? = nil, projectID: String? = nil) {
+    init(askMode: Bool = false, calendarOnly: Bool = false, foodContext: FoodVoiceContext? = nil, projectID: String? = nil, onGoodbye: (() -> Void)? = nil) {
+        self.onGoodbye = onGoodbye
         self.askMode = askMode
         self.calendarOnly = calendarOnly
         self.foodContext = foodContext
@@ -64,7 +66,7 @@ struct AddTaskByVoiceView: View {
     }
 
     var body: some View {
-        VoiceConversationView(resources: resources, askMode: askMode, calendarOnly: calendarOnly, foodContext: foodContext)
+        VoiceConversationView(resources: resources, askMode: askMode, calendarOnly: calendarOnly, foodContext: foodContext, onGoodbye: onGoodbye)
     }
 }
 
@@ -106,7 +108,9 @@ private struct VoiceConversationView: View {
     private let askMode: Bool
     private let calendarOnly: Bool
     private let foodContext: FoodVoiceContext?
-    init(resources: VoiceSessionResources, askMode: Bool, calendarOnly: Bool, foodContext: FoodVoiceContext?) {
+    private let onGoodbye: (() -> Void)?
+    init(resources: VoiceSessionResources, askMode: Bool, calendarOnly: Bool, foodContext: FoodVoiceContext?, onGoodbye: (() -> Void)?) {
+        self.onGoodbye = onGoodbye
         self.foodContext = foodContext
         self.askMode = askMode
         self.calendarOnly = calendarOnly
@@ -158,7 +162,7 @@ private struct VoiceConversationView: View {
                                 else { reviewTask = spoken.tasks.last }
                             }
                         }
-                        if usesDeviceDictation && !needsConsent && !calendarOnly {
+                        if usesDeviceDictation && !needsConsent && !calendarOnly && !askMode {
                             Text("Replies use an AI-generated OpenAI voice.").font(.footnote).foregroundStyle(Color.nexdoSecondary)
                         }
                         Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && phase == .toolExecution ? "Looking up food information…" : usesDeviceDictation ? spoken.status : voice.status).font(.title2.bold()).foregroundStyle(usesDeviceDictation && !askMode ? Color.primary : Color.nexdoIndigo)
@@ -346,8 +350,9 @@ private struct VoiceConversationView: View {
         }
         .onReceive(clock) { _ in
             voice.tick()
-            if [.listening,.userSpeaking,.processing,.toolExecution,.assistantSpeaking].contains(phase) {
+            if [.listening,.userSpeaking,.processing,.toolExecution,.assistantSpeaking].contains(phase) || (askMode && usesDeviceDictation && phase == .closing) {
                 activeVoiceSeconds += 1
+                if usesDeviceDictation && askMode { spoken.countAskSecond() }
                 let completed=Int(activeVoiceSeconds)
                 if completed-lastReportedVoiceSeconds>=15 {
                     lastReportedVoiceSeconds=completed
@@ -435,7 +440,7 @@ private struct VoiceConversationView: View {
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
-                 : askMode && usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your question and relevant account details to answer. Review proposed changes before approving them."
+                 : askMode && usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your first name for a greeting saved on this iPhone, and your question and relevant account details to answer. Review proposed changes before approving them."
                  : usesDeviceDictation ? "Your iPhone transcribes your voice.\nOpenAI uses your first name, transcript\nand last task for replies. No calls or emails."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
                 .font(.subheadline)
@@ -526,7 +531,7 @@ private struct VoiceConversationView: View {
             if usesDeviceDictation {
                 guard scenePhase != .background else { return }
                 usageOwner = owner
-                await spoken.start(model: model, executor: executor, askMode: askMode, calendarOnly: calendarOnly) { dismiss() }
+                await spoken.start(model: model, executor: executor, askMode: askMode, calendarOnly: calendarOnly, onGoodbye: onGoodbye) { dismiss() }
                 return
             }
             let credential = try await model.voiceTaskSession(calendarOnly: calendarOnly, foodContext: foodContext)

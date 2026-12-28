@@ -67,11 +67,14 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         }
     }
 
-    private func activateMicrophone() throws {
+    private func activateMicrophone(recovering: Bool = false) throws {
         let session = AVAudioSession.sharedInstance()
         // Do not let a paired car or headset silently take over phone dictation.
         // The OpenAI reply has a separate playback session.
-        try session.setCategory(.record, mode: .measurement,
+        // A new capture API alone still reuses the same system audio route.
+        // Rebuild the route in standard duplex mode after a silent engine.
+        try session.setCategory(recovering ? .playAndRecord : .record,
+                                mode: recovering ? .default : .measurement,
                                 options: preferPhone ? [] : [.allowBluetoothHFP])
         try session.setActive(true)
         active = true
@@ -111,6 +114,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             }
             engine.prepare()
             try engine.start()
+            watchStartup()
             let port = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
             Self.log.info("Task microphone route: \(port, privacy: .public), engine")
         } catch {
@@ -129,7 +133,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             return
         }
         do {
-            try activateMicrophone()
+            try activateMicrophone(recovering: true)
             let session = AVCaptureSession()
             session.automaticallyConfiguresApplicationAudioSession = false
             let input = try AVCaptureDeviceInput(device: device)
@@ -145,7 +149,9 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             session.startRunning()
             active = true
             guard session.isRunning else { throw APIError.invalidResponse }
-            Self.log.info("Task microphone started alternate audio capture")
+            watchStartup()
+            let port = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType.rawValue ?? "none"
+            Self.log.info("Alternate microphone route: \(port, privacy: .public), default mode")
         } catch {
             Self.log.error("Task recorder setup error \((error as NSError).code, privacy: .public)")
             fail("Couldn’t restart the microphone. Try again or use keyboard dictation.")
@@ -168,6 +174,30 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         consume(data)
     }
 
+    private func watchStartup() {
+        let id = captureID
+        queue.asyncAfter(deadline: .now() + signal.startupTimeout) { [weak self] in
+            // Cancellation, a new turn or switching recorders invalidates this timer.
+            guard let self, self.captureID == id else { return }
+            self.handleStartupFailure(self.signal.startupFailure)
+        }
+    }
+
+    private func handleStartupFailure(_ event: TaskVoiceSignal.Event) {
+        guard event == .restart || event == .silent else { return }
+        // Never escalate the optional playback monitor into a recording session.
+        if monitoring { reset(); return }
+        if event == .restart {
+            Self.log.info("No usable microphone frames. Switching audio mode and recorder.")
+            stopRecording()
+            byteCount = 0
+            startAlternateCapture()
+        } else {
+            Self.log.info("No usable microphone frames after alternate capture.")
+            fail("No microphone audio. End any active call or screen sharing, then tap Try again or use keyboard dictation.")
+        }
+    }
+
     private func consume(_ data: Data) {
         guard !data.isEmpty else { return }
         guard byteCount + data.count <= (shopping ? 300 : 40) * 48000 else {
@@ -186,15 +216,8 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         }
         let event = signal.consumePCM(data)
         switch event {
-        case .restart:
-            if monitoring { reset(); return }
-            Self.log.info("Task microphone returned zero samples. Restarting capture once.")
-            stopRecording()
-            byteCount = 0
-            startAlternateCapture()
-        case .silent:
-            Self.log.info("Task microphone still silent after restart")
-            fail("No sound was captured. Try again or use the keyboard microphone below.")
+        case .restart, .silent:
+            handleStartupFailure(event)
         case .ready, .speech, .pause, .none:
             if event == .ready { startRecognition() }
             guard let request else { return } // Ignore initial zero buffers.
