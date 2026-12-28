@@ -24,7 +24,7 @@ export default async function OnboardingEmailsPage({ searchParams }: { searchPar
   ] as const;
   return <div className="admin-analytics-page">
     <nav><Link href="/onboarding-emails">Welcome emails</Link> · <Link href="/onboarding-emails?campaign=features">Dec 18 re-engagement</Link></nav>
-    <PageHeading title={campaign ? 'NexDo re-engagement · Dec 18, 2026' : 'Onboarding Email Agent'} description={campaign ? 'One-time update for verified existing users with email enabled. Delivery means the receiving server accepted the message.' : 'One personalized welcome and App Store feedback invitation, scheduled 24 hours after new signup.'}>
+    <PageHeading title={campaign ? 'NexDo re-engagement · Dec 18, 2026' : 'Onboarding Email Agent'} description={campaign ? 'One-time update for verified existing users with email enabled. Delivery means the receiving server accepted the message.' : 'Each new user is scheduled to receive one personalized follow-up email 1 hour after signup.'}>
       {!campaign && <AdminDateRangeFilter key={range.from+'-'+range.to} from={range.from} to={range.to} today={new Date().toISOString().slice(0,10)} label={adminDateRangeLabel(range)} pathname="/onboarding-emails"/>}
     </PageHeading>
     <section className="admin-card"><h2>{report.enabled ? (campaign ? 'One-time campaign' : 'Sending enabled') : 'Sending paused'}</h2><p>{report.reason || (campaign ? 'The audience is fixed. Each eligible address is queued once. SendGrid acceptance is tracked separately from delivery confirmation.' : 'Verified new accounts with email notifications enabled are eligible. Accepted means SendGrid accepted the message, not confirmed inbox delivery.')}</p></section>

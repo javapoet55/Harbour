@@ -3,9 +3,9 @@ import { DAY, onboardingSchedule, onboardingConfig, outcome, validToken, newToke
 import { renderOnboardingEmail } from './email/onboarding';
 describe('onboarding email policies', () => {
   const now = new Date('2026-12-15T12:00:00Z');
-  it('is due exactly 24 hours after signup and expires after seven days', () => {
+  it('is due exactly one hour after signup and expires after seven days', () => {
     const schedule = onboardingSchedule(now);
-    expect(+schedule.dueAt).toBe(+now + DAY);
+    expect(schedule.dueAt.toISOString()).toBe('2026-12-15T13:00:00.000Z');
     expect(schedule.nextAttemptAt).toEqual(schedule.dueAt);
     expect(+schedule.expiresAt).toBe(+now + 7 * DAY);
   });
