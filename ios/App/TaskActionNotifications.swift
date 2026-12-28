@@ -9,16 +9,6 @@ enum BriefAlert: String, CaseIterable {
     var title: String {
         switch self { case .morning: "Morning brief"; case .evening: "Evening brief"; case .weekly: "Weekly planning" }
     }
-    var label: String {
-        switch self { case .morning: "Morning · 8 AM"; case .evening: "Evening · 6 PM"; case .weekly: "Sunday · 4 PM" }
-    }
-    var components: DateComponents {
-        var date = DateComponents()
-        date.hour = self == .morning ? 8 : self == .evening ? 18 : 16
-        date.minute = 0
-        if self == .weekly { date.weekday = 1 }
-        return date
-    }
     func identifier(_ owner: String) -> String {
         "nexdo.brief." + TaskActionCoordinator.ownerKey(owner) + "." + rawValue
     }
