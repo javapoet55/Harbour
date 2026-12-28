@@ -36,34 +36,135 @@ private func briefKey(_ owner: String, _ field: String) -> String {
     "livebrief." + TaskActionCoordinator.ownerKey(owner) + "." + field
 }
 
+private struct Sunrise: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let sun = CGPoint(x: w * 0.81, y: h * 0.72)
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .radialGradient(
+                Gradient(colors: [.orange, .pink, .purple, .indigo, Color(red: 0.12, green: 0.1, blue: 0.37)]),
+                center: sun, startRadius: 0, endRadius: w * 0.59))
+            let radius = min(w * 0.085, h * 0.25)
+            context.fill(Path(ellipseIn: CGRect(x: sun.x-radius, y: sun.y-radius,
+                                                width: radius*2, height: radius*2)), with: .color(Color(red: 1, green: 0.91, blue: 0.73)))
+            func ridge(_ points: [CGFloat], _ color: Color) {
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: h))
+                for (index, level) in points.enumerated() {
+                    path.addLine(to: CGPoint(x: CGFloat(index) * w / CGFloat(points.count-1), y: level * h))
+                }
+                path.addLine(to: CGPoint(x: w, y: h))
+                path.closeSubpath()
+                context.fill(path, with: .color(color))
+            }
+            ridge([1,1,0.96,0.92,0.82,0.87,0.72,0.63,0.73,0.61,0.54], Color(red: 0.46, green: 0.28, blue: 0.83))
+            ridge([1,1,1,0.98,0.91,0.79,0.83,0.72,0.78,0.64,0.71], Color(red: 0.28, green: 0.2, blue: 0.65))
+            ridge([1,1,1,1,0.88,0.93,0.84,0.8,0.88,0.79,0.67], Color(red: 0.14, green: 0.11, blue: 0.42))
+        }
+        .overlay(LinearGradient(colors: [.black.opacity(0.32), .black.opacity(0.24), .clear, .clear],
+                                startPoint: .leading, endPoint: .trailing))
+        .accessibilityHidden(true)
+    }
+}
+
 private struct BriefReminders: View {
     let owner: String
     @Environment(AppModel.self) private var model
-    @State private var enabled = Set<String>()
-    @State private var updating = false
+    @AppStorage private var minutes: Int
+    @State private var enabled = false
+    @State private var updating = true
+    @State private var editing = false
+    @State private var draft = Date.now
     @State private var message = ""
 
+    init(owner: String) {
+        self.owner = owner
+        _minutes = AppStorage(wrappedValue: 480, briefKey(owner, "morningMinutes"))
+    }
+
     var body: some View {
-        DisclosureGroup("Briefing reminders") {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Local alerts open setup. Calls only start with your permission.").font(.footnote)
-                ForEach(BriefAlert.allCases, id: \.self) { kind in
-                    Toggle(kind.label, isOn: Binding(get: { enabled.contains(kind.rawValue) }, set: { value in
-                        updating = true
-                        Task { await update(kind, value) }
-                    }))
+        VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Morning brief", isOn: Binding(get: { enabled }, set: { schedule($0, minutes) }))
+                    .font(.title3.bold()).tint(.green)
+                Button {
+                    draft = MorningBriefTime(minutes: minutes).pickerDate()
+                    editing = true
+                } label: {
+                    HStack {
+                        Text(MorningBriefTime(minutes: minutes).pickerDate(), style: .time)
+                            .font(.largeTitle.bold()).minimumScaleFactor(0.75)
+                        Image(systemName: "pencil").font(.title3)
+                    }.frame(minHeight: 44)
                 }
-                if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.orange) }
-            }.padding(.top, 12).disabled(updating)
-        }.task {
-            let requests = await UNUserNotificationCenter.current().pendingNotificationRequests()
-            enabled = Set(BriefAlert.allCases.filter { kind in
-                requests.contains { $0.identifier == kind.identifier(owner) }
-            }.map(\.rawValue))
+                .buttonStyle(.plain).accessibilityHint("Change morning reminder time")
+                .accessibilityIdentifier("brief.morning.time")
+                Text("Every day").font(.subheadline)
+            }
+            .padding(18).background(Sunrise()).clipShape(RoundedRectangle(cornerRadius: 20))
+            .disabled(updating)
+            if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.orange) }
+            upcoming("Evening brief", "moon.stars")
+            upcoming("Sunday brief", "calendar")
+        }
+        .task(id: owner) {
+            let center = UNUserNotificationCenter.current()
+            let requests = await center.pendingNotificationRequests()
+            guard !Task.isCancelled, model.profile?.id == owner else { return }
+            // Retire legacy schedules for this account only.
+            let old = [BriefAlert.evening.identifier(owner), BriefAlert.weekly.identifier(owner)]
+            center.removePendingNotificationRequests(withIdentifiers: old)
+            center.removeDeliveredNotifications(withIdentifiers: old)
+            let request = requests.first { $0.identifier == BriefAlert.morning.identifier(owner) }
+            enabled = request != nil
+            if let trigger = request?.trigger as? UNCalendarNotificationTrigger,
+               let hour = trigger.dateComponents.hour, let minute = trigger.dateComponents.minute {
+                minutes = hour * 60 + minute
+            }
+            updating = false
+        }
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                ScrollView {
+                    DatePicker("Morning time", selection: $draft, displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel).labelsHidden()
+                    Text("The reminder opens your brief. You start the call.")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                .navigationTitle("Morning brief").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") {
+                            editing = false
+                            let value = MorningBriefTime(date: draft).minutes
+                            if enabled { schedule(true, value) } else { minutes = value }
+                        }
+                    }
+                }
+            }.presentationDetents([.medium, .large])
         }
     }
 
-    private func update(_ kind: BriefAlert, _ value: Bool) async {
+    private func upcoming(_ title: String, _ icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(.purple).brightness(0.25).frame(width: 24)
+            Text(title).font(.headline)
+            Spacer(minLength: 0)
+            Text("Coming soon").font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5)
+                .background(.white.opacity(0.13), in: Capsule())
+        }
+        .padding(14).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func schedule(_ value: Bool, _ time: Int) {
+        updating = true
+        Task { await update(value, time) }
+    }
+
+    private func update(_ value: Bool, _ time: Int) async {
+        let kind = BriefAlert.morning
         defer { updating = false }
         message = ""
         let center = UNUserNotificationCenter.current()
@@ -71,7 +172,7 @@ private struct BriefReminders: View {
         guard value else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             center.removeDeliveredNotifications(withIdentifiers: [id])
-            enabled.remove(kind.rawValue)
+            enabled = false
             return
         }
         do {
@@ -85,20 +186,20 @@ private struct BriefReminders: View {
             content.body = "Open NexDo when you’re ready to talk."
             content.userInfo = ["briefOwner": TaskActionCoordinator.ownerKey(owner), "briefMode": kind.rawValue]
             content.sound = .default
-            let trigger = UNCalendarNotificationTrigger(dateMatching: kind.components, repeats: true)
+            let trigger = MorningBriefTime(minutes: time).trigger
             try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
             guard model.profile?.id == owner else {
                 center.removePendingNotificationRequests(withIdentifiers: [id])
                 return
             }
-            enabled.insert(kind.rawValue)
+            minutes = time
+            enabled = true
         } catch { message = "Couldn’t schedule the reminder. Try again." }
     }
 }
 
 private struct BriefCardLabel: View {
     let config: BriefConfiguration
-    let evening: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -123,7 +224,7 @@ private struct BriefCardLabel: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Talk to \(config.name)").font(.headline)
-                    Text(evening ? "Review today and prepare for tomorrow" : "Plan your day or the week ahead")
+                    Text("Review your schedule and priorities")
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.92))
                     Text("Your Executive Personal Assistant")
@@ -148,14 +249,12 @@ struct LiveBriefEntry: View {
     @State private var config: BriefConfiguration?
     @State private var presenting = false
     @ObservedObject private var alerts = BriefAlertRoute.shared
-    @State private var mode = "morning"
 
     private func openAlert() {
         guard let config, config.enabled, config.owner == model.profile?.id,
               let pending = alerts.destination, pending.owner == TaskActionCoordinator.ownerKey(config.owner) else { return }
         alerts.destination = nil
         guard !presenting else { return }
-        mode = pending.kind.rawValue
         presenting = true
     }
 
@@ -163,15 +262,12 @@ struct LiveBriefEntry: View {
         VStack(spacing: 0) {
             if let config, config.enabled, config.owner == model.profile?.id {
                 Button {
-                    mode = Calendar.current.component(.hour, from: Date()) >= 17 ? "evening" : "morning"
                     presenting = true
                 } label: {
-                    TimelineView(.periodic(from: .now, by: 60)) { tick in
-                        BriefCardLabel(config: config, evening: Calendar.current.component(.hour, from: tick.date) >= 17)
-                    }
+                    BriefCardLabel(config: config)
                 }
                 .buttonStyle(.plain)
-                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config, mode: mode).environment(model) }
+                .fullScreenCover(isPresented: $presenting) { BriefConversation(config: config).environment(model) }
             }
         }
         .task(id: model.profile?.id) {
@@ -190,14 +286,12 @@ private struct BriefConversation: View {
     @StateObject private var call = BriefCall()
     @State private var question = ""
     @FocusState private var typing: Bool
-    @State private var mode: String
     @AppStorage private var length: String
     @AppStorage private var style: String
     @AppStorage private var learnHours: Bool
 
-    init(config: BriefConfiguration, mode: String) {
+    init(config: BriefConfiguration) {
         self.config = config
-        _mode = State(initialValue: mode)
         _length = AppStorage(wrappedValue: "standard", briefKey(config.owner, "length"))
         _style = AppStorage(wrappedValue: "warm", briefKey(config.owner, "style"))
         _learnHours = AppStorage(wrappedValue: false, briefKey(config.owner, "learnHours"))
@@ -220,22 +314,99 @@ private struct BriefConversation: View {
     @ViewBuilder private var usage: some View {
         if let allowance {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(allowance.remaining) of \(allowance.limit) live briefs left today").font(.headline)
+                Text("\(allowance.remaining) of \(allowance.limit) briefs left today").font(.headline)
                     .accessibilityIdentifier("brief.remaining")
-                if let reset = try? Date(allowance.resetsAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
-                    Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))").font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .task(id: reset) {
-                            let delay = reset.timeIntervalSinceNow
-                            guard delay > 0 else { return }
-                            try? await Task.sleep(for: .seconds(delay + 1))
-                            if !Task.isCancelled { await refreshAllowance() }
-                        }
-                }
+                    .task(id: allowance.resetsAt) {
+                        guard let reset = try? Date(allowance.resetsAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                              reset.timeIntervalSinceNow > 0 else { return }
+                        try? await Task.sleep(for: .seconds(reset.timeIntervalSinceNow + 1))
+                        if !Task.isCancelled { await refreshAllowance() }
+                    }
                 if allowance.remaining == 0 {
+                    if let reset = try? Date(allowance.resetsAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
+                        Text("Resets \(reset.formatted(date: .abbreviated, time: .shortened))").font(.subheadline)
+                    }
                     Text("Daily limit reached. You can still use Ask NexDo.").foregroundStyle(.orange)
                     Button("Refresh allowance") { refreshID = UUID() }
                 }
+            }
+        }
+    }
+
+    @State private var privacy = false
+
+    private var setup: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label { Text("Your briefing") } icon: { Image(systemName: "waveform.circle.fill").foregroundStyle(.mint) }
+                        .font(.largeTitle.bold()).foregroundStyle(.white)
+                    usage
+                }
+                BriefReminders(owner: config.owner)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Preferences").font(.title2.bold())
+                    VStack(spacing: 0) {
+                        LabeledContent("Brief length") {
+                            Picker("Brief length", selection: $length) {
+                                Text("Quick").tag("quick")
+                                Text("Standard").tag("standard")
+                                Text("Detailed").tag("detailed")
+                            }.labelsHidden()
+                        }.frame(minHeight: 48)
+                        Divider()
+                        LabeledContent("Tone") {
+                            Picker("Tone", selection: $style) {
+                                Text("Warm").tag("warm")
+                                Text("Direct").tag("direct")
+                                Text("Coaching").tag("coach")
+                            }.labelsHidden()
+                        }.frame(minHeight: 48)
+                        Divider()
+                        Toggle("Learn preferred hours", isOn: $learnHours)
+                            .tint(.green).padding(.vertical, 8)
+                    }
+                    .pickerStyle(.menu).tint(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+                }
+                VStack(spacing: 8) {
+                    Button {
+                        call.start(model: model, config: config, length: length, mode: "morning", style: style, learnHours: learnHours)
+                    } label: {
+                        Label("Allow and start brief", systemImage: "waveform")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .tint(Color(red: 0.3, green: 0.18, blue: 0.9))
+                    .disabled(allowance?.remaining == 0)
+                    Text("Nuance Labs uses your voice and schedule for this call.")
+                        .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    Button { privacy = true } label: {
+                        HStack {
+                            Text("Privacy details")
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.frame(minHeight: 44)
+                    }.font(.subheadline.bold())
+                }.frame(maxWidth: .infinity)
+            }.padding(.vertical, 12)
+        }
+        .sheet(isPresented: $privacy) {
+            NavigationStack {
+                List {
+                    Section("Live brief") {
+                        Text("Nuance Labs receives your first name, microphone audio, typed questions, relevant tasks and calendar details, changes and suggestions for this call. Your camera stays off.")
+                        Text("Calls last up to five minutes. You approve each change.")
+                    }
+                    Section("Preferred hours") {
+                        Text("When enabled, the last six weeks of completed focus sessions help suggest work times. Turn it off to stop analysis. Calendar settings stay unchanged.")
+                    }
+                    Section("On this iPhone") {
+                        Text("Preferences and the last brief time are saved for this account. Reminders open setup without starting a call.")
+                    }
+                }
+                .navigationTitle("Privacy details").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { privacy = false } } }
             }
         }
     }
@@ -247,7 +418,7 @@ private struct BriefConversation: View {
                 if call.ready { BriefPlaybackIndicator(meter: call.meter) }
                 Spacer()
                 Button("Close", systemImage: "xmark.circle.fill") { call.stop(); dismiss() }
-                    .labelStyle(.iconOnly).font(.title)
+                    .labelStyle(.iconOnly).font(.title).tint(Color(red: 0.8, green: 0.74, blue: 1))
             }
             if call.active {
                 ZStack {
@@ -301,51 +472,13 @@ private struct BriefConversation: View {
                     Button("End", systemImage: "phone.down.fill") { call.stop(); dismiss() }.tint(.red)
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        Image(systemName: "waveform.circle.fill").font(.system(size: 60)).foregroundStyle(.mint)
-                        Text("Your personal briefing").font(.largeTitle.bold())
-                        usage
-                        Text("Ask about tasks, conflicts or free time. \(config.name) can prepare task and appointment changes. Review each change and tap to confirm it.")
-                        Picker("Conversation", selection: $mode) {
-                            Text("Morning").tag("morning")
-                            Text("Evening").tag("evening")
-                            Text("Weekly").tag("weekly")
-                        }.pickerStyle(.segmented)
-                        Text(mode == "weekly" ? "Plan the next seven days together." :
-                            mode == "evening" ? "Wrap up today and look ahead to tomorrow." : "Review what changed and choose your first priority.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Text("Brief length").font(.headline)
-                        Picker("Brief length", selection: $length) {
-                            Text("Quick").tag("quick")
-                            Text("Standard").tag("standard")
-                            Text("Detailed").tag("detailed")
-                        }.pickerStyle(.segmented)
-                        Picker("Speaking style", selection: $style) {
-                            Text("Warm").tag("warm")
-                            Text("Direct").tag("direct")
-                            Text("Coaching").tag("coach")
-                        }.pickerStyle(.segmented).accessibilityLabel("Speaking style")
-                        VStack(alignment: .leading, spacing: 8) {
-                            Toggle("Learn my preferred hours", isOn: $learnHours)
-                            Text("Use the last six weeks of completed focus sessions to suggest work times. Turning this off stops analysis. Your calendar settings stay unchanged.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Text("Preferences and the last brief time are remembered for this account on this iPhone.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                        BriefReminders(owner: config.owner)
-                        Text("Starting shares your first name, microphone audio, typed questions and relevant task and calendar details, changes and suggestions with Nuance Labs for this call. Your camera stays off. Calls last up to five minutes.").foregroundStyle(.secondary)
-                        Button("Allow and start brief") { call.start(model: model, config: config, length: length, mode: mode, style: style, learnHours: learnHours) }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
-                            .disabled(allowance?.remaining == 0)
-                        Button("Return to Today") { dismiss() }
-                    }.padding(.vertical, 24)
-                }
+                setup
             }
             if !call.notice.isEmpty { Text(call.notice).font(.callout).foregroundStyle(.orange) }
         }
         .padding().background(Color(red: 0.06, green: 0.09, blue: 0.19).ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .tint(call.active ? Color.accentColor : Color(red: 0.8, green: 0.74, blue: 1))
         .sheet(item: Binding(get: { call.review }, set: { _ in })) { item in
             VStack(alignment: .leading, spacing: 18) {
                 Text(item.title).font(.title2.bold())
