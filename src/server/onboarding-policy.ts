@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { EmailSendResult } from '@/providers/types';
 
-export const DAY = 86_400_000;
+const HOUR = 60 * 60_000;
+export const DAY = 24 * HOUR;
 export const APP_STORE_URL = 'https://apps.apple.com/us/app/nexdo-ai-planner/id6812225981';
 export const ONBOARDING_ORIGIN = 'https://app.nexdoapp.com';
 export const MAX_ATTEMPTS = 3;
 export const onboardingSchedule = (now = new Date()) => {
-  const dueAt = new Date(+now + DAY);
+  const dueAt = new Date(+now + HOUR);
   return { dueAt, nextAttemptAt: dueAt, expiresAt: new Date(+now + 7 * DAY) };
 };
 export function onboardingConfig(env: Record<string, string | undefined> = process.env) {
