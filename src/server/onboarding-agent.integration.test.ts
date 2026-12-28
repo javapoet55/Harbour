@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/server/db';
 import { emailProvider } from '@/providers';
 import { runOnboardingEmails } from './onboarding-agent';
-import { onboardingSchedule, DAY } from './onboarding-policy';
+import { onboardingSchedule } from './onboarding-policy';
 
 describe('durable onboarding worker', () => {
   const ids: string[] = [];
@@ -24,10 +24,11 @@ describe('durable onboarding worker', () => {
       ids.push(user.id);
       return user;
     };
-    const due = await makeUser(true,true,new Date(+now-DAY-1000));
-    const early = await makeUser(true,true,now);
-    const unverified = await makeUser(false,true,new Date(+now-DAY-1000));
-    const disabled = await makeUser(true,false,new Date(+now-DAY-1000));
+    const oneHourAgo = new Date(+now - 60 * 60_000);
+    const due = await makeUser(true, true, oneHourAgo);
+    const early = await makeUser(true, true, new Date(+oneHourAgo + 1));
+    const unverified = await makeUser(false,true,oneHourAgo);
+    const disabled = await makeUser(true,false,oneHourAgo);
     await Promise.all([runOnboardingEmails(now),runOnboardingEmails(now)]);
     expect(send.mock.calls.filter(([msg])=>msg.to===due.email)).toHaveLength(1);
     expect(send.mock.calls.filter(([msg])=>[early.email,unverified.email,disabled.email].includes(msg.to))).toHaveLength(0);
@@ -36,5 +37,9 @@ describe('durable onboarding worker', () => {
     expect(await state(early.id)).toBe('PENDING');
     expect(await state(unverified.id)).toBe('PENDING');
     expect(await state(disabled.id)).toBe('SKIPPED');
+
+    await runOnboardingEmails(new Date(+now + 1));
+    expect(send.mock.calls.filter(([msg]) => msg.to === early.email)).toHaveLength(1);
+    expect(send.mock.calls.filter(([msg]) => msg.to === due.email)).toHaveLength(1);
   });
 });
