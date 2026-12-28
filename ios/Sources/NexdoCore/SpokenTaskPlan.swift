@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Decide readiness from captured PCM, not elapsed recorder time or a decibel meter.
 /// A dead input gets one fresh session before we prompt the user to speak.
@@ -20,6 +21,11 @@ struct TaskVoiceSignal {
         minimumSpeech = shortAnswer ? 0.16 : 0.32
     }
 
+    // An audio engine can start successfully without ever delivering a buffer.
+    // Use the same one-retry policy for missing frames and digital silence.
+    var startupTimeout: Double { retry ? 6 : 1.5 }
+    var startupFailure: Event { ready ? .none : (retry ? .silent : .restart) }
+
     mutating func sample(seconds: Double, rms: Float, peak: Float) -> Event {
         guard seconds > 0, rms.isFinite, peak.isFinite else { return .none }
         elapsed += seconds
@@ -30,9 +36,7 @@ struct TaskVoiceSignal {
                 ready = true
                 return .ready
             }
-            if elapsed >= 1.5 && !retry { return .restart }
-            if elapsed >= 6 { return .silent }
-            return .none
+            return elapsed >= startupTimeout ? startupFailure : .none
         }
         let average = 20 * log10(max(rms, 0.0000001))
         let threshold = min(-32, max(-55, floor + 10))
@@ -250,6 +254,71 @@ struct SpokenCalendarPlan: Decodable, Sendable {
     }
 }
 
+/// One replaceable recording in the app's purgeable, non-backed-up cache.
+struct AskWelcomeCache: Sendable {
+    let file: URL
+    var checking: Self { Self(file: file.appendingPathExtension("checking")) }
+    static let checkingLine = "Checking…"
+    static var device: Self? {
+        #if os(iOS)
+        return Self(file: URL.cachesDirectory.appendingPathComponent("ask-welcome-v1"))
+        #else
+        return nil
+        #endif
+    }
+
+    private func digest(owner: String, line: String, audio: Data) -> Data {
+        var hash = SHA256()
+        hash.update(data: Data("marin-v1\0\(owner)\0\(line)\0".utf8))
+        hash.update(data: audio)
+        return Data(hash.finalize())
+    }
+
+    func load(owner: String, line: String) -> Data? {
+        guard let data = try? Data(contentsOf: file), data.count > 32 else { return nil }
+        let audio = Data(data.dropFirst(32))
+        guard data.prefix(32) == digest(owner: owner, line: line, audio: audio) else {
+            clear()
+            return nil
+        }
+        return audio
+    }
+
+    func save(_ audio: Data, owner: String, line: String) {
+        guard audio.count > 44, audio.count <= 480_044, audio.starts(with: "RIFF".utf8),
+              audio[8..<12].elementsEqual("WAVE".utf8) else { return }
+        let data = digest(owner: owner, line: line, audio: audio) + audio
+        try? data.write(to: file, options: [.atomic, .completeFileProtection])
+    }
+
+    func clear() { try? FileManager.default.removeItem(at: file) }
+}
+
+enum AskReplyVoice: String {
+    case standard, realtime
+
+    // Keep the whole answer together for screening. The Realtime endpoint
+    // accepts at most 500 UTF-16 units. Never split a line to evade that check.
+    func forReply(_ text: String) -> Self {
+        text.utf16.count <= 500 ? self : .standard
+    }
+
+    static func greeting(_ name: String) -> String {
+        "Hi \(safeFirstName(name) ?? "there"), how may I help you?"
+    }
+
+    static func farewell(_ name: String) -> String {
+        safeFirstName(name).map { "Bye, \($0)!" } ?? "Bye!"
+    }
+
+    private static func safeFirstName(_ name: String) -> String? {
+        guard let first = ProfileName.firstName(from: name), first.count <= 40,
+              first.first?.isLetter == true,
+              first.allSatisfy({ $0.isLetter || "-’'".contains($0) }) else { return nil }
+        return first
+    }
+}
+
 /// Only whole commands control a session. "No, I meant Tuesday" is a correction.
 struct SpokenTurn {
     let phrase: String
@@ -261,7 +330,7 @@ struct SpokenTurn {
         let output = Set(SpokenTurn(spoken).phrase.split(separator: " "))
         let input = phrase.split(separator: " ")
         guard !input.isEmpty, !output.isEmpty else { return false }
-        if ["stop", "stop talking", "cancel", "no", "yes", "wait", "pause", "actually", "correction", "hold on", "one moment"].contains(phrase) {
+        if endsSession || ["stop", "stop talking", "cancel", "no", "yes", "wait", "pause", "actually", "correction", "hold on", "one moment"].contains(phrase) {
             return input.allSatisfy { !output.contains($0) }
         }
         return input.filter { !output.contains($0) }.count >= 2
@@ -283,10 +352,29 @@ struct SpokenTurn {
         default: return nil
         }
     }
+    // Only consume a whole sign-off. A polite lead-in can still contain a request.
+    // Keep standalone thanks specific to Ask AI, outside task/calendar prompts.
+    var endsAskSession: Bool {
+        if endsSession { return true }
+        var rest = phrase[...]
+        for prefix in ["okay ", "ok ", "alright "] where rest.hasPrefix(prefix) {
+            rest = rest.dropFirst(prefix.count)
+            break
+        }
+        let closings = ["thank you very much", "thank you so much", "thank you", "thanks so much", "thanks",
+                        "i am done", "im done", "all done", "thats all", "that is all", "goodbye", "good bye", "bye"]
+        while !rest.isEmpty {
+            guard let closing = closings.first(where: { rest == $0 || rest.hasPrefix($0 + " ") }) else { return false }
+            rest = rest.dropFirst(closing.count).drop(while: { $0 == " " })
+            if rest.isEmpty || rest == "for now" { return true }
+        }
+        return false
+    }
+
     var endsSession: Bool {
         ["im done for now", "i am done for now", "thats all for now", "goodbye", "good bye",
          "bye", "bye bye", "stop listening", "end conversation", "cancel", "never mind", "nevermind",
-         "im done", "i am done", "thats all", "all done", "cancel that request"].contains(phrase)
+         "im done", "i am done", "thats all", "that is all", "thats all thanks", "thats all thank you", "all done", "cancel that request"].contains(phrase)
     }
     var recall: Bool { ["what did you save", "what did you add", "what did i just add"].contains(phrase) }
     var undo: Bool { ["undo", "undo that", "undo the last one", "undo last"].contains(phrase) }

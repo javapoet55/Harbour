@@ -48,6 +48,20 @@ final class SpokenTaskSession: ObservableObject {
     private var repeatedConflictPrompt = false
     private var calendarConflict: Bool { calendarOnly && appointment != nil && conflict != nil }
     private var askMode = false
+    private var replyVoice = AskReplyVoice.realtime
+    private var remainingAskSeconds: Int?
+    private var warmChecking: Task<Void, Never>?
+    private var checkingCue: Task<Void, Never>?
+
+    func countAskSecond() {
+        guard askMode, let seconds = remainingAskSeconds else { return }
+        remainingAskSeconds = max(0, seconds - 1)
+        if seconds <= 1 || model?.voiceUsage?.remainingSeconds == 0 {
+            limitReached = true
+            if phase == .closing { finishSession() }
+            else { fail("Your monthly voice allowance is used up. You can still type your questions.") }
+        }
+    }
     private var finishAfterSave = false
     private var waitingForFinal = false
     private var deadline: Task<Void, Never>?
@@ -60,6 +74,8 @@ final class SpokenTaskSession: ObservableObject {
     private var silence: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var welcome = SpokenTaskWelcome()
+    private var greetedAsk = false
+    @Published private(set) var welcoming = false
     private var draft = SpokenDraft()
     private var taskCallID = UUID()
     @Published private(set) var uncertain = false
@@ -74,6 +90,8 @@ final class SpokenTaskSession: ObservableObject {
     var canUndo: Bool { !askMode && lastReceipt != nil && !uncertain && ((capturing && transcript.isEmpty) || interruptible) }
     private var askingForMore = false
     private var proposed: SpokenTaskPlan.Mutation?
+    private var onGoodbye: (() -> Void)?
+    private var sayingGoodbye = false
     private var onFinish: (() -> Void)?
 
     var capturing: Bool { phase == .listening || phase == .userSpeaking }
@@ -82,7 +100,7 @@ final class SpokenTaskSession: ObservableObject {
         if calendarConflict && capturing { return "Listening for your choice…" }
         if conflict != nil { return "Schedule conflict" }
         switch phase {
-        case .connecting: return "Preparing microphone…"
+        case .connecting: return welcoming ? "Preparing your greeting…" : "Preparing microphone…"
         case .listening: return "Listening…"
         case .userSpeaking: return "Hearing you…"
         case .processing: return waitingForFinal ? "Finishing dictation…" : "Understanding…"
@@ -93,7 +111,7 @@ final class SpokenTaskSession: ObservableObject {
         }
     }
 
-    func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, calendarOnly: Bool = false, onFinish: @escaping () -> Void) async {
+    func start(model: AppModel, executor: any VoiceToolExecuting, askMode: Bool = false, calendarOnly: Bool = false, replyVoice: AskReplyVoice = .realtime, onGoodbye: (() -> Void)? = nil, onFinish: @escaping () -> Void) async {
         guard phase == .idle, appointment == nil, proposed == nil, !uncertain, !limitReached, model.aiConsent, model.voiceConsent, let owner = model.profile?.id else { return }
         if self.owner != owner || self.calendarOnly != calendarOnly || self.askMode != askMode {
             memory = VoiceTurnMemory()
@@ -102,11 +120,15 @@ final class SpokenTaskSession: ObservableObject {
             lastEvent = nil
             draft = SpokenDraft()
         }
+        let started = ProcessInfo.processInfo.systemUptime
+        if self.owner != owner { greetedAsk = false; remainingAskSeconds = nil }
         self.model = model
         self.owner = owner
         self.calendarOnly = calendarOnly
         self.askMode = askMode && !calendarOnly
+        self.replyVoice = self.askMode ? replyVoice : .realtime
         self.executor = executor
+        self.onGoodbye = onGoodbye
         self.onFinish = onFinish
         error = nil
         canUseKeyboard = false
@@ -130,7 +152,7 @@ final class SpokenTaskSession: ObservableObject {
             return
         }
         if calendarOnly || askMode {
-            // Both flows use on-device dictation and screened text, never realtime audio.
+            // Only screened text reaches Realtime for speech synthesis.
             do { try await model.synchronizeDeviceTimeZone() }
             catch { if valid(token) { fail(error.localizedDescription) }; return }
             guard valid(token) else { return }
@@ -138,6 +160,20 @@ final class SpokenTaskSession: ObservableObject {
             guard valid(token) else { return }
             guard refreshed, model.voiceUsage != nil else {
                 fail("Couldn’t check voice usage. Please try again.")
+                return
+            }
+            if self.askMode, let usage = model.voiceUsage {
+                // A retry must not replenish seconds still awaiting the next usage report.
+                remainingAskSeconds = min(remainingAskSeconds ?? usage.remainingSeconds, usage.remainingSeconds)
+            }
+            if self.askMode, !greetedAsk, let cache = model.askWelcomeCache,
+               let usage = model.voiceUsage, usage.remainingSeconds > 0,
+               model.profile?.preference?.voiceEnabled != false {
+                greetedAsk = true
+                welcoming = true
+                let line = AskReplyVoice.greeting(model.profile?.name ?? "")
+                reply = line
+                work = Task { await playWelcome(line, owner: owner, cache: cache, token: token, started: started) }
                 return
             }
             if self.askMode || model.voiceUsage?.remainingSeconds == 0 {
@@ -153,12 +189,84 @@ final class SpokenTaskSession: ObservableObject {
         work = Task { await speak(greeting, token: token) }
     }
 
+    private func playWelcome(_ line: String, owner: String, cache: AskWelcomeCache, token: UUID, started: TimeInterval) async {
+        guard valid(token), let model else { return }
+        let audio: Data
+        if let local = cache.load(owner: owner, line: line) {
+            audio = local
+            Self.log.info("Ask welcome loaded locally")
+        } else {
+            do {
+                audio = try await model.spokenTaskAudio(for: line)
+            } catch {
+                guard valid(token), !stopIfLimited(error) else { return }
+                // An optional greeting must never prevent asking a question.
+                welcoming = false
+                listen()
+                return
+            }
+            guard valid(token), model.profile?.preference?.voiceEnabled != false,
+                  AskReplyVoice.greeting(model.profile?.name ?? "") == line else {
+                if valid(token) { welcoming = false; listen() }
+                return
+            }
+            cache.save(audio, owner: owner, line: line)
+            Self.log.info("Ask welcome received from Realtime")
+        }
+        phase = .assistantSpeaking
+        let delay = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+        Self.log.info("Ask welcome ready after \(delay, privacy: .public) ms")
+        // Prepare the fixed cue alongside playback, never on the answer's critical path.
+        if replyVoice == .realtime {
+            let clip = cache.checking
+            let text = AskWelcomeCache.checkingLine
+            if clip.load(owner: owner, line: text) == nil {
+                warmChecking = Task {
+                    guard let data = try? await model.spokenTaskAudio(for: text),
+                          !Task.isCancelled, model.profile?.id == owner,
+                          model.aiConsent, model.voiceConsent else { return }
+                    clip.save(data, owner: owner, line: text)
+                    Self.log.info("Ask checking clip prepared")
+                }
+            }
+        }
+        // No interruption monitor during the welcome. Only open input after playback.
+        playback.play(audio) { [weak self] success in
+            guard let self, self.valid(token), self.welcoming else { return }
+            if !success { cache.clear() }
+            self.welcoming = false
+            self.listen()
+        }
+    }
+
     private func valid(_ token: UUID) -> Bool {
         generation == token && !Task.isCancelled && owner != nil && model?.profile?.id == owner
             && model?.aiConsent == true && model?.voiceConsent == true
     }
 
+    private func scheduleChecking(token: UUID) {
+        guard replyVoice == .realtime, let owner, let cache = model?.askWelcomeCache?.checking else { return }
+        checkingCue?.cancel()
+        checkingCue = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, self.valid(token), self.phase == .processing,
+                  self.model?.profile?.preference?.voiceEnabled != false,
+                  (self.remainingAskSeconds ?? 0) > 0,
+                  let audio = cache.load(owner: owner, line: AskWelcomeCache.checkingLine) else { return }
+            Self.log.info("Ask checking loaded locally")
+            // The answer uses this same player, so it always takes priority.
+            self.playback.play(audio) { success in
+                if !success { cache.clear() }
+            }
+        }
+    }
+
     func stop() {
+        warmChecking?.cancel()
+        warmChecking = nil
+        checkingCue?.cancel()
+        checkingCue = nil
+        welcoming = false
         canUseKeyboard = false
         generation = UUID()
         work?.cancel()
@@ -175,6 +283,8 @@ final class SpokenTaskSession: ObservableObject {
         duplicateAppointment = false
         draft = SpokenDraft()
         askingForMore = false
+        onGoodbye = nil
+        sayingGoodbye = false
         onFinish = nil
     }
 
@@ -286,6 +396,7 @@ final class SpokenTaskSession: ObservableObject {
 
     private func listen() {
         guard valid(generation) else { return }
+        welcoming = false
         generation = UUID()
         let token = generation
         transcript = ""
@@ -484,9 +595,12 @@ final class SpokenTaskSession: ObservableObject {
         askingForMore = false
         work = Task {
             guard valid(token) else { return }
-            if command.endsSession || (followUp && TaskFollowUpAnswer(text) == .decline) {
+            let signOff = askMode ? command.endsAskSession : command.endsSession
+            if signOff || (followUp && TaskFollowUpAnswer(text) == .decline) {
                 draft = SpokenDraft()
-                await speak("You’re all set.", token: token, closing: true)
+                sayingGoodbye = askMode
+                let goodbye = askMode ? AskReplyVoice.farewell(model.profile?.name ?? "") : "You’re all set."
+                await speak(goodbye, token: token, closing: true)
                 return
             }
             if ["stop talking", "stop", "wait", "pause", "hold on", "one moment", "correction"].contains(command.phrase) {
@@ -515,7 +629,12 @@ final class SpokenTaskSession: ObservableObject {
                     return
                 }
                 let question = [pending, text].compactMap { $0 }.joined(separator: " ")
-                guard await model.ask(question), let turn = model.turn else {
+                if !typed { scheduleChecking(token: token) }
+                let answered = await model.ask(question)
+                guard valid(token) else { return }
+                checkingCue?.cancel()
+                checkingCue = nil
+                guard answered, let turn = model.turn else {
                     if valid(token) { recover(model.error ?? "NexDo couldn’t answer. Please retry your question.") }
                     return
                 }
@@ -885,12 +1004,17 @@ final class SpokenTaskSession: ObservableObject {
             let parts = askMode ? SpeechText.chunks(message) : [spoken ?? message]
             guard parts.indices.contains(chunk) else { throw APIError.invalidResponse }
             let audio: Data
-            if askMode {
+            if askMode && replyVoice.forReply(message) == .standard {
                 if let ready = try await prefetch.take(parts[chunk]) { audio = ready }
                 else if valid(token) { audio = try await model.speechAudio(for: parts[chunk]) }
                 else { return }
             }
-            else { audio = try await model.spokenTaskAudio(for: parts[chunk]) }
+            else {
+                // Server checks consent, text policy and monthly allowance before
+                // generating Marin audio. No client credential or raw audio upload.
+                audio = try await model.spokenTaskAudio(for: parts[chunk])
+                if askMode { Self.log.info("Ask AI Realtime reply received") }
+            }
             guard valid(token) else { return }
             #if os(iOS)
             playback.requestEchoControl = !closing && preferPhone && UserDefaults.standard.bool(forKey: "voice.interruptOnSpeech")
@@ -909,7 +1033,9 @@ final class SpokenTaskSession: ObservableObject {
                 }
                 if closing {
                     if success {
-                        if !self.askMode { Self.log.info("Task farewell playback finished") }
+                        if self.askMode { Self.log.info("Ask AI closing reply finished, dismissing voice") }
+                        else { Self.log.info("Task farewell playback finished") }
+                        if self.sayingGoodbye { self.onGoodbye?() }
                         self.finishSession()
                     } else { self.showFarewellThenClose(token) }
                     return
@@ -931,7 +1057,7 @@ final class SpokenTaskSession: ObservableObject {
             #endif
         } catch {
             guard valid(token) else { return }
-            if closing && askMode { finishSession(); return }
+            if closing && askMode { showFarewellThenClose(token); return }
             guard !stopIfLimited(error) else { return }
             if closing { showFarewellThenClose(token); return }
             self.error = "OpenAI audio is unavailable. Your reply is shown below."
