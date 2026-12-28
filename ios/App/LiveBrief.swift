@@ -104,8 +104,6 @@ private struct BriefReminders: View {
             .padding(18).background(Sunrise()).clipShape(RoundedRectangle(cornerRadius: 20))
             .disabled(updating)
             if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.orange) }
-            upcoming("Evening brief", "moon.stars")
-            upcoming("Sunday brief", "calendar")
         }
         .task(id: owner) {
             let center = UNUserNotificationCenter.current()
@@ -144,18 +142,6 @@ private struct BriefReminders: View {
                 }
             }.presentationDetents([.medium, .large])
         }
-    }
-
-    private func upcoming(_ title: String, _ icon: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(.purple).brightness(0.25).frame(width: 24)
-            Text(title).font(.headline)
-            Spacer(minLength: 0)
-            Text("Coming soon").font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5)
-                .background(.white.opacity(0.13), in: Capsule())
-        }
-        .padding(14).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
     }
 
     private func schedule(_ value: Bool, _ time: Int) {
@@ -286,13 +272,15 @@ private struct BriefConversation: View {
     @StateObject private var call = BriefCall()
     @State private var question = ""
     @FocusState private var typing: Bool
-    @AppStorage private var length: String
+    // Invalid saved choices (including the retired Detailed option) use the AppStorage default.
+    private enum Length: String { case quick, standard }
+    @AppStorage private var length: Length
     @AppStorage private var style: String
     @AppStorage private var learnHours: Bool
 
     init(config: BriefConfiguration) {
         self.config = config
-        _length = AppStorage(wrappedValue: "standard", briefKey(config.owner, "length"))
+        _length = AppStorage(wrappedValue: Length.standard, briefKey(config.owner, "length"))
         _style = AppStorage(wrappedValue: "warm", briefKey(config.owner, "style"))
         _learnHours = AppStorage(wrappedValue: false, briefKey(config.owner, "learnHours"))
     }
@@ -349,9 +337,8 @@ private struct BriefConversation: View {
                     VStack(spacing: 0) {
                         LabeledContent("Brief length") {
                             Picker("Brief length", selection: $length) {
-                                Text("Quick").tag("quick")
-                                Text("Standard").tag("standard")
-                                Text("Detailed").tag("detailed")
+                                Text("Quick").tag(Length.quick)
+                                Text("Standard").tag(Length.standard)
                             }.labelsHidden()
                         }.frame(minHeight: 48)
                         Divider()
@@ -372,16 +359,15 @@ private struct BriefConversation: View {
                 }
                 VStack(spacing: 8) {
                     Button {
-                        call.start(model: model, config: config, length: length, mode: "morning", style: style, learnHours: learnHours)
+                        call.start(model: model, config: config, length: length.rawValue, mode: "morning", style: style, learnHours: learnHours)
                     } label: {
                         Label("Allow and start brief", systemImage: "waveform")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .tint(Color(red: 0.3, green: 0.18, blue: 0.9))
+                    .tint(Color(red: 0.02, green: 0.48, blue: 0.26))
+                    .foregroundStyle(.white)
                     .disabled(allowance?.remaining == 0)
-                    Text("Nuance Labs uses your voice and schedule for this call.")
-                        .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
                     Button { privacy = true } label: {
                         HStack {
                             Text("Privacy details")
@@ -395,8 +381,9 @@ private struct BriefConversation: View {
             NavigationStack {
                 List {
                     Section("Live brief") {
-                        Text("Nuance Labs receives your first name, microphone audio, typed questions, relevant tasks and calendar details, changes and suggestions for this call. Your camera stays off.")
+                        Text("Our AI system uses a third-party voice service to process your first name, microphone audio, typed questions, relevant tasks and calendar details, changes and suggestions for this call. Your camera stays off.")
                         Text("Calls last up to five minutes. You approve each change.")
+                        Text("You agree not to use political, restricted or abusive language with AI.")
                     }
                     Section("Preferred hours") {
                         Text("When enabled, the last six weeks of completed focus sessions help suggest work times. Turn it off to stop analysis. Calendar settings stay unchanged.")
@@ -504,7 +491,7 @@ private struct BriefConversation: View {
         }
         .onChange(of: phase) { _, value in if value == .active { refreshID = UUID() } }
         .onDisappear { call.stop() }
-        .onChange(of: phase) { _, value in if value == .background { call.stop("Call ended in the background.") } }
+        .onChange(of: phase) { _, value in if value == .background { call.stop() } }
         .onChange(of: model.profile?.id) { _, value in if value != config.owner { call.stop(); dismiss() } }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in call.stop("Time zone changed. Restart your brief.") }
     }
