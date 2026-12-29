@@ -181,6 +181,67 @@ struct RootView: View {
     }
 }
 
+private struct ReminderNotificationDetail: View {
+    let destination: ReminderPushDestination
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var task: NexdoTask?
+    @State private var event: CalendarEvent?
+    @State private var failed = false
+    @State private var attempt = 0
+    private struct TaskResponse: Decodable, Sendable { let task: NexdoTask }
+    private struct EventResponse: Decodable, Sendable { let event: CalendarEvent }
+    private var authorized: Bool {
+        model.profile.map { TaskActionCoordinator.ownerKey($0.id) == destination.owner } ?? false
+    }
+
+    var body: some View {
+        Group {
+            if authorized, let task {
+                TaskDetailsView(task: task)
+            } else if authorized, let event {
+                CalendarEventDetailsView(event: event, fallbackTimeZone: model.profile?.timeZone ?? TimeZone.current.identifier,
+                                         onChange: { await model.refresh() })
+            } else {
+                NavigationStack {
+                    Group {
+                        if failed || !authorized {
+                            ContentUnavailableView {
+                                Label("Reminder unavailable", systemImage: "bell.slash")
+                            } description: {
+                                Text("This item may have been removed, or you may need to reconnect and try again.")
+                            } actions: {
+                                if authorized { Button("Try Again") { failed = false; attempt += 1 }.buttonStyle(.borderedProminent) }
+                            }
+                        } else {
+                            ProgressView("Opening reminder…")
+                        }
+                    }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+                }
+            }
+        }
+        .onChange(of: authorized) { _, allowed in if !allowed { dismiss() } }
+        .task(id: attempt) {
+            guard authorized else { return }
+            do {
+                switch destination.kind {
+                case .task:
+                    let response: TaskResponse = try await model.momentAPI.request(destination.path)
+                    guard authorized, !Task.isCancelled, response.task.id == destination.itemID else { return }
+                    task = response.task
+                case .event:
+                    let response: EventResponse = try await model.momentAPI.request(destination.path)
+                    guard authorized, !Task.isCancelled, response.event.id == destination.itemID else { return }
+                    event = response.event
+                }
+            } catch {
+                if !Task.isCancelled && authorized { failed = true }
+            }
+        }
+    }
+}
+
 enum NexdoTab: String, CaseIterable, Identifiable {
     case today, tasks, calendar, askAI, listen
     var id: String { rawValue }
@@ -268,6 +329,8 @@ private struct NexdoTabShell: View {
     @State private var showingPomodoro = false
     @State private var showingWellness = false
     @State private var wellnessChoice: NexdoTab?
+    @ObservedObject private var reminderRoute = ReminderNotificationRoute.shared
+    @State private var reminderDetail: ReminderPushDestination?
     @ObservedObject private var briefRoute = BriefAlertRoute.shared
     @ObservedObject private var pomodoroRoute = PomodoroNotificationRoute.shared
     private var activeTab: NexdoTab { showingAsk ? .askAI : selection }
@@ -325,7 +388,8 @@ private struct NexdoTabShell: View {
                 pageIDs[.today] = UUID()
                 selection = .today
             }
-            openPomodoroNotification()
+            if reminderRoute.destination != nil { openReminderNotification() }
+            else { openPomodoroNotification() }
         }) {
             AskNexdoView(initialPrompt: askPrompt, openBriefModule: openBriefModule).bugReportScreen("askAI")
                 .presentationDetents([.fraction(0.84)])
@@ -370,7 +434,11 @@ private struct NexdoTabShell: View {
         .onChange(of: selection) { _, tab in
             if briefingDestination != tab { endBriefing() }
         }
-        .onAppear { openPomodoroNotification() }
+        .onAppear { if reminderRoute.destination != nil { openReminderNotification() } else { openPomodoroNotification() } }
+        .onChange(of: reminderRoute.destination, initial: true) { _, _ in openReminderNotification() }
+        .sheet(item: $reminderDetail, onDismiss: { openReminderNotification() }) { destination in
+            ReminderNotificationDetail(destination: destination)
+        }
         .onChange(of: briefRoute.destination, initial: true) { _, pending in
             guard let pending, let id = model.profile?.id else { return }
             guard pending.owner == TaskActionCoordinator.ownerKey(id) else { briefRoute.destination = nil; return }
@@ -378,6 +446,11 @@ private struct NexdoTabShell: View {
         }
         .onChange(of: pomodoroRoute.owner) { _, _ in openPomodoroNotification() }
         .fullScreenCover(isPresented: $showingWellness, onDismiss: {
+            if reminderRoute.destination != nil {
+                wellnessChoice = nil
+                openReminderNotification()
+                return
+            }
             guard let choice = wellnessChoice else { openPomodoroNotification(); return }
             wellnessChoice = nil
             switch choice {
@@ -388,12 +461,24 @@ private struct NexdoTabShell: View {
         }) {
             WellnessChooserView { choice in wellnessChoice = choice; showingWellness = false }.bugReportScreen("wellness")
         }
-        .fullScreenCover(isPresented: $showingPomodoro) {
+        .fullScreenCover(isPresented: $showingPomodoro, onDismiss: { openReminderNotification() }) {
             if let owner = model.profile?.id {
                 PomodoroView(api: model.momentAPI, owner: owner, onTasks: { openStart(of: .tasks) }).bugReportScreen("pomodoro")
             }
         }
     }
+    private func openReminderNotification() {
+        guard let pending = reminderRoute.destination, let owner = model.profile?.id else { return }
+        guard pending.owner == TaskActionCoordinator.ownerKey(owner) else { reminderRoute.destination = nil; return }
+        if showingAsk { returnToToday = false; showingAsk = false; return }
+        if showingWellness { wellnessChoice = nil; showingWellness = false; return }
+        if showingPomodoro { showingPomodoro = false; return }
+        endBriefing()
+        openStart(of: pending.kind == .task ? .tasks : .calendar)
+        reminderDetail = pending
+        reminderRoute.destination = nil
+    }
+
     private func openBriefModule(_ tab: NexdoTab) {
         if tab == .today {
             returnToToday = true
@@ -2922,3 +3007,4 @@ private struct EventRow: View {
         }.padding(.vertical, 4)
     }
 }
+

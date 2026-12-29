@@ -39,7 +39,9 @@ export async function nativePush(message: PushMessage, testSessionId?: string) {
   const expoDevices = devices.filter(d => d.platform === 'ios' || d.platform === 'android');
   await Promise.all(apple.map(async device => {
     try {
-      const result = await sendApplePush(device.platform, decryptCredential(device.token)!, shopping);
+      const result = message.reminder
+        ? await sendApplePush(device.platform, decryptCredential(device.token)!, shopping, message)
+        : await sendApplePush(device.platform, decryptCredential(device.token)!, shopping);
       if ('accepted' in result) accepted.push(result.accepted);
       else {
         log('warn', 'push.apple_unconfirmed', { status: result.status });

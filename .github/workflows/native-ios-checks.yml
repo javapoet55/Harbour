@@ -4,25 +4,51 @@ on:
     paths:
       - 'ios/**'
       - '.github/workflows/native-ios-checks.yml'
+  workflow_dispatch:
+    inputs:
+      full_simulator_build:
+        description: Build both ARM64 and Intel simulator architectures
+        type: boolean
+        default: true
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   native-ios:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Verify Xcode and Swift
+        id: toolchain
         run: |
           xcodebuild -version
           swift --version
+          echo "xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+      # Cache only resolved dependency sources/binaries, not compiled app products.
+      - name: Cache pinned Xcode packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/nexdo-source-packages
+          key: nexdo-xcode-packages-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('ios/Nexdo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Run NexdoCore tests
         run: swift test --package-path ios
       - name: Build unsigned iOS simulator app
-        run: >-
-          xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo
-          -configuration Debug -sdk iphonesimulator
-          -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO build
+        env:
+          FULL_SIMULATOR_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.full_simulator_build }}
+        run: |
+          arch=()
+          # iPhone and modern Mac simulator builds use ARM64; keep the optional
+          # universal simulator build available for Intel development validation.
+          if [[ "$FULL_SIMULATOR_BUILD" != "true" ]]; then
+            arch+=(ARCHS=arm64 ONLY_ACTIVE_ARCH=YES)
+          fi
+          xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/nexdo-source-packages" \
+            -showBuildTimingSummary CODE_SIGNING_ALLOWED=NO "${arch[@]}" build
