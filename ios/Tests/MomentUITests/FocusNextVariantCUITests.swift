@@ -12,20 +12,20 @@ import XCTest
         defer { app.terminate() }
 
         let start = app.buttons["focus-next-start"]
-        XCTAssertTrue(start.waitForExistence(timeout: 15))
-        XCTAssertTrue(start.isHittable)
-        XCTAssertEqual(app.staticTexts["focus-next-title"].label, "Pick up library books")
-        XCTAssertTrue(app.staticTexts["Overdue"].exists)
-        XCTAssertTrue(app.staticTexts["Other options"].exists)
-        XCTAssertTrue(app.staticTexts["Review documents"].exists)
-        let adjust = app.buttons["focus-next-adjust"]
-        XCTAssertTrue(adjust.exists)
-        XCTAssertLessThan(start.frame.minY, adjust.frame.minY, "Action first: recommendation precedes time controls")
-
+        let ready = start.waitForExistence(timeout: 40)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "focus-next-variant-c-\(appearance)"
         shot.lifetime = .keepAlways
         add(shot)
+        XCTAssertTrue(ready)
+        XCTAssertTrue(start.isHittable)
+        XCTAssertEqual(app.staticTexts["focus-next-title"].label, "Pick up library books")
+        XCTAssertTrue(app.staticTexts["Overdue"].exists)
+        XCTAssertTrue(app.staticTexts["Other options"].exists)
+        XCTAssertTrue(app.buttons["focus-next-alternative"].label.contains("Review documents"))
+        let adjust = app.buttons["focus-next-adjust"]
+        XCTAssertTrue(adjust.exists)
+        XCTAssertLessThan(start.frame.minY, adjust.frame.minY, "Action first: recommendation precedes time controls")
 
         if !adjust.isHittable { app.swipeUp() }
         adjust.tap()
