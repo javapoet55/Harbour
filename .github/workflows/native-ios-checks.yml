@@ -25,13 +25,40 @@ jobs:
           xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo
           -configuration Debug -sdk iphonesimulator
           -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/nexdo-preview-build"
           CODE_SIGNING_ALLOWED=NO build
+      - name: Capture Meera Today screenshots in light and dark modes
+        if: github.head_ref == 'preview/focus-next-variant-c'
+        timeout-minutes: 12
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; phones=[x for k,v in reversed(list(d.items())) if "iOS" in k for x in v if x["name"].startswith("iPhone")]; print(next((x["udid"] for x in phones if "Pro Max" in x["name"]), phones[0]["udid"]))')
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b
+          APP=$(find "$RUNNER_TEMP/nexdo-preview-build/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$APP"
+          xcrun simctl install "$SIM" "$APP"
+          mkdir -p "$RUNNER_TEMP/meera-screenshots"
+          for MODE in light dark; do
+            xcrun simctl terminate "$SIM" com.pinslots.nexdo || true
+            xcrun simctl ui "$SIM" appearance "$MODE"
+            xcrun simctl launch "$SIM" com.pinslots.nexdo -today-design-preview -meera-thumbnail-preview -nexdo.appearance system
+            sleep 25
+            xcrun simctl io "$SIM" screenshot "$RUNNER_TEMP/meera-screenshots/Meera-$MODE.png"
+          done
+      - name: Save Meera Today screenshots
+        if: ${{ always() && github.head_ref == 'preview/focus-next-variant-c' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: meera-thumbnail-light-dark
+          path: ${{ runner.temp }}/meera-screenshots
+          if-no-files-found: ignore
       - name: Validate Focus Next preview in light and dark modes
         if: github.head_ref == 'preview/focus-next-variant-c'
         run: |
           SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
           xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo \
             -configuration Debug -destination "platform=iOS Simulator,id=$SIM" \
+            -derivedDataPath "$RUNNER_TEMP/nexdo-preview-build" \
             -only-testing:NexdoMomentUITests/FocusNextVariantCUITests \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
             -resultBundlePath "$RUNNER_TEMP/focus-next.xcresult" test
