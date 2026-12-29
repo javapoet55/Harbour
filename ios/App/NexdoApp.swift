@@ -258,14 +258,18 @@ final class AppModel {
     // A reply (including a 401) belongs only to the account and grant that sent it.
     // Re-enabling sharing must never revive an earlier request.
     private func assistantResponse<T: Sendable>(shoppingShareOnce: Bool = false, _ send: () async throws -> T) async throws -> T {
-        guard aiConsent || shoppingShareOnce, let owner = profile?.id else { throw CancellationError() }
+        try await sessionResponse(allowed: aiConsent || shoppingShareOnce, send)
+    }
+
+    private func sessionResponse<T: Sendable>(allowed: @autoclosure () -> Bool = true, _ send: () async throws -> T) async throws -> T {
+        guard allowed(), let owner = profile?.id else { throw CancellationError() }
         try Task.checkCancellation()
         let generation = assistantGeneration
         let result: Result<T, Error>
         do { result = .success(try await send()) }
         catch { result = .failure(error) }
         try Task.checkCancellation()
-        guard aiConsent || shoppingShareOnce, generation == assistantGeneration, profile?.id == owner else {
+        guard allowed(), generation == assistantGeneration, profile?.id == owner else {
             throw CancellationError()
         }
         return try result.get()
@@ -1316,10 +1320,12 @@ final class AppModel {
         }
     }
 
+    // These fixed scheduler reads never request an AI explanation or grant
+    // permission to Ask AI. Keep the account and request generation checks.
     func recommendDoNow(minutes: Int? = nil) async throws -> DoNowRecommendation {
-        guard aiConsent else { throw APIError.response(403) }
+        if let minutes, !(1...480).contains(minutes) { throw APIError.invalidResponse }
         let prompt = minutes.map { "I have \($0) minutes free. What should I do?" } ?? "What should I do next?"
-        let response: DoNowResponse = try await assistantResponse {
+        let response: DoNowResponse = try await sessionResponse() {
             try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(AssistantRequest(transcript: prompt)))
         }
         guard let recommendation = response.executive, recommendation.nextAction != nil else { throw APIError.invalidResponse }
