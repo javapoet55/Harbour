@@ -227,7 +227,9 @@ final class AppModel {
     private(set) var intelligenceLoading = false
     private(set) var intelligenceError: String?
     var weather: WeatherResponse?
-    var turn: AssistantTurn?
+    var turn: AssistantTurn? {
+        didSet { taskReadback = nil }
+    }
     var lastAssistantPrompt: String?
     var focusSession: NativeFocusSession? { didSet { focusChanges.send() } }
     @ObservationIgnored let focusChanges = PassthroughSubject<Void, Never>()
@@ -245,6 +247,12 @@ final class AppModel {
     var aiConsent = false
     private(set) var lastSignedInFirstName = UserDefaults.standard.string(forKey: "nexdo.lastSignedInFirstName")
     @ObservationIgnored private var contextID: String?
+    @ObservationIgnored private var taskReadback: AskTaskReadback?
+    func isTaskFollowUp(_ text: String) -> Bool {
+        guard let turn, turn.confirmation == nil, AskTaskReadback.request(text) != nil else { return false }
+        return taskReadback != nil || (turn.contextActionId != nil &&
+            (turn.visual.tasks?.isEmpty == false || turn.visual.sections?.contains { $0.title.localizedCaseInsensitiveContains("task") } == true))
+    }
     @ObservationIgnored private var assistantGeneration = UUID()
 
     // A reply (including a 401) belongs only to the account and grant that sent it.
@@ -941,6 +949,7 @@ final class AppModel {
     }
 
     private func invalidateScheduleIntelligence() {
+        taskReadback = nil
         cancelIntelligenceRead()
         intelligenceError = nil
         scheduleIntelligence = nil
@@ -1435,15 +1444,42 @@ final class AppModel {
     }
     func ask(_ text: String, accept: Bool? = nil) async -> Bool {
         guard aiConsent, !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 4000 else { return false }
+        if accept == nil, contextID == nil, profile != nil, let previous = turn,
+           let request = AskTaskReadback.request(text), var list = taskReadback,
+           let answer = list.answer(request) {
+            turn = AssistantTurn(createdTaskId: nil, spoken: answer,
+                visual: .init(summary: answer, sections: nil, tasks: previous.visual.tasks, next: answer),
+                contextActionId: nil, confirmation: nil, executive: nil)
+            taskReadback = list
+            lastAssistantPrompt = text
+            return true
+        }
         let proposal = turn?.confirmation?.actionId
         if accept != nil && proposal == nil { return false }
         var succeeded = false
         await perform(errorMessage: "Nexdo couldn’t complete that request. Please try again.") {
             let request = AssistantRequest(transcript: text, contextActionId: contextID, confirmActionId: accept == true ? proposal : nil, rejectActionId: accept == false ? proposal : nil)
             let result: AssistantTurn = try await assistantResponse {
-                try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(request))
+                // Use the same authenticated, timezone-aware list as Today. Older
+                // assistant responses can contain only a count and no task card.
+                if accept == nil, proposal == nil, AskTaskReadback.asksToday(text) {
+                    let owner = profile?.id
+                    let generation = assistantGeneration
+                    await refreshScheduleIntelligenceIfStale()
+                    try Task.checkCancellation()
+                    guard profile?.id == owner, assistantGeneration == generation, aiConsent else { throw CancellationError() }
+                    if intelligenceError == nil, let today = scheduleIntelligence?.today,
+                       let answer = AskTaskReadback.todayTurn(today) { return answer }
+                }
+                return try await api.request("/api/assistant", method: "POST", body: JSONEncoder().encode(request))
             }
             turn = result; lastAssistantPrompt = text; contextID = result.contextActionId
+            if accept == nil, let list = AskTaskReadback(result, question: text) {
+                let summary = result.spoken.isEmpty ? result.visual.summary : result.spoken
+                turn = AssistantTurn(createdTaskId: nil, spoken: list.includingNames(in: summary),
+                    visual: result.visual, contextActionId: result.contextActionId, confirmation: nil, executive: nil)
+                if result.contextActionId == nil { taskReadback = list }
+            }
             succeeded = true
             if accept == true || result.createdTaskId != nil {
                 scheduleDidChange()

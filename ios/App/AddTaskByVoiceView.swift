@@ -114,13 +114,14 @@ private struct VoiceConversationView: View {
         self.foodContext = foodContext
         self.askMode = askMode
         self.calendarOnly = calendarOnly
+        _spoken = StateObject(wrappedValue: SpokenTaskSession(input: DeviceTaskSpeechInput(askMode: askMode && !calendarOnly && foodContext == nil)))
         self.executor = resources.executor
         self.transport = resources.transport
         _voice = ObservedObject(wrappedValue: resources.session)
     }
     private var needsConsent: Bool { !model.aiConsent || !model.voiceConsent }
 
-    @StateObject private var spoken = SpokenTaskSession(input: DeviceTaskSpeechInput())
+    @StateObject private var spoken: SpokenTaskSession
     private var usesDeviceDictation: Bool { foodContext == nil }
     private var phase: VoicePhase { usesDeviceDictation ? spoken.phase : voice.phase }
     private var muted: Bool { usesDeviceDictation ? spoken.phase == .paused : voice.muted }
@@ -339,6 +340,15 @@ private struct VoiceConversationView: View {
             }.padding(24).presentationDetents([.medium, .large])
         }
         .task(id: startupRequest) {
+            #if DEBUG && targetEnvironment(simulator)
+            // Exercise both real covers in UI tests without starting a microphone or a paid session.
+            if askMode && ProcessInfo.processInfo.arguments.contains("-simulate-ask-signoff") {
+                do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+                onGoodbye?()
+                dismiss()
+                return
+            }
+            #endif
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-ask-voice-design-preview") || ProcessInfo.processInfo.arguments.contains("-calendar-voice-preview") { return }
             #endif
