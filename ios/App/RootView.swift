@@ -239,7 +239,9 @@ private struct TabArrival: ViewModifier {
     let animated: Bool
     func body(content: Content) -> some View {
         content.phaseAnimator([true, false], trigger: tab) { page, settled in
-            page.opacity(settled || !animated ? 1 : 0).scaleEffect(settled || !animated ? 1 : 0.985)
+            // Dismissing a full-screen cover can interrupt the settling phase.
+            // Never leave the entire tab host transparent.
+            page.opacity(settled || !animated ? 1 : 0.92).scaleEffect(settled || !animated ? 1 : 0.985)
         } animation: { settled in settled ? .snappy(duration: 0.28) : .linear(duration: 0.001) }
     }
 }
@@ -259,6 +261,7 @@ private struct NexdoTabShell: View {
     @Environment(AppModel.self) private var model
     @State private var listen: ListenStore?
     @State private var showingAsk = false
+    @State private var returnToToday = false
     @State private var askPrompt = ""
     @State private var briefingDestination: NexdoTab?
     @State private var pageIDs: [NexdoTab: UUID] = [:]
@@ -272,8 +275,9 @@ private struct NexdoTabShell: View {
     private var shownTab: NexdoTab { selection == .askAI ? .today : selection }
 
     private func page<Content: View>(_ tab: NexdoTab, @ViewBuilder content: () -> Content) -> some View {
-        content()
-            .id(pageIDs[tab])
+        ZStack {
+            content().id(pageIDs[tab])
+        }
             .environment(\.isShownTab, shownTab == tab)
             .bugReportScreen(tab.rawValue)
             .toolbar(.hidden, for: .tabBar)
@@ -311,8 +315,18 @@ private struct NexdoTabShell: View {
         .modifier(TabArrival(tab: shownTab, animated: !reduceMotion))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
-        .blur(radius: showingAsk ? 2 : 0)
-        .fullScreenCover(isPresented: $showingAsk, onDismiss: { openPomodoroNotification() }) {
+        .fullScreenCover(isPresented: $showingAsk, onDismiss: {
+            // Both the voice and Ask AI covers have now finished dismissing.
+            // Keep the tab host mounted and rebuild just the Today stack, even
+            // when the user opened Ask AI from Today itself.
+            if returnToToday {
+                returnToToday = false
+                endBriefing()
+                pageIDs[.today] = UUID()
+                selection = .today
+            }
+            openPomodoroNotification()
+        }) {
             AskNexdoView(initialPrompt: askPrompt, openBriefModule: openBriefModule).bugReportScreen("askAI")
                 .presentationDetents([.fraction(0.84)])
                 .presentationDragIndicator(.visible)
@@ -382,8 +396,7 @@ private struct NexdoTabShell: View {
     }
     private func openBriefModule(_ tab: NexdoTab) {
         if tab == .today {
-            endBriefing()
-            openStart(of: .today)
+            returnToToday = true
             showingAsk = false
             return
         }

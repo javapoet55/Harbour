@@ -50,7 +50,7 @@ private final class ListSearch: ObservableObject {
         case .speechEnded: self.input.endAudio()
         case .failed(let message): self.stop(message)
         case .unrecognized: self.stop("No speech recognized. Try again or type your search.")
-        case .ready, .activity: break
+        case .waitingForSound, .ready, .activity: break
         }
       }
       try? await Task.sleep(for: .seconds(15))
