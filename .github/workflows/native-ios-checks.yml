@@ -8,12 +8,32 @@ permissions:
   contents: read
 jobs:
   native-ios:
-    runs-on: macos-26-intel
+    # Preview uses a fresh Apple Silicon runner; the normal iOS validation runner is unchanged.
+    runs-on: ${{ github.head_ref == 'preview/focus-next-variant-c' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 45
+    concurrency:
+      group: native-ios-${{ github.head_ref == 'preview/focus-next-variant-c' && 'fast-preview' || github.run_id }}
+      cancel-in-progress: ${{ github.head_ref == 'preview/focus-next-variant-c' }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source (bounded attempt)
+        id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           persist-credentials: false
+          fetch-depth: 1
+      - name: Retry checkout if needed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify exact checked-out revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --oneline
       - name: Verify Xcode and Swift
         run: |
           xcodebuild -version
