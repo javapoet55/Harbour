@@ -72,3 +72,38 @@ import Testing
     // A bullet that only starts with a word beginning "no" still counts.
     #expect(BriefContent.itemCount(["Notify Asha about the venue.", "Nova Plumbing replied.", "Nonetheless, call the bank."]) == 3)
 }
+
+@Test func askTaskNamesRespectScopeAndDoNotRepeatOrConfirm() throws {
+    let turn = try JSONDecoder().decode(AssistantTurn.self, from: Data(#"{"spoken":"You have two tasks today.","visual":{"summary":"Two tasks","sections":[{"title":"Appointments","items":["Private event"]},{"title":"Open tasks","items":["Buy milk","Send invoice"]}]}}"#.utf8))
+    let start = Date()
+    var list = try #require(AskTaskReadback(turn, question: "What are my tasks?", now: start))
+    #expect(list.includingNames(in: turn.spoken) == "You have two tasks today. Buy milk. Send invoice.")
+    #expect(list.includingNames(in: "Two tasks. Buy milk. Send invoice.") == "Two tasks. Buy milk. Send invoice.")
+    #expect(list.answer(.repeatList) == "Buy milk. Send invoice.")
+    #expect(list.answer(.item(1)) == "Send invoice")
+    #expect(list.answer(.repeatList, now: start.addingTimeInterval(1801)) == nil)
+    #expect(AskTaskReadback.request("Delete those tasks") == nil)
+    #expect(AskTaskReadback.request("What are those? Delete them.") == nil)
+    let pending = try JSONDecoder().decode(AssistantTurn.self, from: Data(#"{"spoken":"2 tasks.","visual":{"summary":"Review","tasks":["A","B"]},"confirmation":{"actionId":"p","prompt":"Apply?"}}"#.utf8))
+    #expect(AskTaskReadback(pending, question: "My tasks?") == nil)
+}
+
+@Test func askTaskListSupportsMoreAndRepeat() throws {
+    let turn = try JSONDecoder().decode(AssistantTurn.self, from: Data(#"{"spoken":"You have 4 tasks.","visual":{"summary":"Four tasks","tasks":["Call Alex","Email Sam","Water plants","Walk dog"]}}"#.utf8))
+    var list = try #require(AskTaskReadback(turn, question: "Tasks today"))
+    #expect(list.includingNames(in: turn.spoken).contains("more"))
+    #expect(list.answer(.more) == "Walk dog.")
+    #expect(list.answer(.more) == "That’s the end of the list.")
+    #expect(list.answer(.repeatList)?.contains("Call Alex") == true)
+}
+
+@Test func todayQuestionHandlesNaturalDictationWithoutLosingFilters() {
+    for question in ["HOW MANY TASKS I HAVE FOR TODAY", "How many tasks do I have today?",
+                     "Can you tell me how many tasks I have for today, please?", "How many tasks I’ve got today?"] {
+        #expect(AskTaskReadback.asksToday(question))
+    }
+    for question in ["How many work tasks I have for today?", "Delete my tasks for today",
+                     "How many tasks I have for tomorrow?", "What tasks I have for today and next week?"] {
+        #expect(!AskTaskReadback.asksToday(question))
+    }
+}

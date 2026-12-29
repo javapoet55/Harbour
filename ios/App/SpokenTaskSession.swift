@@ -3,7 +3,7 @@ import Combine
 import OSLog
 
 enum TaskSpeechEvent: Sendable {
-    case ready(input: String), activity, speechEnded, unrecognized
+    case waitingForSound, ready(input: String), activity, speechEnded, unrecognized
     case words(String, final: Bool)
     case failed(String)
 }
@@ -25,6 +25,7 @@ final class SpokenTaskSession: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var limitReached = false
     @Published private(set) var canUseKeyboard = false
+    @Published private var waitingForSound = false
     @Published private(set) var microphone = ""
     @Published private(set) var preferPhone = true
     @Published private(set) var needsSettings = false
@@ -48,6 +49,8 @@ final class SpokenTaskSession: ObservableObject {
     private var repeatedConflictPrompt = false
     private var calendarConflict: Bool { calendarOnly && appointment != nil && conflict != nil }
     private var askMode = false
+    private var awaitingAskFollowUp = false
+    private var retriedAskInput = false
     private var replyVoice = AskReplyVoice.realtime
     private var remainingAskSeconds: Int?
     private var warmChecking: Task<Void, Never>?
@@ -100,7 +103,9 @@ final class SpokenTaskSession: ObservableObject {
         if calendarConflict && capturing { return "Listening for your choice…" }
         if conflict != nil { return "Schedule conflict" }
         switch phase {
-        case .connecting: return welcoming ? "Preparing your greeting…" : "Preparing microphone…"
+        case .connecting:
+            if welcoming { return "Preparing your greeting…" }
+            return waitingForSound ? "Speak now…" : "Preparing microphone…"
         case .listening: return "Listening…"
         case .userSpeaking: return "Hearing you…"
         case .processing: return waitingForFinal ? "Finishing dictation…" : "Understanding…"
@@ -121,7 +126,7 @@ final class SpokenTaskSession: ObservableObject {
             draft = SpokenDraft()
         }
         let started = ProcessInfo.processInfo.systemUptime
-        if self.owner != owner { greetedAsk = false; remainingAskSeconds = nil }
+        if self.owner != owner { greetedAsk = false; remainingAskSeconds = nil; reply = "" }
         self.model = model
         self.owner = owner
         self.calendarOnly = calendarOnly
@@ -235,7 +240,7 @@ final class SpokenTaskSession: ObservableObject {
             guard let self, self.valid(token), self.welcoming else { return }
             if !success { cache.clear() }
             self.welcoming = false
-            self.listen()
+            self.listenAfterPlayback()
         }
     }
 
@@ -262,6 +267,8 @@ final class SpokenTaskSession: ObservableObject {
     }
 
     func stop() {
+        awaitingAskFollowUp = false
+        retriedAskInput = false
         warmChecking?.cancel()
         warmChecking = nil
         checkingCue?.cancel()
@@ -394,6 +401,20 @@ final class SpokenTaskSession: ObservableObject {
         return true
     }
 
+    // Give iOS time to relinquish the playback route before opening a fresh
+    // recording session. A paused or closed conversation must stay closed.
+    private func listenAfterPlayback() {
+        guard askMode else { listen(); return }
+        generation = UUID()
+        let token = generation
+        phase = .connecting
+        work = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            guard let self, self.valid(token), self.phase == .connecting else { return }
+            self.listen()
+        }
+    }
+
     private func listen() {
         guard valid(generation) else { return }
         welcoming = false
@@ -401,6 +422,7 @@ final class SpokenTaskSession: ObservableObject {
         let token = generation
         transcript = ""
         microphone = ""
+        waitingForSound = false
         phase = .connecting
         if calendarOnly || askMode, let usage = model?.voiceUsage, usage.remainingSeconds == 0 {
             if calendarConflict { endConflictTurn(); return }
@@ -412,7 +434,7 @@ final class SpokenTaskSession: ObservableObject {
             error = "Enable spoken replies in NexDo Settings to hear OpenAI."
         }
         armDeadline(token, milliseconds: 12_000)
-        input.begin(preferPhone: preferPhone, shortAnswer: calendarConflict || askingForMore || pending != nil) { [weak self] event in
+        input.begin(preferPhone: preferPhone, shortAnswer: awaitingAskFollowUp || calendarConflict || askingForMore || pending != nil) { [weak self] event in
             guard let self, self.valid(token) else { return }
             self.receive(event, token: token)
         }
@@ -427,10 +449,32 @@ final class SpokenTaskSession: ObservableObject {
         listen()
     }
 
+    // A recognizer may end without words while iOS switches from playback
+    // back to recording. Reopen once without repeating the answer or request.
+    private func retryAskInput() -> Bool {
+        guard askMode, (awaitingAskFollowUp || phase == .connecting), !retriedAskInput, !finishAfterSave,
+              transcript.isEmpty, valid(generation), !limitReached else { return false }
+        retriedAskInput = true
+        generation = UUID()
+        let token = generation
+        releaseMicrophone()
+        phase = .connecting
+        work = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard let self, self.valid(token), self.phase == .connecting else { return }
+            self.listen()
+        }
+        return true
+    }
+
     private func receive(_ event: TaskSpeechEvent, token: UUID) {
         switch event {
+        case .waitingForSound:
+            guard askMode, phase == .connecting else { return }
+            waitingForSound = true
         case let .ready(input):
             guard phase == .connecting else { return }
+            waitingForSound = false
             microphone = input
             phase = .listening
             Self.log.info("Microphone started")
@@ -440,7 +484,7 @@ final class SpokenTaskSession: ObservableObject {
             if phase == .listening {
                 Self.log.info("Detected microphone activity")
                 phase = .userSpeaking
-                reply = ""
+                if !awaitingAskFollowUp { reply = "" }
             }
             if !transcript.isEmpty { waitForPause(token) }
         case .speechEnded:
@@ -466,9 +510,13 @@ final class SpokenTaskSession: ObservableObject {
                     waitForPause(token)
                 }
             }
-            if final { planTranscript() }
+            if final {
+                if transcript.isEmpty && retryAskInput() { return }
+                planTranscript()
+            }
         case .unrecognized:
             guard capturing || waitingForFinal else { return }
+            if retryAskInput() { return }
             if !waitingForFinal && !transcript.isEmpty && !calendarConflict {
                 recover("I caught part of that. Review your words below.")
                 return
@@ -477,10 +525,12 @@ final class SpokenTaskSession: ObservableObject {
         case let .failed(message):
             guard capturing || waitingForFinal || phase == .connecting else { return }
             if calendarConflict { endConflictTurn(); return }
+            if !needsSettings && retryAskInput() { return }
             // A late recognizer error must not discard already displayed words.
             if waitingForFinal && (!transcript.isEmpty || (finishAfterSave && !tasks.isEmpty)) { planTranscript() }
             else {
-                reply = ""
+                // A failed follow-up microphone must not erase the last answer.
+                if !awaitingAskFollowUp { reply = "" }
                 recover(message)
             }
         }
@@ -527,11 +577,12 @@ final class SpokenTaskSession: ObservableObject {
             if self.calendarConflict && !self.capturing { self.endConflictTurn(); return }
             if self.waitingForFinal { self.planTranscript() }
             else if self.capturing { self.submit() }
-            else if self.phase == .connecting { self.fail("The microphone didn’t start. Tap Try again.") }
+            else if self.phase == .connecting && !self.retryAskInput() { self.fail("The microphone didn’t start. Tap Try again.") }
         }
     }
 
     private func releaseMicrophone() {
+        waitingForSound = false
         deadline?.cancel()
         deadline = nil
         silence?.cancel()
@@ -544,10 +595,10 @@ final class SpokenTaskSession: ObservableObject {
     // Close remains the explicit way to discard an unfinished turn.
     func done() {
         if capturing {
-            finishAfterSave = true
+            finishAfterSave = !askMode
             submit()
         } else if phase == .processing || phase == .toolExecution {
-            finishAfterSave = true
+            finishAfterSave = !askMode
         }
     }
 
@@ -641,7 +692,9 @@ final class SpokenTaskSession: ObservableObject {
                 guard valid(token) else { return }
                 // Return proposals to AskResponseView for explicit review. Never
                 // turn a spoken follow-up into automatic approval.
-                if finishAfterSave { finishSession(); return }
+                finishAfterSave = false
+                awaitingAskFollowUp = turn.confirmation == nil
+                retriedAskInput = false
                 draft = SpokenDraft()
                 let answer = turn.spoken.isEmpty ? turn.visual.summary : turn.spoken
                 if turn.confirmation == nil {
@@ -894,6 +947,7 @@ final class SpokenTaskSession: ObservableObject {
 
     private func finishSession() {
         let finish = onFinish
+        if sayingGoodbye { onGoodbye?() }
         stop()
         finish?()
     }
@@ -1035,13 +1089,12 @@ final class SpokenTaskSession: ObservableObject {
                     if success {
                         if self.askMode { Self.log.info("Ask AI closing reply finished, dismissing voice") }
                         else { Self.log.info("Task farewell playback finished") }
-                        if self.sayingGoodbye { self.onGoodbye?() }
                         self.finishSession()
                     } else { self.showFarewellThenClose(token) }
                     return
                 }
                 if !success { self.error = "OpenAI audio couldn’t play. Your reply is shown below." }
-                self.listen()
+                self.listenAfterPlayback()
             }
             if askMode && chunk + 1 < parts.count {
                 prefetch.prepare(parts[chunk + 1], remaining: { [weak self] in

@@ -65,4 +65,29 @@ import Testing
     #expect(events.prefix(8).allSatisfy { $0 != .pause })
     #expect(events.prefix(10).contains(.pause))
 }
+
+@Test func askMicrophoneWaitsForSpeechAndPreservesQuietNativeInput() throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+    let tap = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800))
+    #expect(AskMicrophoneFrame(tap) == nil)
+    tap.frameLength = 4800
+    let values = try #require(tap.floatChannelData?[0])
+    values.update(repeating: 0, count: 4800)
+    let silent = try #require(AskMicrophoneFrame(tap))
+    var signal = TaskVoiceSignal(askMode: true)
+    for _ in 0..<30 { #expect(silent.observe(&signal) == .none) }
+    values[12] = 0.000001
+    let quiet = try #require(AskMicrophoneFrame(tap))
+    values[12] = 0
+    #expect(quiet.observe(&signal) == .ready)
+    #expect(signal.startupFailure == .none)
+    let buffer = try #require(quiet.dictationBuffer())
+    #expect(buffer.format.sampleRate == 48000)
+    #expect(buffer.frameLength == 4800)
+    #expect(buffer.floatChannelData?[0][12] == 0.000001)
+    var dead = TaskVoiceSignal(askMode: true)
+    #expect(dead.startupTimeout == 4)
+    #expect((0..<40).map { _ in silent.observe(&dead) }.last == .restart)
+    #expect(TaskVoiceSignal(retry: true, askMode: true).startupFailure == .silent)
+}
 #endif
