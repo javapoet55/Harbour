@@ -109,6 +109,9 @@ struct DoNowView: View {
             }
             .navigationTitle("What should I do now?").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(starting) } }
+            #if DEBUG
+            .tint(Color.nexdoReadableIndigo)
+            #endif
             .interactiveDismissDisabled(starting)
             .task {
                 if isDesignPreview { await refresh(); return }
@@ -258,7 +261,6 @@ struct DoNowView: View {
             ),
             in: RoundedRectangle(cornerRadius: 25)
         )
-        .accessibilityIdentifier("focus-next-recommendation")
     }
 
     private func variantCHeroLabel(continuing: Bool) -> some View {
@@ -304,7 +306,6 @@ struct DoNowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1) }
-        .accessibilityIdentifier("focus-next-availability")
     }
 
     private func variantCMetric(_ title: String, minutes: Int) -> some View {
