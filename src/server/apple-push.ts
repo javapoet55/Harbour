@@ -1,4 +1,5 @@
 import { connect } from 'node:http2';
+import { isPinnedSandboxToken } from './apple-push-route';
 import { randomUUID } from 'node:crypto';
 import { SignJWT, importPKCS8 } from 'jose';
 
@@ -10,27 +11,30 @@ export function applePlatform() {
   }
 }
 
-let cached: { kid: string; team: string; issued: number; bearer: Promise<string> } | undefined;
-async function providerToken() {
-  const kid = process.env.APNS_KEY_ID?.trim();
+const byRoute = new Map<boolean, { kid: string; team: string; issued: number; bearer: Promise<string> }>();
+async function providerToken(pinned: boolean) {
+  const cached = byRoute.get(pinned);
+  const kid = (pinned ? process.env.NEXDO_SANDBOX_KEY_ID : process.env.APNS_KEY_ID)?.trim();
   const team = process.env.APNS_TEAM_ID?.trim();
-  const pem = process.env.APNS_PRIVATE_KEY?.trim().replace(/\\n/g, '\n');
+  const pem = (pinned ? process.env.NEXDO_SANDBOX_PRIVATE_KEY : process.env.APNS_PRIVATE_KEY)?.trim().replace(/\\n/g, '\n');
   if (!kid || !team || !pem) throw new Error('APNs unavailable');
   const issued = Math.floor(Date.now() / 1000);
   if (cached?.kid === kid && cached.team === team && issued - cached.issued < 2700) return cached.bearer;
   const bearer = importPKCS8(pem, 'ES256').then(key =>
     new SignJWT({}).setProtectedHeader({ alg: 'ES256', kid }).setIssuer(team).setIssuedAt(issued).sign(key),
   );
-  cached = { kid, team, issued, bearer };
+  byRoute.set(pinned, { kid, team, issued, bearer });
   try { return await bearer; }
-  catch { cached = undefined; throw new Error('APNs unavailable'); }
+  catch { byRoute.delete(pinned); throw new Error('APNs unavailable'); }
 }
 
 type Result = { accepted: string } | { status: number };
 export async function sendApplePush(platform: string, token: string, shopping: boolean): Promise<Result> {
   if (platform !== applePlatform() || !/^(?:[0-9a-f]{2}){16,256}$/.test(token)) return { status: 0 };
-  const bearer = await providerToken();
-  const origin = platform === 'apns-sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+  const pinned = isPinnedSandboxToken(platform, token);
+  const bearer = await providerToken(pinned);
+  const sandbox = platform === 'apns-sandbox' || pinned;
+  const origin = sandbox ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
   const id = randomUUID();
   return new Promise(resolve => {
     const session = connect(origin);
