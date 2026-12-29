@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 /// Decide readiness from captured PCM, not elapsed recorder time or a decibel meter.
-/// A dead input gets one fresh session before we prompt the user to speak.
+/// Silent frames can prompt the user to speak, but never start recognition.
 struct TaskVoiceSignal {
     enum Event { case ready, speech, pause, restart, silent, none }
     private var elapsed = 0.0
@@ -12,18 +12,20 @@ struct TaskVoiceSignal {
     private var quietDuration = 0.0
     private var floor: Float = -60
     private let retry: Bool
+    private let askMode: Bool
 
     private let minimumSpeech: Double
 
-    init(retry: Bool = false, shortAnswer: Bool = false) {
+    init(retry: Bool = false, shortAnswer: Bool = false, askMode: Bool = false) {
+        self.askMode = askMode
         self.retry = retry
         // A single "no" can be shorter than a normal task utterance.
         minimumSpeech = shortAnswer ? 0.16 : 0.32
     }
 
     // An audio engine can start successfully without ever delivering a buffer.
-    // Use the same one-retry policy for missing frames and digital silence.
-    var startupTimeout: Double { retry ? 6 : 1.5 }
+    // Give Ask users time to speak after the greeting on noise-suppressed routes.
+    var startupTimeout: Double { retry ? 6 : (askMode ? 4 : 1.5) }
     var startupFailure: Event { ready ? .none : (retry ? .silent : .restart) }
 
     mutating func sample(seconds: Double, rms: Float, peak: Float) -> Event {

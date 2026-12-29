@@ -44,6 +44,41 @@ final class TaskPCMConverter: @unchecked Sendable {
     }
 }
 
+// The engine reuses tap memory. Keep one owned mono copy for the dictation
+// queue and let Speech consume the original sample rate and precision.
+struct AskMicrophoneFrame: Sendable {
+    let samples: [Float]
+    let rate: Double
+
+    init?(_ input: AVAudioPCMBuffer) {
+        guard input.frameLength > 0, input.format.channelCount == 1, input.stride == 1,
+              input.format.sampleRate > 0, let source = input.floatChannelData?[0] else { return nil }
+        rate = input.format.sampleRate
+        samples = Array(UnsafeBufferPointer(start: source, count: Int(input.frameLength)))
+    }
+
+    var duration: Double { Double(samples.count) / rate }
+
+    func observe(_ signal: inout TaskVoiceSignal) -> TaskVoiceSignal.Event {
+        var sum = 0.0
+        var peak: Float = 0
+        for sample in samples {
+            sum += Double(sample * sample)
+            peak = max(peak, abs(sample))
+        }
+        return signal.sample(seconds: duration, rms: Float(sqrt(sum / Double(samples.count))), peak: peak)
+    }
+
+    func dictationBuffer() -> AVAudioPCMBuffer? {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let destination = result.floatChannelData?[0] else { return nil }
+        result.frameLength = result.frameCapacity
+        samples.withUnsafeBufferPointer { destination.update(from: $0.baseAddress!, count: $0.count) }
+        return result
+    }
+}
+
 extension TaskVoiceSignal {
     mutating func consumePCM(_ data: Data) -> Event {
         guard !data.isEmpty, data.count.isMultiple(of: 2) else { return .none }

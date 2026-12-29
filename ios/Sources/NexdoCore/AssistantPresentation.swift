@@ -63,3 +63,102 @@ public enum BriefContent {
             value.range(of: "^" + NSRegularExpression.escapedPattern(for: name) + "(?:\\s+[—–-]\\s+|[:,.]\\s+|\\s+is\\s+)", options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
+
+/// Read-only fallback for an assistant that sent a separate task card without
+/// a conversation ID. Never turn a saved answer into an action or an approval.
+struct AskTaskReadback {
+    private let items: [String]
+    private var offset = 0
+    private let expires: Date
+
+    /// Whole questions only. Filters, edits and proposals stay with the assistant.
+    static func asksToday(_ text: String) -> Bool {
+        let phrase = SpokenTurn(text).phrase
+            .replacingOccurrences(of: #"^(?:please |can you |could you |would you )+| please$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"^tell me (?=how many )"#, with: "", options: .regularExpression)
+        return [
+            #"^(?:how many|what|which) (?:open |pending )?tasks?(?: (?:do )?i have| (?:i have|ive) got| have i got| are there| are on my list| are scheduled| are left)?(?: for)? today$"#,
+            #"^(?:what are|whatre|which are|list|show|read|tell)(?: me)?(?: all)?(?: my| the)? (?:open |pending )?tasks?(?: for)? today$"#,
+            #"^(?:do i have|are there)(?: any)? (?:open |pending )?tasks?(?: for)? today$"#,
+            #"^(?:whats|what is) on my (?:task|to do) list(?: for)? today$"#,
+            #"^(?:(?:list|read|show me) )?(?:my )?(?:tasks? (?:for )?today|todays tasks?)$"#
+        ].contains { phrase.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    static func todayTurn(_ today: ScheduleIntelligenceResponse.Today, now: Date = Date()) -> AssistantTurn? {
+        guard today.day == CalendarDates(timeZone: today.timeZone).key(now),
+              let zone = TimeZone(identifier: today.timeZone) else { return nil }
+        let time = DateFormatter()
+        time.timeZone = zone
+        time.timeStyle = .short
+        let rows = today.timeline.filter { $0.kind == "task" }.map { item in
+            guard !item.allDay, let date = ServerDate.parse(item.startAt) else { return item.title }
+            return item.title + (item.deadlineOnly ? ", due at " : " at ") + time.string(from: date)
+        }
+        guard today.tasks == rows.count else { return nil }
+        let summary = rows.isEmpty ? "You have no open tasks for today." :
+            "You have \(rows.count) open \(rows.count == 1 ? "task" : "tasks") for today."
+        return AssistantTurn(createdTaskId: nil, spoken: summary,
+            visual: .init(summary: summary, sections: nil, tasks: rows),
+            contextActionId: nil, confirmation: nil, executive: nil)
+    }
+
+    init?(_ turn: AssistantTurn, question: String, now: Date = Date()) {
+        guard turn.confirmation == nil, turn.createdTaskId == nil, turn.executive == nil else { return nil }
+        let summary = turn.spoken.isEmpty ? turn.visual.summary : turn.spoken
+        guard summary.range(of: #"\b(?:[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten) (?:open |pending |scheduled )?tasks?\b"#, options: [.regularExpression, .caseInsensitive]) != nil,
+              question.range(of: #"\b(?:tasks?|to[ -]?dos?|today|schedule|agenda)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+        let sections = (turn.visual.sections ?? []).filter {
+            $0.title.range(of: #"\btasks?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let rows = turn.visual.tasks ?? []
+        items = (rows.isEmpty ? sections.flatMap(\.items) : rows)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !items.isEmpty else { return nil }
+        expires = now.addingTimeInterval(30 * 60)
+    }
+
+    enum Request { case repeatList, more, item(Int) }
+    static func request(_ query: String) -> Request? {
+        let words = SpokenTurn(query).phrase
+        switch words {
+        case "what are those", "what are they", "what are the two tasks", "what are the 2 tasks", "what are those 2 tasks", "what are those two", "what are those 2", "what are my tasks", "what are these", "what were those", "which ones",
+             "what are those tasks", "what are the tasks", "what are those two tasks", "what are the names",
+             "list them", "read them", "tell me both", "tell me what they are", "read those tasks",
+             "what time are they", "when are they due": return .repeatList
+        case "more", "next", "continue", "keep going", "read the rest": return .more
+        default:
+            for (index, word) in ["first", "second", "third", "fourth", "fifth"].enumerated() {
+                if ["what is the \(word) one", "whats the \(word) one", "what is the \(word) task",
+                    "when is the \(word) one", "what time is the \(word) one", "read the \(word) one"].contains(words) {
+                    return .item(index)
+                }
+            }
+            return nil
+        }
+    }
+
+    private func page(_ start: Int) -> String {
+        let rows = items.dropFirst(start).prefix(3)
+        return rows.map { ".!?".contains($0.last ?? " ") ? $0 : $0 + "." }.joined(separator: " ")
+            + (start + rows.count < items.count ? " Say “more” to hear the rest." : "")
+    }
+
+    func includingNames(in summary: String) -> String {
+        guard !items.prefix(3).contains(where: { summary.localizedCaseInsensitiveContains($0) }) else { return summary }
+        return summary + " " + page(0)
+    }
+
+    mutating func answer(_ request: Request, now: Date = Date()) -> String? {
+        guard now < expires else { return nil }
+        switch request {
+        case .repeatList: offset = 0
+        case .more:
+            guard offset + 3 < items.count else { return "That’s the end of the list." }
+            offset += 3
+        case .item(let index):
+            return items.indices.contains(index) ? items[index] : "There’s no such task on that list."
+        }
+        return page(offset)
+    }
+}
