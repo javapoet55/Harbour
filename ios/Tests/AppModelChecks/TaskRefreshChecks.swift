@@ -51,10 +51,12 @@ private final class SpeechFixture: TaskSpeechInput, @unchecked Sendable {
     private var flushes = 0
     var endCount: Int { lock.withLock { flushes } }
     func authorize() async -> Bool { true }
+    var holdReady = false
     private var phone = false
     var prefersPhone: Bool { lock.withLock { phone } }
     func begin(preferPhone: Bool, shortAnswer: Bool, _ receive: @escaping @MainActor @Sendable (TaskSpeechEvent) -> Void) {
         lock.withLock { callback = receive; phone = preferPhone }
+        if holdReady { Task { @MainActor in receive(.waitingForSound) }; return }
         Task { @MainActor in receive(.ready(input: preferPhone ? "iPhone mic" : "Bluetooth mic")) }
     }
     @MainActor func emit(_ event: TaskSpeechEvent) { lock.withLock { callback }?(event) }
@@ -254,6 +256,7 @@ struct TaskRefreshChecks {
         await batch.reset()
         print("PASS: bulk conflicts and recovery from partial failure")
 
+        try await checkAskTaskList()
         try await checkAskMicrophone()
         try await checkCalendarMicrophone(overlap: false)
         try await checkCalendarMicrophone(overlap: true)
@@ -362,6 +365,33 @@ struct TaskRefreshChecks {
         print("PASS: Calendar mic, screened draft, automatic save and conflict review")
     }
 
+    @MainActor static func checkAskTaskList() async throws {
+        for hasID in [false, true] {
+            let account = try model()
+            account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: "UTC")
+            account.allowAskByVoice()
+            let question = "How many work tasks do I have today?"
+            MockProtocol.state.configure { request in
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: String]
+                if payload["transcript"] == question {
+                    let id = hasID ? #","contextActionId":"task-read""# : ""
+                    return Reply(body: #"{"spoken":"You have 2 tasks for today.","visual":{"summary":"Two tasks","tasks":["Call Sam","Send invoice"]}"# + id + "}")
+                }
+                expect(hasID && payload == ["transcript": "What are those?", "contextActionId": "task-read"], "Missing or incorrect list context")
+                return Reply(body: #"{"spoken":"Call Sam. Send invoice.","visual":{"summary":"Both tasks"},"contextActionId":"task-read"}"#)
+            }
+            let initial = await account.ask(question)
+            expect(initial && account.turn?.spoken == "You have 2 tasks for today. Call Sam. Send invoice.", "Task names were not spoken")
+            expect(account.isTaskFollowUp("What are those?") && !account.isTaskFollowUp("What is the sky?"), "Follow-up classification")
+            let followed = await account.ask("What are those?")
+            expect(followed && account.turn?.spoken == "Call Sam. Send invoice.", "Lost task list")
+            expect(MockProtocol.state.count("/api/assistant") == (hasID ? 2 : 1), "A context-free follow-up was sent")
+            account.turn = nil
+            expect(!account.isTaskFollowUp("What are those?"), "List survived clearing the conversation")
+        }
+        print("PASS: Ask task names and follow-up with and without a server context ID")
+    }
+
     @MainActor static func checkAskMicrophone() async throws {
         let account = try model()
         account.profile = Profile(id: "qa", name: "QA", email: "qa@example.test", timeZone: TimeZone.autoupdatingCurrent.identifier)
@@ -398,8 +428,13 @@ struct TaskRefreshChecks {
         expect(session.phase == .idle && MockProtocol.state.count("/api/voice/usage") == 0, "Voice requires consent")
         account.aiConsent = false
         account.allowAskByVoice()
+        mic.holdReady = true
         expect(account.aiConsent && account.voiceConsent, "Ask mic opt-in permits immediate startup")
         await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .standard) { dismissed = true }
+        try await wait { session.status == "Speak now…" }
+        expect(!session.capturing && MockProtocol.state.count("/api/assistant") == 0, "Silence must not start recognition or submit")
+        mic.holdReady = false
+        mic.emit(.ready(input: "iPhone mic"))
         try await wait { session.capturing }
         mic.emit(.words("What is due today?", final: true))
         mic.emit(.words("What is due today?", final: true))
@@ -424,6 +459,13 @@ struct TaskRefreshChecks {
         VoicePlayback.heldFarewell = nil
         try await wait { session.capturing }
         expect(session.reply == "One task." && session.error != nil, "Failed audio lost the text answer")
+        mic.emit(.failed("No microphone audio."))
+        try await wait { session.capturing }
+        expect(session.reply == "One task." && MockProtocol.state.count("/api/assistant") == 3, "Mic recovery lost or replayed the last answer")
+        mic.emit(.failed("No microphone audio."))
+        expect(session.canUseKeyboard && session.reply == "One task.", "Silent follow-up should retain the answer with keyboard access")
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .standard) {}
+        try await wait { session.capturing }
         mic.emit(.words("What is due today?", final: true))
         try await wait { VoicePlayback.heldFarewell != nil }
         let stalePlayback = VoicePlayback.heldFarewell
@@ -431,6 +473,46 @@ struct TaskRefreshChecks {
         stalePlayback?(true)
         mic.emit(.words("Move it to tomorrow", final: true))
         expect(session.phase == .idle && MockProtocol.state.count("/api/assistant") == 4, "Closed voice session restarted")
+        // Exercise the actual voice turn pipeline from final on-device words
+        // through Today, spoken reply text, next listen and local follow-up.
+        let day = CalendarDates(timeZone: "UTC").key(Date())
+        let names = "Call Sam. Send invoice."
+        let first = "You have 2 open tasks for today. " + names
+        MockProtocol.state.configure { request in
+            switch request.url?.path {
+            case "/api/voice/usage":
+                return Reply(body: #"{"month":"2026-12","usedSeconds":15,"limitMinutes":100,"remainingSeconds":5985,"asOf":"2026-12-24"}"#)
+            case "/api/schedule-intelligence":
+                expect(request.url?.query == "scope=today", "Read outside Today")
+                return Reply(body: """
+                {"today":{"day":"\(day)","timeZone":"UTC","commitments":2,"appointments":0,"tasks":2,
+                "overdue":0,"availableMinutes":300,"attention":[],"timeline":[
+                {"kind":"task","id":"1","sourceId":"1","title":"Call Sam","startAt":"\(day)T00:00:00Z","allDay":true,"past":false,"deadlineOnly":false},
+                {"kind":"task","id":"2","sourceId":"2","title":"Send invoice","startAt":"\(day)T00:00:00Z","allDay":true,"past":false,"deadlineOnly":false}],
+                "recommendation":{"title":"Plan","explanation":"Today","kind":"plan"}}}
+                """)
+            case "/api/voice/task-reply":
+                let payload = try! JSONSerialization.jsonObject(with: body(request)) as! [String: Any]
+                expect([first, names].contains(payload["text"] as? String ?? ""), "Task names missing from spoken audio request")
+                return Reply(body: "hold-farewell", headers: ["Content-Type": "audio/wav"])
+            default: preconditionFailure("Unexpected direct task readback request")
+            }
+        }
+        await session.start(model: account, executor: SpeechExecutor(account), askMode: true, replyVoice: .realtime) {}
+        try await wait { session.capturing }
+        for (phrase, answer) in [("HOW MANY TASKS I HAVE FOR TODAY", first), ("What are those?", names)] {
+            mic.emit(.words(phrase, final: true))
+            try await wait { VoicePlayback.heldFarewell != nil && session.phase == .assistantSpeaking }
+            expect(session.reply == answer, "Task readback and spoken text disagree")
+            VoicePlayback.heldFarewell?(true)
+            VoicePlayback.heldFarewell = nil
+            try await wait { session.capturing }
+        }
+        expect(MockProtocol.state.count("/api/schedule-intelligence") == 1 &&
+               MockProtocol.state.count("/api/voice/task-reply") == 2, "Expected two spoken answers for one Today read")
+        session.stop()
+        account.turn = nil
+        print("PASS: exact Ask question and follow-up speak both task names and resume input")
         for phrase in ["I am done", "That’s all!", "Bye", "Thank you", "Thank you, I am done, Bye", "Thanks!"] {
             let standard = phrase == "Thanks!"
             dismissed = false
@@ -479,7 +561,7 @@ struct TaskRefreshChecks {
             await fresh.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
             try await wait { fresh.capturing }
             try await wait { welcomeCache.checking.load(owner: account.profile!.id, line: "Checking…") != nil }
-            expect(fresh.reply == "Hi QA, how may I help you?", "Missing greeting")
+            expect(fresh.reply == "Hi QA, how may I help you?", "Missing cached Ask greeting")
             fresh.stop()
             await fresh.start(model: account, executor: SpeechExecutor(account), askMode: true) {}
             try await wait { fresh.capturing }
@@ -565,7 +647,7 @@ struct TaskRefreshChecks {
         }
         await session.start(model: account, executor: SpeechExecutor(account)) { dismissed = true }
         try await wait { session.phase == .listening }
-        expect(MockProtocol.state.count(audio) == 1, "Missing greeting")
+        expect(MockProtocol.state.count(audio) == 1, "Missing task greeting in \(scenario), count=\(MockProtocol.state.count(audio))")
         expect(mic.prefersPhone && session.microphone == "iPhone mic", "Use phone by default")
         switch scenario {
         case "noMore", "doneForNow", "cancelFarewell", "failedFarewell", "yesMore", "nextMore", "secondTask":

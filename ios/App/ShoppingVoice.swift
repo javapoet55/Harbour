@@ -71,7 +71,7 @@ import AVFoundation
             if started == nil { started = .now() }
             connecting = false
             listening = true
-        case .activity: break
+        case .waitingForSound, .activity: break
         case .speechEnded:
             // End this recognition request on a natural pause. The next one gets a new ID.
             if !finishing && finalWait == nil { endTurn() }

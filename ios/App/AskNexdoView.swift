@@ -134,7 +134,7 @@ struct AskNexdoView: View {
         if sexualPatterns.contains(where: { containsPattern($0, in: query) }) { return policyRefusal }
         if politicalPatterns.contains(where: { containsPattern($0, in: query) }) { return policyRefusal }
 
-        if shoppingContext != nil { return nil }
+        if shoppingContext != nil || model.isTaskFollowUp(query) { return nil }
 
         if commonPatterns.contains(where: { containsPattern($0, in: query) }) && !containsPattern(taskIntentHints, in: query) {
             return policyCommonQuestionRefusal

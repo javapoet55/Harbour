@@ -6,7 +6,10 @@ import OSLog
 /// session, request lifecycle and buffer ownership stay on the serial queue.
 final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let shopping: Bool
-    init(shopping: Bool = false) {
+    private let askMode: Bool
+    private var sawFrames = false
+    init(shopping: Bool = false, askMode: Bool = false) {
+        self.askMode = askMode
         self.shopping = shopping
         super.init()
     }
@@ -15,7 +18,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
     private var engine: AVAudioEngine?
     private var captureID = UUID()
     private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var byteCount = 0
+    private var recordedSeconds = 0.0
     private var preferPhone = true
     private var shortAnswer = false
     private var active = false
@@ -71,11 +74,13 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         let session = AVAudioSession.sharedInstance()
         // Do not let a paired car or headset silently take over phone dictation.
         // The OpenAI reply has a separate playback session.
-        // A new capture API alone still reuses the same system audio route.
-        // Rebuild the route in standard duplex mode after a silent engine.
-        try session.setCategory(recovering ? .playAndRecord : .record,
-                                mode: recovering ? .default : .measurement,
-                                options: preferPhone ? [] : [.allowBluetoothHFP])
+        // Ask switches between a spoken reply and a new question every turn.
+        // Keep duplex routing on the phone, with a plain recorder as fallback.
+        let duplex = recovering || (askMode && preferPhone)
+        let options: AVAudioSession.CategoryOptions = preferPhone
+            ? (askMode && duplex ? [.defaultToSpeaker] : []) : [.allowBluetoothHFP]
+        try session.setCategory(duplex ? .playAndRecord : .record,
+                                mode: duplex ? .default : .measurement, options: options)
         try session.setActive(true)
         active = true
         let inputs = session.availableInputs ?? []
@@ -97,25 +102,42 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
             guard session.isInputAvailable else { throw APIError.invalidResponse }
             let engine = AVAudioEngine()
             let input = engine.inputNode
+            if askMode && !monitoring && preferPhone && session.currentRoute.inputs.first?.portType == .builtInMic {
+                // Use the phone's speech path when supported. A failed setup
+                // leaves the normal engine tap available.
+                do { try input.setVoiceProcessingEnabled(true) }
+                catch { Self.log.info("Ask input using standard engine") }
+            }
             let format = input.outputFormat(forBus: 0)
+            let native = askMode && !monitoring && format.channelCount == 1 && format.commonFormat == .pcmFormatFloat32
             guard format.sampleRate > 0, format.channelCount > 0,
                   let converter = TaskPCMConverter(input: format) else { throw APIError.invalidResponse }
             let id = UUID()
             captureID = id
-            signal = TaskVoiceSignal(shortAnswer: shortAnswer)
+            signal = TaskVoiceSignal(shortAnswer: shortAnswer, askMode: askMode && !monitoring)
             self.engine = engine
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+                if native, let frame = AskMicrophoneFrame(buffer) {
+                    self?.queue.async { [weak self] in
+                        guard let self, self.captureID == id else { return }
+                        self.consume(.native(frame))
+                    }
+                    return
+                }
                 let data = converter.convert(buffer)
                 self?.queue.async { [weak self] in
                     guard let self, self.captureID == id else { return }
                     guard let data else { self.fail("Couldn’t read the microphone. Tap Try again."); return }
-                    self.consume(data)
+                    self.consume(.converted(data))
                 }
             }
             engine.prepare()
             try engine.start()
             watchStartup()
             let port = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
+            if askMode && !monitoring {
+                Self.log.info("Ask input native=\(native, privacy: .public) voiceProcessing=\(input.isVoiceProcessingEnabled, privacy: .public)")
+            }
             Self.log.info("Task microphone route: \(port, privacy: .public), engine")
         } catch {
             Self.log.error("Task recorder setup error \((error as NSError).code, privacy: .public)")
@@ -171,7 +193,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         guard status == noErr else { return }
         if captureConverter == nil { captureConverter = TaskPCMConverter(input: format) }
         guard let data = captureConverter?.convert(pcm) else { return }
-        consume(data)
+        consume(.converted(data))
     }
 
     private func watchStartup() {
@@ -187,20 +209,37 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         guard event == .restart || event == .silent else { return }
         // Never escalate the optional playback monitor into a recording session.
         if monitoring { reset(); return }
+        if askMode {
+            Self.log.info("Ask input timeout: frames received=\(self.sawFrames, privacy: .public)")
+        }
         if event == .restart {
             Self.log.info("No usable microphone frames. Switching audio mode and recorder.")
             stopRecording()
-            byteCount = 0
+            recordedSeconds = 0
             startAlternateCapture()
         } else {
             Self.log.info("No usable microphone frames after alternate capture.")
+            if askMode && sawFrames {
+                fail("The microphone is silent. Tap Try again and speak when prompted, or type your question below.")
+                return
+            }
             fail("No microphone audio. End any active call or screen sharing, then tap Try again or use keyboard dictation.")
         }
     }
 
-    private func consume(_ data: Data) {
-        guard !data.isEmpty else { return }
-        guard byteCount + data.count <= (shopping ? 300 : 40) * 48000 else {
+    private enum Frame {
+        case native(AskMicrophoneFrame)
+        case converted(Data)
+    }
+
+    private func consume(_ audioFrame: Frame) {
+        let duration: Double
+        switch audioFrame {
+        case .native(let frame): duration = frame.duration
+        case .converted(let data): duration = Double(data.count) / 48000
+        }
+        guard duration > 0 else { return }
+        guard recordedSeconds + duration <= (shopping ? 300 : 40) else {
             fail(shopping ? "Five minutes reached. Review your items." : "Recording timed out. Try a shorter task.")
             return
         }
@@ -214,18 +253,32 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
                   audio.currentRoute.inputs.first?.portType == .builtInMic,
                   audio.currentRoute.outputs.first?.portType == .builtInSpeaker else { reset(); return }
         }
-        let event = signal.consumePCM(data)
+        let event: TaskVoiceSignal.Event
+        switch audioFrame {
+        case .native(let frame): event = frame.observe(&signal)
+        case .converted(let data): event = signal.consumePCM(data)
+        }
+        if askMode && !monitoring && !sawFrames {
+            sawFrames = true
+            Self.log.info("Ask input received first buffer")
+            if event == .none { send?(.waitingForSound) }
+        }
         switch event {
         case .restart, .silent:
             handleStartupFailure(event)
         case .ready, .speech, .pause, .none:
             if event == .ready { startRecognition() }
             guard let request else { return } // Ignore initial zero buffers.
-            guard let frame = TaskPCMConverter.dictationBuffer(data) else {
+            let buffer: AVAudioPCMBuffer?
+            switch audioFrame {
+            case .native(let frame): buffer = frame.dictationBuffer()
+            case .converted(let data): buffer = TaskPCMConverter.dictationBuffer(data)
+            }
+            guard let frame = buffer else {
                 fail("Couldn’t read the microphone. Tap Try again.")
                 return
             }
-            byteCount += data.count
+            recordedSeconds += duration
             request.append(frame)
             if event == .speech { send?(.activity) }
             if event == .pause { send?(.speechEnded) }
@@ -285,6 +338,7 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
 
     private func stopRecording() {
         captureID = UUID()
+        sawFrames = false
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
         engine = nil
@@ -307,6 +361,6 @@ final class DeviceTaskSpeechInput: NSObject, TaskSpeechInput, AVCaptureAudioData
         recognizer = nil
         send = nil
         request = nil
-        byteCount = 0
+        recordedSeconds = 0
     }
 }
