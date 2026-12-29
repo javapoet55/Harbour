@@ -237,7 +237,7 @@ async function deliverReminder(reminder: DueReminder, now: Date): Promise<number
     let result: { id: string; status: 'SENT' | 'FAILED'; reason?: string } = { id: '', status: 'FAILED', reason: 'unknown' };
     if (channel === 'push') {
       const shopping = /^shopping-(?:ready|wait):([a-f0-9]{64})$/.exec(reminder.idempotencyKey);
-      result = await pushProvider.send({ userId: reminder.userId, title, body, ...(shopping ? {url:'/shopping/agent?list='+shopping[1]} : {}) });
+      result = await pushProvider.send({ userId: reminder.userId, title, body, ...(shopping ? {url:'/shopping/agent?list='+shopping[1]} : reminder.task ? { reminder: { kind: 'task' as const, id: reminder.task.id } } : {}) });
     }
     if (channel === 'sms') result = prefs.phoneNumber
       ? await smsProvider.send({ to: prefs.phoneNumber, text: `${title}: ${body}` })

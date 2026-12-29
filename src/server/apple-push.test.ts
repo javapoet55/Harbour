@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { generateKeyPairSync } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { sendApplePush } from './apple-push';
+import { appleAlertPayload, sendApplePush } from './apple-push';
 
 const connect = vi.hoisted(() => vi.fn());
 vi.mock('node:http2', () => ({ connect }));
@@ -34,4 +34,17 @@ it.each([
     nexdoRemote: 'notification',
   }));
   expect(result).toEqual(status === 200 ? { accepted: expect.stringMatching(/^apns:/) } : { status });
+});
+
+it.each(['task', 'event'] as const)('includes only the one-line %s title and exact destination', kind => {
+  const payload = appleAlertPayload(false, { userId: 'owner-secret', title: 'Review\n  schedule', body: 'private notes', reminder: { kind, id: 'item_123' } });
+  expect(payload).toMatchObject({ aps: { alert: { title: kind === 'task' ? 'Task reminder' : 'Event reminder', body: 'Review schedule' } }, nexdoRemote: 'reminder', reminderKind: kind, reminderID: 'item_123', reminderOwner: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(JSON.stringify(payload)).not.toContain('private notes');
+  expect(JSON.stringify(payload)).not.toContain('owner-secret');
+});
+it('bounds long titles and keeps invalid routes and shopping generic', () => {
+  const input = { userId: 'owner', title: '😀'.repeat(200), body: 'notes', reminder: { kind: 'task' as const, id: 'item' } };
+  expect(Array.from(appleAlertPayload(false, input).aps.alert.body)).toHaveLength(110);
+  expect(appleAlertPayload(true, input).nexdoRemote).toBe('shopping');
+  expect(appleAlertPayload(false, { ...input, reminder: { kind: 'task', id: '../item' } }).nexdoRemote).toBe('notification');
 });
