@@ -19,6 +19,11 @@ enum BriefAlert: String, CaseIterable {
     }
 }
 
+@MainActor final class ReminderNotificationRoute: ObservableObject {
+    static let shared = ReminderNotificationRoute()
+    @Published var destination: ReminderPushDestination?
+}
+
 @MainActor final class BriefAlertRoute: ObservableObject {
     struct Destination: Equatable { let owner: String; let kind: BriefAlert }
     static let shared = BriefAlertRoute()
@@ -116,8 +121,13 @@ final class TaskActionAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
         let actionOwner = info["owner"] as? String
         let choice = response.actionIdentifier
         guard choice != UNNotificationDismissActionIdentifier else { return }
+        let reminder = choice == UNNotificationDefaultActionIdentifier
+            ? ReminderPushDestination(remote: info["nexdoRemote"] as? String, kind: info["reminderKind"] as? String,
+                                      itemID: info["reminderID"] as? String, owner: info["reminderOwner"] as? String)
+            : nil
         // Retain the cold-launch tap before iOS considers the response handled.
         await MainActor.run {
+            if let reminder { ReminderNotificationRoute.shared.destination = reminder }
             if let briefOwner, let briefMode, let kind = BriefAlert(rawValue: briefMode) {
                 BriefAlertRoute.shared.destination = .init(owner: briefOwner, kind: kind)
             }

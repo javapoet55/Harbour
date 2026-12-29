@@ -1,6 +1,26 @@
 import { connect } from 'node:http2';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { SignJWT, importPKCS8 } from 'jose';
+import type { PushMessage } from '@/providers/types';
+
+/** Only explicit reminders disclose a bounded title; never include notes, links, or raw owner IDs. */
+export function appleAlertPayload(shopping: boolean, message?: PushMessage) {
+  const target = message?.reminder;
+  if (!shopping && message && target && ['task', 'event'].includes(target.kind) && /^[A-Za-z0-9_-]{1,128}$/.test(target.id)) {
+    const title = message.title.replace(/[\s\u0000-\u001f\u007f-\u009f]+/gu, ' ').trim();
+    const chars = Array.from(title);
+    const brief = chars.length > 110 ? chars.slice(0, 109).join('') + '…' : title;
+    return {
+      aps: { alert: { title: target.kind === 'task' ? 'Task reminder' : 'Event reminder', body: brief || 'Open NexDo to review your reminder.' }, sound: 'default' },
+      nexdoRemote: 'reminder', reminderKind: target.kind, reminderID: target.id,
+      reminderOwner: createHash('sha256').update(message.userId).digest('hex'),
+    };
+  }
+  return {
+    aps: { alert: { title: 'NexDo', body: 'You have a new notification. Open NexDo to review it.' }, sound: 'default' },
+    nexdoRemote: shopping ? 'shopping' : 'notification',
+  };
+}
 
 export function applePlatform() {
   switch (process.env.RAILWAY_ENVIRONMENT_ID) {
@@ -27,7 +47,7 @@ async function providerToken() {
 }
 
 type Result = { accepted: string } | { status: number };
-export async function sendApplePush(platform: string, token: string, shopping: boolean): Promise<Result> {
+export async function sendApplePush(platform: string, token: string, shopping: boolean, message?: PushMessage): Promise<Result> {
   if (platform !== applePlatform() || !/^(?:[0-9a-f]{2}){16,256}$/.test(token)) return { status: 0 };
   const bearer = await providerToken();
   const origin = platform === 'apns-sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
@@ -52,9 +72,7 @@ export async function sendApplePush(platform: string, token: string, shopping: b
     });
     request.on('error', () => finish());
     request.once('response', headers => finish(headers[':status']));
-    request.end(JSON.stringify({
-      aps: { alert: { title: 'NexDo', body: 'You have a new notification. Open NexDo to review it.' }, sound: 'default' },
-      nexdoRemote: shopping ? 'shopping' : 'notification',
-    }));
+    request.end(JSON.stringify(appleAlertPayload(shopping, message)));
   });
 }
+
