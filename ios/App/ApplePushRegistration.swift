@@ -76,12 +76,14 @@ final class ApplePushRegistration: ObservableObject {
 
     #if DEBUG
     @Published private(set) var testing = false
-    func test() async {
+    func test(kind: String? = nil, id: String? = nil) async {
         guard registered, let (owner, api) = binding, !testing else { return }
         testing = true
         defer { testing = false }
         do {
-            let body = try JSONEncoder().encode(["owner": owner])
+            var fields = ["owner": owner]
+            if let kind, let id { fields["reminderKind"] = kind; fields["reminderID"] = id }
+            let body = try JSONEncoder().encode(fields)
             _ = try await api.requestData("/api/native-push/test", method: "POST", body: body)
             if binding?.owner == owner { status = "Apple accepted the test. Check for a NexDo banner." }
         } catch {
@@ -113,6 +115,12 @@ struct ApplePushControls: View {
         #if DEBUG
         if push.registered {
             Button("Send test push to this iPhone") { Task { await push.test() } }.disabled(push.testing)
+            if let task = model.tasks.first(where: { !["COMPLETED", "CANCELLED"].contains($0.status) }) {
+                Button("Test task reminder: \(task.title)") { Task { await push.test(kind: "task", id: task.id) } }.disabled(push.testing)
+            }
+            if let event = model.agenda?.events.first(where: { !$0.isDeviceCalendarEvent }) {
+                Button("Test event reminder: \(event.title)") { Task { await push.test(kind: "event", id: event.id) } }.disabled(push.testing)
+            }
         }
         #endif
     }

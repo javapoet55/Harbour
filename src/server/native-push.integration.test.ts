@@ -142,3 +142,25 @@ it('excludes inactive sessions and disabled accounts', async () => {
   expect((await nativePush(message())).count).toBe(0);
   expect(send).not.toHaveBeenCalled();
 });
+
+it.each(['task', 'event'] as const)('sends an owned %s reminder only to the active sandbox device', async kind => {
+  vi.stubEnv('RAILWAY_ENVIRONMENT_ID', '87ef667d-83c1-4e44-b999-da36996d4cfd');
+  const item = kind === 'task'
+    ? await prisma.task.create({ data: { userId: auth.id, title: 'Task preview' } })
+    : await prisma.calendarEvent.create({ data: { userId: auth.id, title: 'Event preview', startAt: new Date(), endAt: new Date(Date.now()+3600000) } });
+  const device = 'ad'.repeat(32);
+  expect((await POST(new Request('https://example.test/api/native-push', {
+    method: 'POST', body: JSON.stringify({ platform: 'apns-sandbox', token: device, owner: auth.id }),
+  }))).ok).toBe(true);
+  const push = vi.spyOn(apple, 'sendApplePush').mockResolvedValue({ accepted: 'apns:ok' });
+  const test = (id: string) => testPush(new Request('https://example.test/api/native-push/test', {
+    method: 'POST', body: JSON.stringify({ owner: auth.id, reminderKind: kind, reminderID: id }),
+  }));
+  expect((await test('not-owned')).status).toBe(404);
+  expect(push).not.toHaveBeenCalled();
+  expect((await test(item.id)).ok).toBe(true);
+  expect(push).toHaveBeenCalledWith('apns-sandbox', device, false, {
+    userId: auth.id, title: item.title, body: '', reminder: { kind, id: item.id },
+  });
+  expect(send).not.toHaveBeenCalled();
+});

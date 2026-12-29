@@ -12,7 +12,7 @@ import { zonedDateTime } from '@/lib/time';
 import { followUpTaskChange } from '@/server/task-follow-ups';
 import { prisma } from '@/server/db';
 import { inc } from '@/lib/metrics';
-import { savedTask } from '@/server/task-list';
+import { savedTask, taskListInclude } from '@/server/task-list';
 import { log } from '@/lib/logger';
 import { loadScheduleContext } from '@/server/schedule-intelligence';
 import { buildExecutiveRecommendation } from '@/lib/executive-recommendations';
@@ -164,3 +164,14 @@ async function healthHandlerPATCH(req: Request, ctx: { params: Promise<{ id: str
 }
 
 export const PATCH = healthRoute('PATCH /api/tasks/[id]', healthHandlerPATCH);
+
+async function healthHandlerGET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await requireUser();
+    const { id } = await ctx.params;
+    const task = await prisma.task.findFirst({ where: { id, userId: user.id, deletedAt: null }, include: taskListInclude });
+    if (!task) throw new Error('NOT_FOUND');
+    return NextResponse.json({ task }, { headers: { 'Cache-Control': 'private, no-store' } });
+  } catch (error) { return jsonError(error); }
+}
+export const GET = healthRoute('GET /api/tasks/[id]', healthHandlerGET);
