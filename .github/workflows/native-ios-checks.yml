@@ -26,3 +26,19 @@ jobs:
           -configuration Debug -sdk iphonesimulator
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO build
+      - name: Validate Focus Next preview in light and dark modes
+        if: github.head_ref == 'preview/focus-next-variant-c'
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo \
+            -configuration Debug -destination "platform=iOS Simulator,id=$SIM" \
+            -only-testing:NexdoMomentUITests/FocusNextVariantCUITests \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/focus-next.xcresult" test
+      - name: Save Focus Next simulator results
+        if: ${{ always() && github.head_ref == 'preview/focus-next-variant-c' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: focus-next-light-dark
+          path: ${{ runner.temp }}/focus-next.xcresult
+          if-no-files-found: ignore
