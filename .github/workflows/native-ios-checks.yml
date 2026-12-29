@@ -8,12 +8,32 @@ permissions:
   contents: read
 jobs:
   native-ios:
-    runs-on: macos-26-intel
-    timeout-minutes: 30
+    # Preview uses a fresh Apple Silicon runner; the normal iOS validation runner is unchanged.
+    runs-on: ${{ github.head_ref == 'preview/focus-next-variant-c' && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 45
+    concurrency:
+      group: native-ios-${{ github.head_ref == 'preview/focus-next-variant-c' && 'fast-preview' || github.run_id }}
+      cancel-in-progress: ${{ github.head_ref == 'preview/focus-next-variant-c' }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source (bounded attempt)
+        id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           persist-credentials: false
+          fetch-depth: 1
+      - name: Retry checkout if needed
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify exact checked-out revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --oneline
       - name: Verify Xcode and Swift
         run: |
           xcodebuild -version
@@ -25,4 +45,62 @@ jobs:
           xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo
           -configuration Debug -sdk iphonesimulator
           -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/nexdo-preview-build"
           CODE_SIGNING_ALLOWED=NO build
+      - name: Capture Meera Today screenshots in light and dark modes
+        if: github.head_ref == 'preview/focus-next-variant-c'
+        timeout-minutes: 12
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; phones=[x for k,v in reversed(list(d.items())) if "iOS" in k for x in v if x["name"].startswith("iPhone")]; print(next((x["udid"] for x in phones if "Pro Max" in x["name"]), phones[0]["udid"]))')
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b
+          APP=$(find "$RUNNER_TEMP/nexdo-preview-build/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$APP"
+          xcrun simctl install "$SIM" "$APP"
+          mkdir -p "$RUNNER_TEMP/meera-screenshots"
+          for MODE in light dark; do
+            xcrun simctl terminate "$SIM" com.pinslots.nexdo || true
+            xcrun simctl ui "$SIM" appearance "$MODE"
+            xcrun simctl launch "$SIM" com.pinslots.nexdo -today-design-preview -meera-thumbnail-preview -nexdo.appearance system
+            sleep 25
+            xcrun simctl io "$SIM" screenshot "$RUNNER_TEMP/meera-screenshots/Meera-$MODE.png"
+          done
+      - name: Save Meera Today screenshots
+        if: ${{ always() && github.head_ref == 'preview/focus-next-variant-c' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: meera-thumbnail-light-dark
+          path: ${{ runner.temp }}/meera-screenshots
+          if-no-files-found: ignore
+      - name: Validate Focus Next preview in light and dark modes
+        if: github.head_ref == 'preview/focus-next-variant-c'
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in reversed(list(d.items())) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcodebuild -project ios/Nexdo.xcodeproj -scheme Nexdo \
+            -configuration Debug -destination "platform=iOS Simulator,id=$SIM" \
+            -derivedDataPath "$RUNNER_TEMP/nexdo-preview-build" \
+            -only-testing:NexdoMomentUITests/FocusNextVariantCUITests \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/focus-next.xcresult" test
+      - name: Save Focus Next simulator results
+        if: ${{ always() && github.head_ref == 'preview/focus-next-variant-c' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: focus-next-light-dark
+          path: ${{ runner.temp }}/focus-next.xcresult
+          if-no-files-found: ignore
+  preview-quota:
+    if: github.head_ref == 'preview/focus-next-variant-c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify preview-only quota exemption and production fallback
+        run: npm test -- src/server/ai-quota.test.ts src/app/api/assistant/preview-quota.integration.test.ts

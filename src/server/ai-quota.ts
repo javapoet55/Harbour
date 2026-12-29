@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { fromZonedTime } from 'date-fns-tz';
 import { prisma } from '@/server/db';
 import { log } from '@/lib/logger';
@@ -46,6 +47,19 @@ function effectiveLimit(feature: AiFeature, bonus = 0) {
   return aiDailyLimit(feature) + (feature === 'live_brief' ? Math.max(0, bonus) : 0);
 }
 
+// Fast Preview uses the development service. The ID comes from requireUser,
+// never request metadata. A missing or expired server grant fails closed.
+function unlimitedPreviewQuestions(userId: string, feature: AiFeature, now: Date) {
+  if (feature !== 'assistant' || !userId) return false;
+  const account = process.env.NEXDO_PREVIEW_ASSISTANT_ACCOUNT_SHA256;
+  const until = process.env.NEXDO_PREVIEW_ASSISTANT_UNTIL;
+  return process.env.RAILWAY_ENVIRONMENT_ID === '87ef667d-83c1-4e44-b999-da36996d4cfd'
+    && process.env.APP_URL?.replace(/\/$/, '') === 'https://app-dev.nexdoapp.com'
+    && !!account && createHash('sha256').update(userId).digest('hex') === account
+    && !!until && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(until)
+    && Date.parse(until) > now.getTime();
+}
+
 export class AiQuotaError extends Error {
   constructor(readonly feature: AiFeature, readonly limit: number, readonly resetsAt: Date) { super('AI_DAILY_LIMIT_REACHED'); }
 }
@@ -55,6 +69,7 @@ export class AiQuotaError extends Error {
  * If the quota store cannot be reached the request is refused rather than allowed (fail closed).
  */
 export async function takeAiQuota(user: { id: string; timeZone?: string | null }, feature: AiFeature, now = new Date()) {
+  const unlimited = unlimitedPreviewQuestions(user.id, feature, now);
   let limit = aiDailyLimit(feature);
   const { day, resetsAt } = quotaDay(user.timeZone || 'UTC', now);
   const where = { userId_feature_day: { userId: user.id, feature, day } };
@@ -69,7 +84,7 @@ export async function takeAiQuota(user: { id: string; timeZone?: string | null }
         limit = effectiveLimit(feature, bonus?.count);
       }
       await tx.aiDailyUsage.upsert({ where, create: { userId: user.id, feature, day, count: 0 }, update: {} });
-      return (await tx.aiDailyUsage.updateMany({ where: { userId: user.id, feature, day, count: { lt: limit } }, data: { count: { increment: 1 } } })).count;
+      return (await tx.aiDailyUsage.updateMany({ where: { userId: user.id, feature, day, ...(unlimited ? {} : { count: { lt: limit } }) }, data: { count: { increment: 1 } } })).count;
     });
   } catch (error) {
     log('warn', 'ai_quota.store_unavailable', { feature });
@@ -79,7 +94,7 @@ export async function takeAiQuota(user: { id: string; timeZone?: string | null }
     log('info', 'ai_quota.limit_reached', { feature });
     throw new AiQuotaError(feature, limit, resetsAt);
   }
-  return { day, limit };
+  return unlimited ? { day, limit: null, unlimited: true } : { day, limit };
 }
 
 /** Gives a use back when the AI provider failed, so a person is not charged for an answer they never got. */
@@ -99,6 +114,9 @@ export async function aiQuotaStatus(user: { id: string; timeZone?: string | null
     features: (Object.keys(AI_FEATURES) as AiFeature[]).map((feature) => {
       const featureLimit = effectiveLimit(feature, used.get(bonusKey));
       const count = used.get(feature) ?? 0;
+      if (unlimitedPreviewQuestions(user.id, feature, now)) {
+        return { feature, label: AI_FEATURE_LABELS[feature], unlimited: true, used: count, limit: null, remaining: null };
+      }
       return { feature, label: AI_FEATURE_LABELS[feature], limit: featureLimit, used: count, remaining: Math.max(0, featureLimit - count) };
     }),
   };

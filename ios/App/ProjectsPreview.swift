@@ -46,6 +46,12 @@ final class ProjectsPreviewProtocol: URLProtocol, @unchecked Sendable {
         func respond(_ request: URLRequest) -> (Int, Any) {
             lock.lock(); defer { lock.unlock() }
             let path = request.url!.path; let method = request.httpMethod ?? "GET"
+            // Opt-in fixture for the Today card screenshot; the preview transport stays offline.
+            if path == "/api/live-brief", method == "GET",
+               ProcessInfo.processInfo.arguments.contains("-today-design-preview"),
+               ProcessInfo.processInfo.arguments.contains("-meera-thumbnail-preview") {
+                return (200, ["enabled": true, "persona": "meera", "owner": "preview"])
+            }
             var data = request.httpBody ?? Data()
             if let stream = request.httpBodyStream {
                 stream.open(); defer { stream.close() }
