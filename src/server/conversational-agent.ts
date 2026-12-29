@@ -364,10 +364,11 @@ export async function runConversationalAgent(userId: string, transcript: string,
   const moduleTurn = await moduleConversation(userId, transcript, confirmActionId, rejectActionId, contextActionId);
   if (moduleTurn) return moduleTurn;
   const deterministic = parseIntent(transcript);
-  // A follow-up to a task read is not a reference to an executive replan.
-  if (!context || deterministic.intent !== 'UNKNOWN') {
+  // Only a verified read can bypass executive context validation. Unknown
+  // or expired IDs still need the existing owner check for executive follow-ups.
+  if (!prior || deterministic.intent !== 'UNKNOWN') {
     const executive = await handleExecutiveTurn(userId, transcript, {
-      confirmActionId, rejectActionId, contextActionId: context ? undefined : contextActionId,
+      confirmActionId, rejectActionId, contextActionId: prior ? undefined : contextActionId,
     });
     if (executive) return executive;
   }
