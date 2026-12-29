@@ -187,46 +187,76 @@ private struct BriefReminders: View {
 private struct BriefCardLabel: View {
     let config: BriefConfiguration
     @Environment(\.dynamicTypeSize) private var typeSize
+    private let thumbnailWidth: CGFloat = 104
+    private let thumbnailMinimumHeight: CGFloat = 59
+    private let columnSpacing: CGFloat = 12
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            if config.isMeera {
-                Image("meera-thumbnail")
-                    .resizable().scaledToFill()
-                    .frame(width: 104, height: 59)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+        Group {
+            if config.isMeera && !typeSize.isAccessibilitySize {
+                // The text sets the row height; the overlay matches that exact height
+                // without letting the image inflate the card or compress the text.
+                cardText
+                    .frame(minHeight: thumbnailMinimumHeight)
+                    .padding(.leading, thumbnailWidth + columnSpacing)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geometry in
+                            meeraThumbnail(width: geometry.size.width, height: geometry.size.height)
+                        }
+                        .frame(width: thumbnailWidth)
+                        .accessibilityHidden(true)
                     }
-                    .accessibilityHidden(true)
             } else {
-                Image(systemName: "waveform.circle.fill").font(.largeTitle)
-                    .accessibilityHidden(true)
-            }
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Talk to \(config.name)").font(.headline)
-                    Text("Review your schedule and priorities")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.92))
-                    Text("Your Executive Personal Assistant")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.86))
+                // Keep the existing stacked layout for accessibility text sizes,
+                // and the existing waveform layout for other assistants.
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: columnSpacing))
+                layout {
+                    if config.isMeera {
+                        meeraThumbnail(width: thumbnailWidth, height: thumbnailMinimumHeight)
+                    } else {
+                        Image(systemName: "waveform.circle.fill").font(.largeTitle)
+                            .accessibilityHidden(true)
+                    }
+                    cardText
                 }
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
-                    .accessibilityHidden(true)
             }
         }
         .padding(12)
         .foregroundStyle(.white)
         .background(LinearGradient(colors: [Color(red: 0.1, green: 0.17, blue: 0.34), .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func meeraThumbnail(width: CGFloat, height: CGFloat) -> some View {
+        Image("meera-thumbnail")
+            .resizable().scaledToFill()
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(.white.opacity(0.35), lineWidth: 1)
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var cardText: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Talk to \(config.name)").font(.headline)
+                Text("Review your schedule and priorities")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.92))
+                Text("Your Executive Personal Assistant")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.86))
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+        }
     }
 }
 
