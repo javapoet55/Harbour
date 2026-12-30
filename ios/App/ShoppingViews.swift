@@ -76,6 +76,8 @@ private struct NewRecurringTask:View {
     }
 }
 struct ShoppingHome: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var refreshCycle = ShoppingRefreshCycle()
     @Environment(AppModel.self) private var model
     @ObservedObject var store: ShoppingStore
     @State private var create = false
@@ -137,7 +139,16 @@ struct ShoppingHome: View {
             .navigationDestination(isPresented: Binding(get: { created != nil && !create }, set: { if !$0 { created = nil } })) {
                 if let created { ShoppingDetail(store: store, initial: created, openSettings: true) }
             }
-            .refreshable { await store.refresh() }.task { store.prepareCache(model.profile?.id);await store.refresh() }
+            .refreshable { await store.refresh() }
+            .onChange(of: phase) { _, next in
+                if next == .background { refreshCycle.enterBackground() }
+                if next == .active { refreshCycle.enterForeground() }
+            }
+            .task(id: refreshCycle.generation) {
+                guard let account = model.profile?.id else { return }
+                store.prepareCache(account)
+                await store.refresh()
+            }
     }
 }
 private func listTile(_ symbol: String, color: Color) -> some View {
@@ -1042,9 +1053,15 @@ private struct ShoppingShare:View {
         Section("Share via Messages, Mail, or another app"){ShareLink(item:list.shareText){Label("Share list as text",systemImage:"square.and.arrow.up")}}
         Section("Scheduled sharing"){NavigationLink("Weekly email to store manager"){ShoppingEmailView(store:store,list:list)}}
         Section("View-only link"){
-            Text("Anyone with the link can view this list and its edits. The link stays with this trip; next week’s list needs a new link. Revoke it whenever you like.").font(.caption)
-            if let url {ShareLink(item:url){Label("Share Link",systemImage:"link")};Button("Revoke Link",role:.destructive){Task{if let saved=await store.action("revoke",list:list,input:[String:String]()){list=saved;self.url=nil;onUpdate(saved)}}}.disabled(store.busy)}
-            else{Button("Create Share Link"){Task{if let saved=await store.action("share",list:list,input:[String:String]()){list=saved;onUpdate(saved);updateURL()}}}.disabled(store.busy)}
+            if let token = list.shareToken {
+                Text(token.hasPrefix("all-")
+                     ? "Anyone with this link can view all items, their notes and future edits for this trip. Revoke it at any time."
+                     : "Anyone with this link can view checked items and their notes only. Unchecked items are hidden.").font(.caption)
+            } else {
+                Text("Request a read-only link for all items, notes and future edits for this trip. Check what the link includes before sharing. You can revoke it at any time.").font(.caption)
+            }
+            if let url {Link("Open read-only link",destination:url);ShareLink(item:url){Label("Share Link",systemImage:"link")};Button("Revoke Link",role:.destructive){Task{if let saved=await store.action("revoke",list:list,input:[String:String]()){list=saved;self.url=nil;onUpdate(saved)}}}.disabled(store.busy)}
+            else{Button("Create Share Link"){Task{if let saved=await store.action("share",list:list,input:["scope":"all"]){list=saved;onUpdate(saved);updateURL()}}}.disabled(store.busy)}
         }
         if let error=store.error{Text(error).foregroundStyle(.red)}
     }.navigationTitle("Share List").task{updateURL()}

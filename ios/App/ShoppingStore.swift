@@ -2,7 +2,7 @@ import SwiftUI
 
 struct TripInvite:Codable,Identifiable,Sendable {let id:String,name:String,title:String,role:String}
 struct ShoppingSnapshot:Codable,Sendable {let lists:[GroceryList];var invites:[TripInvite]?}
-struct ShoppingResult:Decodable,Sendable {var list:GroceryList?;var items:[GroceryItem]?;var revision:Int?}
+struct ShoppingResult:Decodable,Sendable {var invitationEmail:String?;var list:GroceryList?;var items:[GroceryItem]?;var revision:Int?}
 struct ShoppingInput:Encodable {
     var budgetCents:Int?
     var title:String;var date:String;var timeZone:String;var weekly:Bool;var items:[GroceryItem]
@@ -42,11 +42,14 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
         photoCache?.update(active, writePhotos: writePhotos)
         try? JSONEncoder().encode(active).write(to:cacheURL,options:[.atomic,.completeFileProtection])
     }
+    private var refreshNumber = 0
     func refresh() async {
+        refreshNumber += 1
+        let requestNumber = refreshNumber
+        let accountCache = cacheURL
         do{
-            let accountCache = cacheURL
             let snapshot:ShoppingSnapshot=try await api.request("/api/shopping?view=mobile")
-            guard accountCache == cacheURL else { return }
+            guard !Task.isCancelled, requestNumber == refreshNumber, accountCache == cacheURL else { return }
             invites=snapshot.invites ?? []
             // Photos already loaded still belong to a list whose revision has not moved.
             let known=Dictionary(lists.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
@@ -70,6 +73,7 @@ private struct ShoppingAlternativeInput:Encodable {let name:String;let category:
             error=nil
         }
         catch{
+            guard !Task.isCancelled, requestNumber == refreshNumber, accountCache == cacheURL else { return }
             if error is URLError,lists.isEmpty,let cacheURL,let data=try? Data(contentsOf:cacheURL),let cached=try? JSONDecoder().decode([GroceryList].self,from:data){lists=cached}
             self.error=error.localizedDescription
         }

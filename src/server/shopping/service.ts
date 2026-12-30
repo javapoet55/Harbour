@@ -92,7 +92,9 @@ export async function shoppingAction(userId:string,raw:unknown,idempotencyKey?:s
   const list=await tx.shoppingList.findFirst({where:{id:p.id,...(p.operation==='save'?editAccess(userId):{userId})},include:{items:{orderBy:{sortOrder:'asc'},omit:{imageData:!photos}}}});
   if(!list)throw new MomentError('List not found.',404);
   if(p.operation==='share'){
-   await tx.shoppingList.update({where:{id:list.id},data:{shareToken:list.shareToken??randomBytes(32).toString('hex')}});return {list:await savedList(tx,list.id,light)};
+   const all=z.object({scope:z.literal('all')}).safeParse(p.input).success;
+   if(!list.shareToken)await tx.shoppingList.updateMany({where:{id:list.id,userId,shareToken:null},data:{shareToken:(all?'all-':'')+randomBytes(32).toString('hex')}});
+   return {list:await savedList(tx,list.id,light)};
   }
   if(p.operation==='revoke'){await tx.shoppingList.update({where:{id:list.id},data:{shareToken:null}});return {list:await savedList(tx,list.id,light)};}
   // Deleting expresses the owner's intent regardless of which device last edited the list.

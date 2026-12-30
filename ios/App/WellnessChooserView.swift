@@ -58,7 +58,7 @@ struct WellnessChooserView: View {
             case .moments:
                 NavigationStack { ImportantMomentsView().toolbar { ToolbarItem(placement: .cancellationAction) { backButton } } }
             case .shopping:
-                WellnessShoppingDestination(api: model.momentAPI)
+                WellnessShoppingDestination(api: model.momentAPI).id(model.profile?.id)
             }
     }
     private var backButton: some View { Button { destination = nil } label: { Label("Back", systemImage: "chevron.left") } }
