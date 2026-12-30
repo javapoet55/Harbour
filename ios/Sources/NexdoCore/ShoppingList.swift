@@ -325,3 +325,17 @@ extension Array where Element == GroceryItem {
         }
     }
 }
+
+/// Reload My Lists once after leaving the app, ignoring transient interruptions.
+struct ShoppingRefreshCycle {
+    private var backgrounded = false
+    private(set) var generation = 0
+
+    mutating func enterBackground() { backgrounded = true }
+
+    mutating func enterForeground() {
+        guard backgrounded else { return }
+        backgrounded = false
+        generation += 1
+    }
+}

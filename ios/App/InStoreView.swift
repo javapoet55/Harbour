@@ -72,6 +72,7 @@ struct InStoreView<Status: View>: View {
   @ViewBuilder let status: () -> Status
   @Environment(\.scenePhase) private var phase
   @Environment(\.colorScheme) private var scheme
+  @ScaledMetric(relativeTo: .footnote) private var subtotalSize: CGFloat = 13 * 1.2
   @AppStorage("shopping.liveTranscriptionEnabled") private var consent = true
   @StateObject private var search = ListSearch()
   @State private var inCart = false
@@ -182,11 +183,11 @@ struct InStoreView<Status: View>: View {
           details = true
         } label: {
           HStack(spacing: 4) {
-            Text(
-              "Priced subtotal \((Double(totals.total) / 100).formatted(.currency(code: "USD")))  ·  \(totals.missing) unpriced"
-            )
+            let amount = (Double(totals.total) / 100).formatted(.currency(code: "USD"))
+            Text("Subtotal \(amount)")
+              .font(.system(size: subtotalSize, weight: .medium))
             Image(systemName: "chevron.right").font(.caption2.bold())
-          }.font(.footnote.weight(.medium)).foregroundStyle(green)
+          }.foregroundStyle(green)
         }
       }.lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 9)
       Image("instore-bag").resizable().scaledToFit()
