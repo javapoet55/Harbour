@@ -49,11 +49,7 @@ struct AskAILandingView: View {
                 }
             }
             VStack(spacing: 8) {
-                let needsVoiceOptIn = !model.aiConsent || !model.voiceConsent
-                Button {
-                    if needsVoiceOptIn { model.allowAskByVoice() }
-                    voice()
-                } label: {
+                Button(action: voice) {
                     VStack(spacing: 8) {
                         HStack(spacing: 12) {
                             waveform
@@ -62,9 +58,7 @@ struct AskAILandingView: View {
                             waveform
                         }
                         Text("Ask by Voice").font(.system(size: voiceTitleSize, weight: .semibold))
-                        Text(needsVoiceOptIn
-                            ? "Tap to share your first name, question and relevant account details with OpenAI for AI voice replies. Your iPhone transcribes speech and saves your greeting."
-                            : "Tap mic to start a voice conversation")
+                        Text("Tap to share your question for voice replies. Your iPhone transcribes speech.")
                             .font(.caption).foregroundStyle(Color.nexdoSecondary)
                     }
                     .multilineTextAlignment(.center)

@@ -1448,7 +1448,9 @@ private struct TodayView: View {
                 let appointments = rows.filter { $0.task == nil }.count
                 let attention = model.todayAttention(queue: queue, at: context.date)
                 ScrollView {
-                    LazyVStack(spacing: 16) {
+                    // Measure the short dashboard up front so scrolling to Focus next
+                    // never replaces an estimated schedule height with its actual height.
+                    VStack(spacing: 16) {
                         TodayTopBar(
                             name: model.profile?.name ?? "",
                             temperature: nil,

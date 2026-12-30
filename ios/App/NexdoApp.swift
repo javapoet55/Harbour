@@ -21,6 +21,10 @@ enum AppEnvironment {
 struct NexdoApp: App {
     init() {
         AppPerformance.start()
+        // Remove the retired Build 124 on-device greeting, including on an in-place update.
+        if let file = AskWelcomeCache.device?.file.appendingPathExtension("task-local-v1") {
+            try? FileManager.default.removeItem(at: file)
+        }
         AppReviewPromptStore.shared.recordFirstLaunch()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-reset-install-introduction") {
@@ -309,14 +313,17 @@ final class AppModel {
     }
     private struct Ignore: Decodable, Sendable {}
 
-    func perform(errorMessage: String? = nil, _ action: () async throws -> Void) async {
+    func perform(errorMessage: String? = nil, presentFailure: Bool = true, _ action: () async throws -> Void) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do { try await action() }
         catch is CancellationError { return }
         catch APIError.signedOut { await reset(); error = "Please sign in again. Your session ended or the credentials were incorrect." }
-        catch { self.error = errorMessage ?? (tasksLoadFailed ? "Couldn’t load your tasks. Please refresh to try again." : error.localizedDescription) }
+        catch {
+            guard presentFailure else { return }
+            self.error = errorMessage ?? (tasksLoadFailed ? "Couldn’t load your tasks. Please refresh to try again." : error.localizedDescription)
+        }
     }
     /// Returns the account to verify when the server requires the emailed code before signing in.
     func login(email: String, password: String) async -> PendingEmailVerification? {
@@ -1448,7 +1455,7 @@ final class AppModel {
         }
         return succeeded
     }
-    func ask(_ text: String, accept: Bool? = nil) async -> Bool {
+    func ask(_ text: String, accept: Bool? = nil, fromVoice: Bool = false) async -> Bool {
         guard aiConsent, !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 4000 else { return false }
         if accept == nil, contextID == nil, profile != nil, let previous = turn,
            let request = AskTaskReadback.request(text), var list = taskReadback,
@@ -1463,7 +1470,9 @@ final class AppModel {
         let proposal = turn?.confirmation?.actionId
         if accept != nil && proposal == nil { return false }
         var succeeded = false
-        await perform(errorMessage: "Nexdo couldn’t complete that request. Please try again.") {
+        // Voice owns its retry UI. A root alert would surface after the cover closes.
+        // Authentication failures still go through the shared signed-out handler.
+        await perform(errorMessage: "Nexdo couldn’t complete that request. Please try again.", presentFailure: !fromVoice) {
             let request = AssistantRequest(transcript: text, contextActionId: contextID, confirmActionId: accept == true ? proposal : nil, rejectActionId: accept == false ? proposal : nil)
             let result: AssistantTurn = try await assistantResponse {
                 // Use the same authenticated, timezone-aware list as Today. Older
