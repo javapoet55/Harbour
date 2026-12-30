@@ -29,7 +29,7 @@ const input = {
   budgetCents: 2500,
   items: [
     { id: randomUUID(), name: 'Milk', priceCents: 500, quantity: '2', checked: true },
-    { id: randomUUID(), name: 'Rice', checked: false },
+    { id: randomUUID(), name: 'Rice', checked: false, notes: 'Long grain' },
   ],
 };
 async function create() {
@@ -158,7 +158,7 @@ it('keeps the in-app invitation on simulated mail failure', async () => {
 it('renders all items only for explicitly created full links and stops serving revoked links', async () => {
   const { id } = await create();
   const share = async (scope?: string) => {
-    const r = await shoppingAction(a, { operation: 'share', id, input: { scope } });
+    const r = await shoppingAction(a, { operation: 'share', id, light: 'logos', input: { scope } });
     if (!('list' in r) || !r.list?.shareToken) throw Error();
     return r.list.shareToken;
   };
@@ -168,12 +168,14 @@ it('renders all items only for explicitly created full links and stops serving r
   expect(await share('all')).toBe(legacy);
   expect(await read(legacy)).toContain('Milk');
   expect(await read(legacy)).not.toContain('Rice');
+  expect(await read(legacy)).not.toContain('Long grain');
   await expect(read('all-' + legacy)).rejects.toThrow();
   await shoppingAction(a, { operation: 'revoke', id });
   const token = await share('all');
   expect(shareUrl('https://dev.example/', token)).toBe('https://dev.example/shared/shopping/' + token);
   const html = await read(token);
   expect(html).toContain('Rice');
+  expect(html).toContain('Long grain');
   expect(html).toContain('Milk');
   expect(html).toContain('View only');
   await shoppingAction(a, { operation: 'revoke', id });
