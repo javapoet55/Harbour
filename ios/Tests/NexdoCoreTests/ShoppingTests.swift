@@ -159,3 +159,17 @@ import Testing
     #expect(items.map(\.category) == ["Lentils", "Pulses", "Dairy & Eggs"])
     #expect(GroceryItem.categoryOptions(items, startingWith:["Dairy & Eggs"]) == ["Dairy & Eggs", "Lentils", "Pulses"])
 }
+
+@Test func shoppingRefreshesOncePerBrowserRoundTrip() {
+    var cycle = ShoppingRefreshCycle()
+    cycle.enterForeground()
+    #expect(cycle.generation == 0)
+    for trip in 1...2 {
+        cycle.enterBackground()
+        cycle.enterBackground()
+        #expect(cycle.generation == trip - 1)
+        cycle.enterForeground()
+        cycle.enterForeground()
+        #expect(cycle.generation == trip)
+    }
+}

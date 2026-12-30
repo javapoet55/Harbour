@@ -24,11 +24,13 @@ struct FamilyCommand: Encodable {
   var alerts: Bool?
 }
 extension ShoppingStore {
-  func family(_ id: String, _ command: FamilyCommand) async throws {
+  @discardableResult
+  func family(_ id: String, _ command: FamilyCommand) async throws -> String? {
     let body = ShoppingEnvelope(operation: "family", id: id, revision: nil, input: command)
-    let _: ShoppingResult = try await api.request(
+    let result: ShoppingResult = try await api.request(
       "/api/shopping", method: "POST", body: JSONEncoder().encode(body))
     await refresh()
+    return result.invitationEmail
   }
 }
 struct ShoppingInvitations: View {
@@ -142,6 +144,8 @@ struct TripTools: View {
   @State private var showRecipeInfo = false
   @State private var recipeSession = UUID()
   @State private var voice = false
+  @State private var shareAfterDismiss = false
+  @State private var invitationStatus = ""
   @State private var busy = false
   @State private var edit = true
   @State private var base = 0
@@ -215,7 +219,12 @@ struct TripTools: View {
       }
       .sheet(item: Binding<TripPanel?>(
         get: { panel == .cart ? nil : panel }, set: { if panel != .cart { panel = $0 } }
-      )) { kind in
+      ), onDismiss: {
+        if shareAfterDismiss {
+          shareAfterDismiss = false
+          share()
+        }
+      }) { kind in
         NavigationStack {
           Form {
             if !message.isEmpty { Text(message).foregroundStyle(.red) }
@@ -231,6 +240,7 @@ struct TripTools: View {
             }
         }.onAppear {
           input = ""
+          invitationStatus = ""
           message = ""
           recipeSession = UUID()
           dietary = ""
@@ -375,7 +385,16 @@ struct TripTools: View {
   }
   private func command(_ value: FamilyCommand) {
     run {
-      try await store.family(list.id, value)
+      invitationStatus = ""
+      let delivery = try await store.family(list.id, value)
+      if value.action == "invite" {
+        switch delivery {
+        case "sent": invitationStatus = "Invitation sent by email and available in My Lists."
+        case "limited": invitationStatus = "Invitation in My Lists. Email limit reached. Try again later."
+        case "unavailable": invitationStatus = "Invitation in My Lists. Email could not be sent. Try again later."
+        default: invitationStatus = "Invitation available in My Lists."
+        }
+      }
       if let current = store.lists.first(where: { $0.id == list.id }) { list = current }
       input = ""
       retry += 1
@@ -384,18 +403,19 @@ struct TripTools: View {
   @ViewBuilder private var family: some View {
     if owner {
       Section("Invite a NexDo member") {
-        TextField("Verified email", text: $input).keyboardType(.emailAddress)
+        TextField("Verified email", text: $input).keyboardType(.emailAddress).autocorrectionDisabled().disabled(busy)
           .textInputAutocapitalization(.never)
         Toggle(edit ? "Can edit" : "View only", isOn: $edit)
         Text(
           "Invitations appear in My Lists. Editors can change items included in scheduled emails."
         ).font(.caption)
         Button("Send invitation") {
-          command(.init(action: "invite", email: input, role: edit ? "edit" : "view"))
-        }.disabled(input.isEmpty || busy)
+          command(.init(action: "invite", email: input.trimmingCharacters(in: .whitespacesAndNewlines), role: edit ? "edit" : "view"))
+        }.disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+        if !invitationStatus.isEmpty { Text(invitationStatus).font(.callout) }
         Button("Share text or read-only link") {
+          shareAfterDismiss = true
           panel = nil
-          share()
         }
       }
     }
