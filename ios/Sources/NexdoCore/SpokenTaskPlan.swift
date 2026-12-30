@@ -174,8 +174,8 @@ enum CalendarConflictChoice: Equatable {
             " What other time would you like? You can also say cancel."
     }
 
-    static let prompt = "This time conflicts with your schedule. What would you like to do? Say save anyway, dictate again, or cancel."
-    static let retry = "I didn’t catch that. Please say save anyway, dictate again, or cancel."
+    static let prompt = "That time conflicts. I couldn’t confirm a nearby opening. What other time would you like? Say a time with AM or PM, save anyway, or cancel."
+    static let retry = "Please say a different time with AM or PM, save anyway, or cancel."
 
     init(_ words: String) {
         let command = words.lowercased().split { $0.isWhitespace || $0.isPunctuation }.joined(separator: " ")
@@ -188,6 +188,105 @@ enum CalendarConflictChoice: Equatable {
             self = .cancel
         default: self = .unclear
         }
+    }
+}
+
+// Working-hour suggestions can be empty for evening appointments. Query only
+// the window needed to check full-length alternatives around the requested time.
+struct NearbyCalendarTimes {
+    private let start: Date
+    private let duration: TimeInterval
+    private let from: Date
+    private let to: Date
+
+    init?(_ event: SpokenCalendarPlan.Appointment, zone: TimeZone, now: Date = Date()) {
+        guard let start = ServerDate.parse(event.startAt), let end = ServerDate.parse(event.endAt) else { return nil }
+        self.init(start: start, end: end, zone: zone, now: now)
+    }
+
+    init?(start: Date, end: Date, zone: TimeZone, now: Date = Date()) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard start > now, end > start, let day = calendar.dateInterval(of: .day, for: start),
+              end <= day.end else { return nil }
+        self.start = start
+        duration = end.timeIntervalSince(start)
+        from = max(now, day.start, start.addingTimeInterval(-10800))
+        to = min(day.end, end.addingTimeInterval(10800))
+    }
+
+    static func clockReply(_ words: String, original: Date, zone: TimeZone) -> Date? {
+        let hours = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+        let text = words.lowercased()
+            .replacingOccurrences(of: #"(?<=\d)\.(?=\d{2}\b|\d{2}[ap])"#, with: ":", options: .regularExpression)
+            .replacingOccurrences(of: ".", with: "")
+            .split(whereSeparator: \.isWhitespace)
+            .map { word in hours.firstIndex(of: String(word)).map { String($0 + 1) } ?? String(word) }
+            .joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+        guard let match = text.wholeMatch(of: #/(?:(?:at|try|make it|how about|change it to|move it to) )?(0?[1-9]|1[0-2])(?::([0-5][0-9]))? ?([ap]) ?m(?: instead| please)?/#),
+              let hour = Int(match.1) else { return nil }
+        let minute = match.2.flatMap { Int($0) } ?? 0
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let clock = hour % 12 + (match.3 == "p" ? 12 : 0)
+        guard let start = calendar.date(bySettingHour: clock, minute: minute, second: 0,
+                                        of: original, matchingPolicy: .strict),
+              calendar.isDate(start, inSameDayAs: original),
+              !calendar.isDate(start, equalTo: original, toGranularity: .minute),
+              calendar.date(bySettingHour: clock, minute: minute, second: 0, of: original,
+                            matchingPolicy: .strict, repeatedTimePolicy: .last) == start else { return nil }
+        return start
+    }
+
+    var arguments: [String: String] {
+        let iso = ISO8601DateFormatter()
+        return ["from": iso.string(from: from), "to": iso.string(from: to)]
+    }
+
+    private struct Schedule: Decodable {
+        struct Event: Decodable { let startAt, endAt: String }
+        struct TaskBlock: Decodable { let startAt: String; let durationMin: Int }
+        let success: Bool
+        let events: [Event]
+        let tasks: [TaskBlock]
+        let warnings: [String]?
+        let truncated: Bool?
+    }
+
+    func suggestions(_ data: Data, focusUntil: Date?, now: Date = Date()) -> [String] {
+        guard let schedule = try? JSONDecoder().decode(Schedule.self, from: data),
+              schedule.success, schedule.truncated != true, schedule.warnings?.isEmpty != false else { return [] }
+        var busy: [DateInterval] = []
+        for event in schedule.events {
+            guard let a = ServerDate.parse(event.startAt), let b = ServerDate.parse(event.endAt), b > a else { return [] }
+            busy.append(DateInterval(start: a, end: b))
+        }
+        for task in schedule.tasks {
+            guard let a = ServerDate.parse(task.startAt), task.durationMin > 0 else { return [] }
+            busy.append(DateInterval(start: a, duration: Double(task.durationMin) * 60))
+        }
+        // An unexplained conflict may be an active focus session on another device.
+        guard busy.contains(where: { $0.start < start.addingTimeInterval(duration) && $0.end > start })
+                || (focusUntil ?? now) > start else { return [] }
+        var candidates: [Date] = []
+        let earliest = max(from, focusUntil ?? now, now)
+        var time = Date(timeIntervalSince1970: ceil(earliest.timeIntervalSince1970 / 900) * 900)
+        while time.addingTimeInterval(duration) <= to {
+            let finish = time.addingTimeInterval(duration)
+            if time > now, time != start, !busy.contains(where: { $0.start < finish && $0.end > time }) {
+                candidates.append(time)
+            }
+            time.addTimeInterval(900)
+        }
+        let earlier = candidates.last { $0 < start }
+        let later = candidates.first { $0 > start }
+        var picks = [earlier, later].compactMap { $0 }
+        if let first = picks.first, picks.count == 1 {
+            let others = candidates.filter { abs($0.timeIntervalSince(first)) >= duration }
+            if let next = earlier == nil ? others.first : others.last { picks.append(next) }
+        }
+        let iso = ISO8601DateFormatter()
+        return picks.sorted().map { iso.string(from: $0) }
     }
 }
 
@@ -213,24 +312,9 @@ struct SpokenCalendarPlan: Decodable, Sendable {
         // Only a final, unambiguous clock reply may change the draft. Keep
         // the original local day, duration and details. Never inherit approval.
         func movingAfterDuplicate(_ words: String, in zone: TimeZone, now: Date = Date()) -> Appointment? {
-            let hours = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
-            let text = words.lowercased().replacingOccurrences(of: ".", with: "")
-                .split(whereSeparator: \.isWhitespace)
-                .map { word in hours.firstIndex(of: String(word)).map { String($0 + 1) } ?? String(word) }
-                .joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
-            guard let match = text.wholeMatch(of: #/(?:(?:at|try|make it|how about|change it to|move it to) )?(0?[1-9]|1[0-2])(?::([0-5][0-9]))? ?([ap]) ?m(?: instead| please)?/#),
-                  let hour = Int(match.1), let original = ServerDate.parse(startAt) else { return nil }
-            let minute = match.2.flatMap { Int($0) } ?? 0
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = zone
-            let clock = hour % 12 + (match.3 == "p" ? 12 : 0)
-            guard let start = calendar.date(bySettingHour: clock, minute: minute, second: 0,
-                                            of: original, matchingPolicy: .strict),
-                  calendar.isDate(start, inSameDayAs: original),
-                  !calendar.isDate(start, equalTo: original, toGranularity: .minute),
-                  calendar.date(bySettingHour: clock, minute: minute, second: 0, of: original,
-                                matchingPolicy: .strict, repeatedTimePolicy: .last) == start else { return nil }
-            return moving(to: ISO8601DateFormatter().string(from: start), now: now)
+            guard let original = ServerDate.parse(startAt),
+                  let date = NearbyCalendarTimes.clockReply(words, original: original, zone: zone) else { return nil }
+            return moving(to: ISO8601DateFormatter().string(from: date), now: now)
         }
 
         func displayRange(in zone: TimeZone) -> String? {
@@ -311,6 +395,25 @@ enum AskReplyVoice: String {
 
     static func farewell(_ name: String) -> String {
         safeFirstName(name).map { "Bye, \($0)!" } ?? "Bye!"
+    }
+
+    // Only vary the spoken line. Keep names in captions and the profile intact.
+    static func warmFarewell(_ line: String, name: String) -> String {
+        guard let first = safeFirstName(name), let last = first.last,
+              line == farewell(name) || line == taskFarewell(name) else { return line }
+        let ending = last.lowercased()
+        let goodbye = ["a", "i", "o", "u"].contains(ending)
+            ? "Bye, \(first)\(String(repeating: ending, count: 3))!"
+            : "Byee, \(first)!"
+        return String(line.dropLast(farewell(name).count)) + goodbye
+    }
+
+    static func calendarCheckIn(_ name: String) -> String {
+        "Hi \(safeFirstName(name) ?? "there"), are you there?"
+    }
+
+    static func taskFarewell(_ name: String) -> String {
+        "You’re all set. " + farewell(name)
     }
 
     private static func safeFirstName(_ name: String) -> String? {

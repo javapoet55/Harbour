@@ -251,12 +251,15 @@ import Testing
     let event = SpokenCalendarPlan.Appointment(title: "Go for shopping", startAt: "2026-12-25T16:00:00-08:00",
         endAt: "2026-12-25T16:45:00-08:00", location: "Market", notes: "Bring bags", allowScheduleConflict: true)
     let now = try #require(ServerDate.parse("2026-12-25T15:03:00-08:00"))
-    for words in ["5:30 PM", "at 5:30 p.m.", "Make it 5:30 PM instead."] {
+    for words in ["5:30 PM", "5.30 pm", "5.30p.m.", "at 5:30 p.m.", "Make it 5:30 PM instead."] {
         let moved = try #require(event.movingAfterDuplicate(words, in: zone, now: now))
         #expect(moved.startAt == "2026-12-26T01:30:00Z" && moved.endAt == "2026-12-26T02:15:00Z")
         #expect(moved.allowScheduleConflict == nil && moved.title == event.title)
         #expect(moved.notes == event.notes && moved.location == event.location)
     }
+    #expect(event.movingAfterDuplicate("7.30 pm", in: zone, now: now)?.startAt == "2026-12-26T03:30:00Z")
+    #expect(AskReplyVoice.calendarCheckIn("Sri Kumar") == "Hi Sri, are you there?")
+    #expect(AskReplyVoice.calendarCheckIn("a@example.com") == "Hi there, are you there?")
     #expect(event.movingAfterDuplicate("five PM", in: zone, now: now)?.startAt == "2026-12-26T01:00:00Z")
     for words in ["yes", "save anyway", "4 PM", "3 pm", "5", "5:30", "cancel", "not 5 PM", "5 PM tomorrow"] {
         #expect(event.movingAfterDuplicate(words, in: zone, now: now) == nil)
@@ -270,6 +273,9 @@ import Testing
     #expect(AskReplyVoice.farewell(" Sri Kumar ") == "Bye, Sri!")
     #expect(AskReplyVoice.farewell("qa@example.test") == "Bye!")
     #expect(AskReplyVoice.farewell("") == "Bye!")
+    #expect(AskReplyVoice.taskFarewell(" Sri Kumar ") == "You’re all set. Bye, Sri!")
+    #expect(AskReplyVoice.taskFarewell("") == "You’re all set. Bye!")
+    #expect(AskReplyVoice.taskFarewell("qa@example.test") == "You’re all set. Bye!")
     for phrase in ["I am done.", "I'm done", "That’s all", "That is all", "Bye!"] {
         #expect(SpokenTurn(phrase).endsSession)
     }
@@ -307,4 +313,27 @@ import Testing
         #expect(!SpokenTurn(phrase).endsAskSession)
     }
     #expect(!SpokenTurn("Thank you").endsSession)
+}
+
+@Test func calendarEveningConflictChecksWholeDurationAndFocus() throws {
+    let event = SpokenCalendarPlan.Appointment(title: "Meet Mark", startAt: "2026-12-30T03:00:00Z",
+        endAt: "2026-12-30T03:30:00Z", location: "", notes: "")
+    let now = try #require(ServerDate.parse("2026-12-30T02:10:00Z"))
+    let zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let window = try #require(NearbyCalendarTimes(event, zone: zone, now: now))
+    let data = Data(#"{"success":true,"tasks":[{"startAt":"2026-12-30T03:45:00Z","durationMin":30}],"events":[{"startAt":"2026-12-30T03:00:00Z","endAt":"2026-12-30T03:30:00Z"}]}"#.utf8)
+    #expect(window.suggestions(data, focusUntil: nil, now: now) == ["2026-12-30T02:30:00Z", "2026-12-30T04:15:00Z"])
+    let focus = try #require(ServerDate.parse("2026-12-30T02:50:00Z"))
+    #expect(window.suggestions(data, focusUntil: focus, now: now) == ["2026-12-30T04:15:00Z", "2026-12-30T04:45:00Z"])
+    for response in [#"{"success":false}"#, #"{"success":true,"tasks":[],"events":[]}"#, #"{"success":true,"tasks":[],"events":[],"truncated":true}"#] {
+        #expect(window.suggestions(Data(response.utf8), focusUntil: nil, now: now).isEmpty)
+    }
+}
+
+@Test func warmFarewellPreservesDisplayedName() {
+    let caption = AskReplyVoice.taskFarewell("Sri Kumar")
+    #expect(caption == "You’re all set. Bye, Sri!")
+    #expect(AskReplyVoice.warmFarewell(caption, name: "Sri Kumar") == "You’re all set. Bye, Sriiii!")
+    #expect(AskReplyVoice.warmFarewell("Bye, Sam!", name: "Sam") == "Byee, Sam!")
+    #expect(AskReplyVoice.warmFarewell("Bye!", name: "qa@example.com") == "Bye!")
 }

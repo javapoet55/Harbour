@@ -38,6 +38,6 @@ final class VoiceToolExecutor: VoiceToolExecuting {
             do { return try await model.executeVoiceTool(name: name, arguments: arguments, sessionID: sessionID, callID: callID, foodOnly: true) }
             catch { return Data("{\"success\":false,\"error\":\"Food lookup unavailable. Explain the missing information; do not invent product facts.\"}".utf8) }
         }
-        return try await model.executeVoiceTool(name: name, arguments: arguments, sessionID: sessionID, callID: callID, calendarOnly: calendarOnly, foodOnly: foodOnly, projectID: projectID)
+        return try await model.executeVoiceTool(name: name, arguments: arguments, sessionID: sessionID, callID: callID, calendarOnly: calendarOnly, foodOnly: foodOnly, projectID: name == "get_schedule" ? nil : projectID)
     }
 }

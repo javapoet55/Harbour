@@ -146,7 +146,7 @@ private struct VoiceConversationView: View {
                 ScrollView {
                     VStack(spacing: 18) {
                         Text(foodContext != nil ? "Ask about your food" : calendarOnly ? "Speak your appointment" : askMode ? "Ask Nexdo anything" : "Speak your task").font(.largeTitle.bold()).multilineTextAlignment(.center)
-                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Include the date and start time. Default duration: 30 minutes." : askMode ? "Ask about tasks, calendar, important moments, or shopping lists. Keep talking to plan or make changes." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
+                        Text(foodContext != nil ? "Compare \(foodContext!.original.name) and \(foodContext!.alternative.name). Ask about nutrition, ingredients, or allergies." : calendarOnly ? "Include the date and start time. Default duration: 30 minutes." : askMode ? "Plan or make changes to your schedule by Voice." : spoken.limitReached ? "Tap Done to return to Tasks. You can still add a task manually." : "Say one task, then pause. I’ll save it automatically and listen for the next one.")
                             .foregroundStyle(Color.nexdoSecondary).multilineTextAlignment(.center)
                         if usesDeviceDictation && spoken.interruptible {
                             Button { spoken.interruptReply() } label: {
@@ -163,9 +163,6 @@ private struct VoiceConversationView: View {
                                 else { reviewTask = spoken.tasks.last }
                             }
                         }
-                        if usesDeviceDictation && !needsConsent && !calendarOnly && !askMode {
-                            Text("Replies use an AI-generated OpenAI voice.").font(.footnote).foregroundStyle(Color.nexdoSecondary)
-                        }
                         Text(recovering && !connectivity.isConnected ? "Waiting for network…" : recovering ? "Reconnecting…" : starting ? "Connecting…" : foodContext != nil && phase == .toolExecution ? "Looking up food information…" : usesDeviceDictation ? spoken.status : voice.status).font(.title2.bold()).foregroundStyle(usesDeviceDictation && !askMode ? Color.primary : Color.nexdoIndigo)
                             .accessibilityAddTraits(.updatesFrequently)
                         if let error = startupError ?? voiceError { Text(error).foregroundStyle(.red).multilineTextAlignment(.center) }
@@ -181,7 +178,17 @@ private struct VoiceConversationView: View {
                             reviewAppointment(appointment)
                         } else if let warning = spoken.conflict {
                             Text(warning).multilineTextAlignment(.center)
+                            ForEach(Array(spoken.alternatives.enumerated()), id: \.offset) { index, instant in
+                                if let date = ServerDate.parse(instant) {
+                                    let time = SpokenTaskConfirmation.when(date, timeZone: model.profile?.timeZone ?? TimeZone.current.identifier)
+                                    Button("Option \(index + 1) · \(time)") { spoken.chooseTaskAlternative(index) }.voicePrimary()
+                                }
+                            }
+                            if phase == .idle {
+                                Button("Say a new date and time") { spoken.retryTaskTime() }.voicePrimary()
+                            }
                             Button("Save anyway") { spoken.confirmConflict() }.voicePrimary()
+                                .disabled(phase == .processing)
                             Button("Cancel") { spoken.stop() }
                         } else if needsConsent && isVisible && !calendarOnly {
                             consentCard
@@ -250,7 +257,7 @@ private struct VoiceConversationView: View {
                                     }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                                 }
                             }
-                        } else if transcript.isEmpty && !spoken.limitReached && !spoken.uncertain {
+                        } else if transcript.isEmpty && spoken.conflict == nil && !spoken.limitReached && !spoken.uncertain {
                             if calendarOnly {
                                 Text("“Lunch Friday at noon”")
                                     .font(.subheadline)
@@ -450,19 +457,34 @@ private struct VoiceConversationView: View {
                 .font(.headline)
             Text(foodContext != nil
                  ? "Your voice and these two product names are shared with OpenAI. Food lookups use USDA and Open Food Facts. This conversation does not change your shopping list."
-                 : askMode && usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your first name for a greeting saved on this iPhone, and your question and relevant account details to answer. Review proposed changes before approving them."
-                 : usesDeviceDictation ? "Your iPhone transcribes your voice.\nOpenAI uses your first name, transcript\nand last task for replies. No calls or emails."
+                 : askMode && usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your first name for greetings, check-ins and goodbyes, and your question and relevant account details to answer."
+                 : usesDeviceDictation ? "Your iPhone transcribes your voice. OpenAI uses your first name for greetings and goodbyes and your transcript and last task for AI-generated voice replies. No calls or emails."
                  : "Your voice and relevant task, calendar, and recommendation details are shared with OpenAI during this conversation. Clear task requests are saved automatically. Calls and emails still require your approval.")
                 .font(.subheadline)
                 .foregroundStyle(Color.nexdoSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Allow and start") {
+            let allow = Button("Allow and start") {
                 model.aiConsent = true
                 model.voiceConsent = true
                 startupRequest = UUID()
+            }.voicePrimary()
+            let decline = Button("Not now") { dismiss() }.buttonStyle(.borderless)
+            if askMode && usesDeviceDictation {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        decline.fixedSize().frame(minHeight: 44)
+                        Spacer(minLength: 12)
+                        allow.fixedSize().frame(minHeight: 44)
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        decline.frame(minHeight: 44)
+                        allow
+                    }
+                }
+            } else {
+                allow
+                decline
             }
-            .voicePrimary()
-            Button("Not now") { dismiss() }.buttonStyle(.borderless)
         }
         .multilineTextAlignment(usesDeviceDictation && !askMode ? .center : .leading)
         .padding(16)
@@ -486,20 +508,19 @@ private struct VoiceConversationView: View {
                     if spoken.duplicateAppointment {
                         Text("Say a different time with AM or PM, or say “Cancel”.").font(.callout)
                     } else {
-                        Text("Say “Save anyway”, “Dictate again”, or “Cancel”.").font(.callout)
+                        Text("Say a new time with AM or PM, “Save anyway”, or “Cancel”.").font(.callout)
                     }
                 }
             }
             ForEach(Array(spoken.alternatives.enumerated()), id: \.offset) { index, instant in
                 if let option = event.moving(to: instant), let range = option.displayRange(in: zone) {
-                    Button(range) { spoken.chooseAlternative(index) }.voicePrimary()
+                    Button("Option \(index + 1) · \(range)") { spoken.chooseAlternative(index) }.voicePrimary()
                 }
             }
-            if spoken.duplicateAppointment {
-                if phase == .idle {
-                    Button("Say another time") { spoken.retryDuplicateTime() }.voicePrimary()
-                }
-            } else {
+            if phase == .idle {
+                Button("Say another time") { spoken.retryCalendarTime() }.voicePrimary()
+            }
+            if !spoken.duplicateAppointment {
                 Button("Save anyway") {
                     spoken.confirmAppointment()
                 }.voicePrimary().accessibilityIdentifier("voice-calendar-confirm")
