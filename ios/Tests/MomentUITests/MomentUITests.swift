@@ -596,6 +596,28 @@ import XCTest
         XCTAssertTrue(app.navigationBars["AI Execution Center"].waitForExistence(timeout: 5))
     }
 
+    func testTodayFocusNextKeepsScheduleSpacingWhileScrolling() throws {
+        app.terminate()
+        app.launchArguments = ["-today-design-preview"]
+        app.launch()
+        let schedule = app.staticTexts["On your schedule"]
+        let focus = app.staticTexts["Focus next"]
+        XCTAssertTrue(schedule.waitForExistence(timeout: 10))
+        XCTAssertTrue(focus.waitForExistence(timeout: 5))
+        let spacing = focus.frame.minY - schedule.frame.minY
+        XCTAssertGreaterThan(spacing, 0)
+        for _ in 0..<3 {
+            app.swipeUp(velocity: .slow)
+            XCTAssertTrue(focus.isHittable)
+            let position = focus.frame.minY
+            XCTAssertEqual(position - schedule.frame.minY, spacing, accuracy: 2)
+            Thread.sleep(forTimeInterval: 0.5)
+            XCTAssertEqual(focus.frame.minY, position, accuracy: 2)
+            app.swipeDown(velocity: .slow)
+            XCTAssertEqual(focus.frame.minY - schedule.frame.minY, spacing, accuracy: 2)
+        }
+    }
+
     func testTodayCompactAttentionOpensOnDemand() {
         app.terminate()
         app.launchArguments = ["-today-design-preview"]
