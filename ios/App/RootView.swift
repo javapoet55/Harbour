@@ -36,6 +36,8 @@ struct RootView: View {
                 WellnessChooserView { _ in }
             } else if ProcessInfo.processInfo.arguments.contains("-pomodoro-design-preview") {
                 PomodoroView(api: model.momentAPI, owner: "preview", preview: true)
+            } else if ProcessInfo.processInfo.arguments.contains("-focus-next-design-preview") {
+                DoNowView()
             } else if ProcessInfo.processInfo.arguments.contains("-task-details-design-preview") {
                 TaskDetailsView(task: NexdoTask(id: "details-preview", title: "Grocery shops", status: "PLANNED", priority: "NORMAL", durationMin: 30, notes: nil, startAt: "2026-12-25T17:00:00Z", dueAt: nil))
             } else if ProcessInfo.processInfo.arguments.contains("-agent-design-preview") {
@@ -1446,7 +1448,9 @@ private struct TodayView: View {
                 let appointments = rows.filter { $0.task == nil }.count
                 let attention = model.todayAttention(queue: queue, at: context.date)
                 ScrollView {
-                    LazyVStack(spacing: 16) {
+                    // Measure the short dashboard up front so scrolling to Focus next
+                    // never replaces an estimated schedule height with its actual height.
+                    VStack(spacing: 16) {
                         TodayTopBar(
                             name: model.profile?.name ?? "",
                             temperature: nil,

@@ -17,7 +17,7 @@ import XCTest
             mic.tap()
             let content = app.buttons["quick-access-weekly"]
             XCTAssertTrue(content.waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["navigation.today"].isSelected)
+            XCTAssertTrue(app.buttons["navigation.today"].wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(content.isHittable, "Today was selected but its content was blank")
         }
     }

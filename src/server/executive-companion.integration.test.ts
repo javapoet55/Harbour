@@ -38,6 +38,21 @@ afterEach(async () => {
 });
 
 describe('executive conversation integrated with owned data', () => {
+  it('keeps both iOS Focus Next requests on the scheduler even with a provider configured', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only');
+    const remote = vi.fn().mockRejectedValue(new Error('Unexpected provider call'));
+    vi.stubGlobal('fetch', remote);
+    await create('Review notes', { durationMin: 15 });
+    for (const prompt of ['What should I do next?', 'I have 1 minutes free. What should I do?',
+      'I have 30 minutes free. What should I do?', 'I have 480 minutes free. What should I do?']) {
+      const result = await turn(prompt);
+      expect(result.executive?.nextAction).toBeDefined();
+      expect(result.executive?.intent).toBe(prompt.startsWith('I have') ? 'FREE_WINDOW' : 'NEXT_ACTION');
+    }
+    expect(remote).not.toHaveBeenCalled();
+    expect(pushTaskToExternal).not.toHaveBeenCalled();
+  });
+
   it('answers focus and Why from real tasks without an LLM or calendar writes', async () => {
     await create('Important proposal', { priority: 'CRITICAL', dueAt: at('14:00'), durationMin: 90 });
     await create('Routine admin', { priority: 'LOW' });
