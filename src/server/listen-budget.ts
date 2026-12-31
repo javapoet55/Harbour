@@ -17,8 +17,15 @@ export function periods(now: Date) {
 }
 
 // Budget against conservative estimates before any paid I/O. Unknown prices fail closed.
-export function reservation(body: string) {
+export function reservation(body: string, path?: string) {
   const b = JSON.parse(body);
+  if (path === '/v1/images/generations') {
+    // Conservative budget hold, not a provider invoice. Only for one low-quality
+    // square thumbnail with bounded text. Reject other sizes, models and counts.
+    return ['gpt-image-2', 'gpt-image-2.6-flare'].includes(b.model) &&
+      b.quality === 'low' && b.size === '1024x1024' && b.n === 1 &&
+      typeof b.prompt === 'string' && Buffer.byteLength(b.prompt) <= 4096 ? 100_000 : null;
+  }
   const speech = typeof b.voice === 'string';
   const search = b.tools?.some((t: {type:string}) => t.type === 'web_search');
   const inputTokens = Buffer.byteLength(body) + (search ? 128000 : 512);
