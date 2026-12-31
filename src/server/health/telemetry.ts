@@ -111,7 +111,7 @@ export async function observedFetch(input: Parameters<typeof fetch>[0], init?: R
   const billing=charge??context?.listen;
   let ticket;
   if (billing) {
-    const amount=reservation(String(init?.body));
+    const amount=reservation(String(init?.body),url.pathname);
     ticket=amount===null?null:await reserve(billing,amount);
     if(!ticket){
       if(context)context.capped=true;
@@ -132,7 +132,9 @@ export async function observedFetch(input: Parameters<typeof fetch>[0], init?: R
     if(ticket){
       try {
         if(usd!==undefined) await settle(ticket,usd);
-        else if(response?.ok && url.pathname.endsWith('/audio/speech')){
+        else if(response?.ok && url.pathname === '/v1/images/generations'){
+          await settle(ticket,ticket.micros/1_000_000,true);
+        } else if(response?.ok && url.pathname.endsWith('/audio/speech')){
           // Raw 24 kHz mono PCM has no token receipt. Charge generated length before trimming.
           const b=JSON.parse(String(init?.body));
           if(b.response_format==='pcm' && b.model==='gpt-4o-mini-tts'){
