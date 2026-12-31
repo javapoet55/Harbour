@@ -1,6 +1,7 @@
 /** Labels and the 429 body for the daily AI quota; shared by the server quota and the error mapper. */
 export const AI_FEATURE_LABELS: Record<string, string> = {
   live_brief: 'Live daily briefs',
+  listen_artwork: 'AI story illustrations',
   listen_brief: 'AI Quick Briefs',
   listen_profile: 'radio profile requests',
   listen_insight: 'radio insights',
